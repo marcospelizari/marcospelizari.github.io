@@ -1,0 +1,483 @@
+{
+  "title": "Cloud Fundamentals (AWS)",
+  "description": "The core cloud ideas every backend developer is asked about, with AWS examples and their Azure and GCP equivalents.",
+  "version": "AWS, Terraform 1.x",
+  "resumo": [
+    "Cloud: rent resources on demand, pay per use, everything through an API.",
+    "IaaS, containers, PaaS, serverless: pick the highest level that fits.",
+    "Regions for latency and law; spread important things over 2+ Availability Zones.",
+    "Instances are disposable: keep apps stateless; files in S3, data in a managed database.",
+    "S3 buckets stay private; share files with presigned URLs.",
+    "Managed databases: private subnet, Multi-AZ, automated backups, encryption, tested restores.",
+    "VPC: only the load balancer is public; security groups reference each other, never 0.0.0.0/0 for SSH or databases.",
+    "IAM: apps use roles, not access keys; least privilege, never * on *.",
+    "Shared responsibility: the provider secures the cloud, you secure what you put in it.",
+    "Infrastructure as code: Terraform in Git, plan reviewed in PRs, remote locked state.",
+    "Cost: right-size, autoscale, switch off test environments, tag everything, set budgets."
+  ],
+  "subsections": [
+    {
+      "id": "what-is-cloud-computing",
+      "subtitle": "What Is Cloud Computing",
+      "description": "Renting computing power on demand instead of owning servers.",
+      "category": "conceitos",
+      "explanation": {
+        "text": "**Problem:** a shop wants to launch an online store. Owning servers means buying machines months in advance, a room to keep them cool, people to replace broken disks, and enough capacity for Black Friday that sits idle the other 364 days.\n\n**Concept:** **cloud computing** means **renting** computing resources (servers, storage, databases, networks) from a provider over the internet, **when you need them**, and paying only for **what you use**. Like electricity: you don't build a power plant, you plug in and pay the bill.\n\nIts main traits:\n\n**On demand**: a new server or database is ready in minutes, through a web console, a command or code, without talking to anyone.\n\n**Elastic**: you add capacity when traffic grows and remove it when it falls. Twenty servers on Black Friday, four in March.\n\n**Pay as you go**: billed per second, per gigabyte or per request, instead of buying hardware up front.\n\n**Managed services**: the provider runs things for you, such as databases with automatic backups, so your team writes the application instead of patching servers.\n\nThe big three providers are **AWS** (Amazon Web Services, the largest), **Microsoft Azure** and **Google Cloud (GCP)**. Their services have different names but the same ideas: AWS S3, Azure Blob Storage and GCP Cloud Storage are all object storage.\n\n**How it works:** the provider runs huge data centers around the world. You use small slices of them, and you control everything through an **API**, so infrastructure can be created and changed by code, just like your application.",
+        "code": "Owning servers (\"on premises\")              Cloud\n- buy hardware months ahead                  - a server in minutes\n- pay for peak capacity all year             - scale up for the peak, down after\n- your team replaces disks, patches OS       - the provider runs the hardware\n- big cost up front                          - pay per use, monthly bill\n\nThe same idea, three providers\n  Concept               AWS              Azure                 GCP\n  virtual machine       EC2              Virtual Machines      Compute Engine\n  object storage        S3               Blob Storage          Cloud Storage\n  managed SQL           RDS              Azure SQL Database    Cloud SQL\n  Kubernetes            EKS              AKS                   GKE\n  functions             Lambda           Azure Functions       Cloud Functions\n\n# Everything is an API call: a server created from the terminal\n$ aws ec2 run-instances --image-id ami-0abcdef1234567890 --instance-type t3.small --count 1\n{ \"Instances\": [ { \"InstanceId\": \"i-0a1b2c3d4e5f67890\", \"State\": { \"Name\": \"pending\" } } ] }",
+        "interviewQuestion": "What is cloud computing, and what are its main benefits?",
+        "interviewAnswer": "\"Cloud computing is renting computing resources, like servers, storage and databases, from a provider on demand over the internet, and paying for what you use. The main benefits are speed, since resources are ready in minutes; elasticity, scaling up for peaks and down afterwards; no up-front hardware cost; and managed services that take operations work off the team. Everything is controlled through APIs, so infrastructure can be managed as code.\""
+      },
+      "mistake": {
+        "text": "Treating the cloud as \"someone else's server\" and moving an application over unchanged (\"lift and shift\" without adjustments): one big machine, files on its local disk, no autoscaling. You pay cloud prices for a data-center design and get none of the elasticity or resilience.",
+        "code": "// WRONG: the old server, recreated in the cloud\n// 1 large VM, running 24/7, sized for Black Friday\n// uploads saved on the VM's disk, database on the same VM\n\n// RIGHT: use what the cloud offers\n// 2+ small instances behind a load balancer, autoscaling with traffic\n// uploads in object storage (S3), database as a managed service (RDS)"
+      }
+    },
+    {
+      "id": "iaas-paas-saas-and-serverless",
+      "subtitle": "IaaS, PaaS, SaaS and Serverless",
+      "description": "How much the provider runs for you, and how much you run yourself.",
+      "category": "conceitos",
+      "explanation": {
+        "text": "**Problem:** the team must decide how to run the new API: rent a virtual machine and install everything, use a platform that runs the code for them, or go \"serverless\". The terms sound like marketing, but they mean very different amounts of work.\n\n**Concept:** the service models differ in **who manages what**. Think of a pizza.\n\n**IaaS** (Infrastructure as a Service): you rent the **kitchen**. The provider gives you virtual machines, disks and networks; you install and patch the operating system, Java and your app. Most control, most work. Example: AWS **EC2**.\n\n**PaaS** (Platform as a Service): you bring the **recipe**, they run the kitchen. You hand over your code or container, and the platform runs, scales and patches it. Examples: AWS Elastic Beanstalk, **Azure App Service**, Google App Engine.\n\n**SaaS** (Software as a Service): you **order the pizza**. A finished application you just use: Gmail, Salesforce, Jira.\n\n**Serverless** goes one step past PaaS: you write **functions**, and the provider runs them only when an event arrives (an HTTP request, a file upload, a message), scaling from zero to thousands automatically. You pay **per execution**, nothing when idle. Example: AWS **Lambda**. There are still servers, of course, you just never see them.\n\n**Containers** sit in between: you package the app as an image, and a service such as **ECS** or **EKS** (Kubernetes) runs it.\n\n**How it works:** choose the highest level that still fits. Less to manage means fewer things to patch and break; drop down to IaaS only when you need control the platform doesn't give.",
+        "code": "Who manages what            IaaS (EC2)   Containers (ECS/EKS)   PaaS      Serverless (Lambda)   SaaS\n  hardware, data center      provider     provider               provider  provider              provider\n  operating system, patches  YOU          provider (mostly)      provider  provider              provider\n  runtime (Java)             YOU          YOU (in the image)     provider  provider              provider\n  scaling                    YOU          YOU configure it       provider  automatic, from zero  provider\n  your application code      YOU          YOU                    YOU       YOU (functions)       provider\n\n// A Lambda function in Java: runs only when an event arrives\npublic class ResizeImage implements RequestHandler<S3Event, String> {\n    @Override\n    public String handleRequest(S3Event event, Context context) {\n        String key = event.getRecords().get(0).getS3().getObject().getKey();\n        context.getLogger().log(\"New upload: \" + key);\n        // ... create a thumbnail ...\n        return \"ok\";\n    }\n}\n// Billed per request and per millisecond of execution; no cost while idle",
+        "interviewQuestion": "What is the difference between IaaS, PaaS, SaaS and serverless?",
+        "interviewAnswer": "\"They differ in how much the provider manages. With IaaS, like EC2, I get virtual machines and manage the operating system, runtime and application. With PaaS I deploy code or containers and the platform runs and scales them. SaaS is a complete application I just use. Serverless, like Lambda, runs my functions on events, scales automatically from zero, and bills per execution. I prefer the highest level that fits, so the team operates less.\""
+      },
+      "mistake": {
+        "text": "Choosing serverless for everything because it \"scales to zero\". A Java function that starts cold on a rare request can take seconds (the cold start), and a busy, always-on API often costs more per request than a container. Serverless shines for spiky, event-driven work, not for every workload.",
+        "code": "// Good fit for Lambda: occasional, event-driven, short\n//   resize an image when it is uploaded\n//   process a message from a queue\n//   a nightly report\n\n// Often a better fit for containers (ECS/EKS): steady traffic, low latency\n//   the main REST API serving thousands of requests per minute\n//   long-running work or open connections (WebSockets)"
+      }
+    },
+    {
+      "id": "regions-and-availability-zones",
+      "subtitle": "Regions and Availability Zones",
+      "description": "Where your resources physically run, and how to survive a data-center failure.",
+      "category": "conceitos",
+      "explanation": {
+        "text": "**Problem:** the whole shop runs in one data center. A power failure there, or a flooded building, takes the site down for hours, and the database with it.\n\n**Concept:** cloud providers organise their data centers in two levels.\n\nA **region** is a geographic area, such as `sa-east-1` (São Paulo), `us-east-1` (Virginia) or `eu-west-1` (Ireland). Regions are far apart and independent. You choose regions for **latency** (close to your users), **law** (data that must stay in the country) and **price** (it differs per region).\n\nEach region has several **Availability Zones** (AZs), usually three: `sa-east-1a`, `1b`, `1c`. An AZ is one or more data centers with **its own power, cooling and network**, a few kilometres from the others but linked by very fast connections. One AZ can fail without the others noticing.\n\nLike a company with offices in different buildings of the same city: if one building loses power, work continues in the others.\n\nSo the basic rule for anything important is **Multi-AZ**: run at least two copies, in **different AZs**. Two application instances in `1a` and `1b` behind a load balancer; a database with a standby copy in another AZ. If one zone goes down, traffic moves to the other.\n\n**How it works:** Multi-AZ protects against a data-center failure. Protecting against a whole **region** failing (multi-region) is possible too, but it's much more expensive and complex: it's for systems that truly can't go down. Most applications start with one region and multiple AZs.",
+        "code": "Region sa-east-1 (São Paulo)\n ├── AZ sa-east-1a    app instance 1     database (primary)\n ├── AZ sa-east-1b    app instance 2     database (standby, synchronous copy)\n └── AZ sa-east-1c    app instance 3\n\n AZ 1a fails -> load balancer sends traffic to 1b and 1c\n             -> the database fails over to the standby in 1b (about a minute or two)\n\n# Terraform: spread the instances over three AZs\nresource \"aws_autoscaling_group\" \"api\" {\n  min_size            = 2\n  max_size            = 6\n  vpc_zone_identifier = [aws_subnet.private_a.id, aws_subnet.private_b.id, aws_subnet.private_c.id]\n}\n\n# A managed database with a standby in another AZ\nresource \"aws_db_instance\" \"shop\" {\n  engine         = \"postgres\"\n  instance_class = \"db.t3.medium\"\n  multi_az       = true\n}",
+        "interviewQuestion": "What are regions and availability zones, and how do they help availability?",
+        "interviewAnswer": "\"A region is a geographic area with several independent availability zones, each one or more data centers with their own power and network. For availability I run at least two instances in different AZs behind a load balancer, and use Multi-AZ for the database, so losing one data center doesn't take the system down. I pick the region for latency to users, data residency rules and cost, and only go multi-region when the business really needs it.\""
+      },
+      "mistake": {
+        "text": "Everything in one Availability Zone because it is simpler or slightly cheaper: two instances \"for high availability\", but both in `sa-east-1a`, next to a single-AZ database. One data-center problem still takes the whole system down.",
+        "code": "# WRONG: two copies, same zone\nresource \"aws_instance\" \"api\" {\n  count             = 2\n  availability_zone = \"sa-east-1a\"\n}\n\n# RIGHT: copies in different zones\nresource \"aws_autoscaling_group\" \"api\" {\n  min_size            = 2\n  vpc_zone_identifier = [aws_subnet.private_a.id, aws_subnet.private_b.id]\n}"
+      }
+    },
+    {
+      "id": "compute-vms-containers-and-functions",
+      "subtitle": "Compute: VMs, Containers and Functions",
+      "description": "The three ways to run your code in the cloud, and stateless instances.",
+      "category": "conceitos",
+      "explanation": {
+        "text": "**Problem:** the API runs on one cloud VM. Uploaded product photos are saved on its disk, and users' sessions are kept in its memory. When traffic grows, a second VM is added, and users start seeing missing photos and getting logged out at random.\n\n**Concept:** there are three main ways to run code in the cloud.\n\n**Virtual machines** (AWS **EC2**): a server you rent by the second. You choose the size (**instance type**, such as `t3.small` or `m7g.large`) and an image of the operating system (an **AMI**). Full control, and you manage the OS.\n\n**Containers**: your app as a Docker image, run by **ECS** (AWS's own container service, often with **Fargate**, where you don't even see the VMs) or **EKS** (managed Kubernetes).\n\n**Functions** (**Lambda**): code that runs per event.\n\nWhatever you choose, instances in the cloud are **disposable**. Autoscaling adds and removes them, a failed one is replaced, a deploy creates new ones. Anything stored **only on one instance** (a file on its disk, a session in its memory) disappears with it, or is invisible to the other instances.\n\nSo cloud applications are **stateless**: every instance is identical and keeps nothing that matters. State lives in shared services: **files in S3**, **data in a managed database**, **sessions in Redis** (ElastiCache) or in tokens.\n\n**How it works:** an **Auto Scaling group** keeps a number of instances running and adds or removes them by load; a **load balancer** (ALB) spreads requests across them. With a stateless app, any instance can answer any request.",
+        "code": "// WRONG: state on the instance\n@PostMapping(\"/products/{id}/photo\")\npublic void upload(@PathVariable Long id, @RequestParam MultipartFile photo) throws IOException {\n    photo.transferTo(Path.of(\"/var/app/uploads\", id + \".jpg\"));    // only on THIS instance\n}\n\n// RIGHT: state in a shared service (S3)\n@PostMapping(\"/products/{id}/photo\")\npublic void upload(@PathVariable Long id, @RequestParam MultipartFile photo) throws IOException {\n    s3.putObject(PutObjectRequest.builder()\n                    .bucket(\"shop-product-photos\")\n                    .key(\"products/\" + id + \".jpg\")\n                    .contentType(photo.getContentType())\n                    .build(),\n                 RequestBody.fromBytes(photo.getBytes()));          // every instance sees it\n}\n\n// Behind a load balancer\n//              ┌─> instance 1 (sa-east-1a) ─┐\n// users -> ALB ┼─> instance 2 (sa-east-1b) ─┼─> S3 (photos), RDS (data), Redis (sessions)\n//              └─> instance 3 (sa-east-1c) ─┘\n// Auto Scaling: 2 instances at night, 8 at peak, replaced automatically if one fails",
+        "interviewQuestion": "Why should applications running in the cloud be stateless?",
+        "interviewAnswer": "\"Because cloud instances are disposable: autoscaling adds and removes them, failed ones are replaced and deploys create new ones, and a load balancer can send each request to any of them. Anything kept only on one instance, like uploaded files or in-memory sessions, is lost or invisible to the others. So I keep instances identical and put state in shared services: files in S3, data in a managed database, sessions in Redis or in tokens.\""
+      },
+      "mistake": {
+        "text": "Sizing instances by guesswork and never revisiting it. A `m5.4xlarge` running at 5% CPU all month costs many times what is needed. Start small, watch the metrics, and let autoscaling add instances for peaks instead of buying one huge machine.",
+        "code": "# WRONG: one big instance \"to be safe\", 5% CPU on average\ninstance_type = \"m5.4xlarge\"     # 16 vCPU, 64 GB\n\n# RIGHT: small instances, more of them only when needed\ninstance_type = \"t3.medium\"\nmin_size      = 2                # one per AZ\nmax_size      = 8                # autoscaling for peaks"
+      }
+    },
+    {
+      "id": "storage-object-block-and-file",
+      "subtitle": "Storage: Object, Block and File",
+      "description": "S3 for files, disks for a machine, shared file systems: and keeping buckets private.",
+      "category": "conceitos",
+      "explanation": {
+        "text": "**Problem:** the app needs to store product photos, the database needs a disk, and a legacy reporting tool needs a shared folder. Which storage is which? And how do companies keep ending up in the news for leaked files in a \"public bucket\"?\n\n**Concept:** the cloud offers three kinds of storage.\n\n**Object storage** (AWS **S3**; Azure Blob Storage; GCP Cloud Storage): files, called **objects**, stored in a **bucket** by a name (the **key**), such as `products/42.jpg`. Practically unlimited, very durable (copies in several AZs), cheap, and accessed over HTTP by the API. The default choice for uploads, images, backups, logs and exports. Not a disk: you replace whole objects, you don't edit inside them.\n\n**Block storage** (AWS **EBS**): a virtual **hard disk** attached to **one** VM. Fast, used for the operating system and for databases running on a VM.\n\n**File storage** (AWS **EFS**): a shared network **folder** that several machines mount at once. For software that really needs a shared file system.\n\nThe classic danger is the **public bucket**. A bucket can be made readable by anyone on the internet, and then every file in it, invoices, ID scans, database backups, is one URL away. AWS now blocks public access on new buckets by default, and someone has to switch that off on purpose.\n\n**How it works:** keep buckets **private**, with **Block Public Access** on. When a user must download a private file, generate a **presigned URL**: a link signed by your app that works for one object for a few minutes. For public website assets, put a CDN (CloudFront) in front instead of opening the bucket.",
+        "code": "// Upload: private bucket, the app's role has permission to write\ns3.putObject(PutObjectRequest.builder()\n                .bucket(\"shop-invoices\")\n                .key(\"invoices/2024/05/4711.pdf\")\n                .build(),\n             RequestBody.fromBytes(pdfBytes));\n\n// Download for one customer: a presigned URL, valid for 10 minutes\nPresignedGetObjectRequest link = presigner.presignGetObject(GetObjectPresignRequest.builder()\n        .signatureDuration(Duration.ofMinutes(10))\n        .getObjectRequest(r -> r.bucket(\"shop-invoices\").key(\"invoices/2024/05/4711.pdf\"))\n        .build());\nString url = link.url().toString();\n// https://shop-invoices.s3.sa-east-1.amazonaws.com/invoices/2024/05/4711.pdf?X-Amz-Expires=600&X-Amz-Signature=...\n\n# Terraform: keep the bucket private\nresource \"aws_s3_bucket_public_access_block\" \"invoices\" {\n  bucket                  = aws_s3_bucket.invoices.id\n  block_public_acls       = true\n  block_public_policy     = true\n  ignore_public_acls      = true\n  restrict_public_buckets = true\n}",
+        "interviewQuestion": "What is the difference between object, block and file storage, and how do you share a private file safely?",
+        "interviewAnswer": "\"Object storage, like S3, stores whole files by key in buckets, is practically unlimited and durable, and is accessed over HTTP, so it's what I use for uploads, backups and exports. Block storage, like EBS, is a disk attached to one machine, and file storage, like EFS, is a shared network file system. I keep buckets private with Block Public Access, and when a user needs a file I generate a short-lived presigned URL instead of making anything public.\""
+      },
+      "mistake": {
+        "text": "Making a bucket public so the frontend can show images or customers can download files. Everything in it, including whatever someone uploads there later by mistake, becomes readable by anyone who guesses or finds the URL.",
+        "code": "# WRONG: the whole bucket readable by the internet\nresource \"aws_s3_bucket_acl\" \"invoices\" {\n  bucket = aws_s3_bucket.invoices.id\n  acl    = \"public-read\"\n}\n\n# RIGHT: private bucket + presigned URLs for downloads,\n#        or a CDN (CloudFront) with Origin Access Control for public website assets"
+      }
+    },
+    {
+      "id": "managed-databases",
+      "subtitle": "Managed Databases",
+      "description": "Let the provider run the database: backups, failover and patches included.",
+      "category": "ferramentas",
+      "explanation": {
+        "text": "**Problem:** the team runs PostgreSQL on a VM they manage themselves. Backups are a cron script nobody has tested, the OS hasn't been patched in a year, and when the VM's disk filled up at 2 a.m., the shop was down until someone woke up.\n\n**Concept:** a **managed database** is a database the cloud provider **runs for you**. You choose the engine and size, and get back a connection address. AWS **RDS** offers PostgreSQL, MySQL, SQL Server and others, and **Aurora** is AWS's own compatible engine. Azure SQL Database and GCP Cloud SQL do the same.\n\nThe provider takes care of the operational work:\n\n**Automated backups**, kept for a number of days you choose, with **point-in-time recovery**: restore the database as it was at 14:32 yesterday, before the bad deploy.\n\n**Multi-AZ**: a synchronous standby copy in another AZ, promoted automatically if the primary fails.\n\n**Read replicas**: extra read-only copies to spread heavy read traffic.\n\n**Patching**, **monitoring** and **encryption** at rest, by setting an option.\n\nThere are also **NoSQL** managed databases, such as **DynamoDB**, a key-value store that scales enormously for simple access patterns.\n\n**How it works:** the database goes in a **private** network, reachable only by your application, never from the internet. Keep automated backups on, enable Multi-AZ for production, encrypt storage, and rehearse a restore now and then: a backup you've never restored is only a hope.",
+        "code": "resource \"aws_db_instance\" \"shop\" {\n  identifier              = \"shop-prod\"\n  engine                  = \"postgres\"\n  engine_version          = \"16.3\"\n  instance_class          = \"db.t3.medium\"\n  allocated_storage       = 100\n  max_allocated_storage   = 500                       # grows automatically instead of filling up\n\n  multi_az                = true                      # standby in another AZ\n  backup_retention_period = 14                        # automated backups, 14 days of point-in-time recovery\n  storage_encrypted       = true\n  deletion_protection     = true\n\n  publicly_accessible     = false                     # private network only\n  db_subnet_group_name    = aws_db_subnet_group.private.name\n  vpc_security_group_ids  = [aws_security_group.db.id]\n}\n\n# Restore the database as it was before a bad deploy\n$ aws rds restore-db-instance-to-point-in-time \\\n    --source-db-instance-identifier shop-prod \\\n    --target-db-instance-identifier shop-restore-check \\\n    --restore-time 2024-05-10T14:32:00Z",
+        "interviewQuestion": "What does a managed database like RDS give you compared with running the database yourself?",
+        "interviewAnswer": "\"The provider handles the operational work: automated backups with point-in-time recovery, Multi-AZ failover to a standby in another zone, read replicas, patching, monitoring and encryption, so the team doesn't run a database server. I keep it in a private subnet reachable only from the application, enable Multi-AZ, backups, encryption and deletion protection in production, and test restores. The trade-off is less control over the server and a higher price than a bare VM.\""
+      },
+      "mistake": {
+        "text": "Turning automated backups off, or setting retention to zero, to save a little money or speed up a migration, and skipping the final snapshot when deleting. One bad `DELETE` or a dropped table later, there is nothing to restore.",
+        "code": "# WRONG\nbackup_retention_period = 0        # no automated backups, no point-in-time recovery\nskip_final_snapshot     = true     # deleting the instance deletes the data for good\n\n# RIGHT\nbackup_retention_period   = 14\nskip_final_snapshot       = false\nfinal_snapshot_identifier = \"shop-prod-final\"\ndeletion_protection       = true"
+      }
+    },
+    {
+      "id": "networking-vpc-subnets-and-security-groups",
+      "subtitle": "Networking: VPC, Subnets and Security Groups",
+      "description": "Your private network in the cloud, and the firewall rules around each resource.",
+      "category": "conceitos",
+      "explanation": {
+        "text": "**Problem:** to \"make it work\" quickly, someone opened port 5432 of the production database to `0.0.0.0/0`, the whole internet. Within hours, bots around the world are trying passwords on it.\n\n**Concept:** in the cloud you build your own private network, a **VPC** (Virtual Private Cloud): an isolated range of IP addresses, such as `10.0.0.0/16`, that belongs only to you. Azure calls it a VNet.\n\nInside it you create **subnets**, smaller ranges, each in one AZ. There are two kinds.\n\n**Public subnets** have a route to the internet. Only what must be reached from outside goes here: the **load balancer**.\n\n**Private subnets** have no direct route from the internet. The **application** instances and the **database** live here. They can still call out (for updates, external APIs) through a **NAT gateway**, but nobody from outside can call in.\n\nLike a company building: the reception desk faces the street, the offices and the safe are inside, behind doors.\n\nA **security group** is a firewall around each resource, a list of who may connect on which port. Rules can point at **other security groups**, not just IPs: \"the database accepts port 5432 only from the app's security group\". That's much safer than an IP range, and it keeps working as instances come and go.\n\nThe address **`0.0.0.0/0` means \"anyone on the internet\"**. It belongs only on the load balancer's ports 80 and 443.\n\n**How it works:** for SSH access to instances, don't open port 22 to the world. Use **AWS Systems Manager Session Manager** (a shell with no open port) or a VPN.",
+        "code": "VPC 10.0.0.0/16\n ├── public subnets  (10.0.1.0/24 in 1a, 10.0.2.0/24 in 1b)   load balancer\n ├── private subnets (10.0.11.0/24, 10.0.12.0/24)             app instances\n └── private subnets (10.0.21.0/24, 10.0.22.0/24)             database\n\nWho may talk to whom\n  internet -> load balancer   ports 443, 80        (0.0.0.0/0: only here)\n  load balancer -> app        port 8080            (source: the ALB's security group)\n  app -> database             port 5432            (source: the app's security group)\n\nresource \"aws_security_group\" \"db\" {\n  name   = \"shop-db\"\n  vpc_id = aws_vpc.main.id\n\n  ingress {\n    from_port       = 5432\n    to_port         = 5432\n    protocol        = \"tcp\"\n    security_groups = [aws_security_group.app.id]     # only the application, not an IP range\n  }\n}\n\n# Shell on an instance without opening port 22\n$ aws ssm start-session --target i-0a1b2c3d4e5f67890",
+        "interviewQuestion": "How do you protect a database in the cloud network?",
+        "interviewAnswer": "\"I put it in private subnets of the VPC, with no route from the internet, and set `publicly_accessible` to false. Its security group only allows the database port from the application's security group, not from IP ranges and never from `0.0.0.0/0`. Only the load balancer sits in public subnets. For admin access I use Session Manager, a bastion or a VPN instead of opening ports, and I also encrypt the data and keep credentials in a secret store.\""
+      },
+      "mistake": {
+        "text": "Opening a port to `0.0.0.0/0` \"just for a test\" and forgetting it. SSH (22), databases (5432, 3306) and admin consoles exposed to the whole internet are found by automated scanners within minutes.",
+        "code": "# WRONG\ningress {\n  from_port   = 22\n  to_port     = 22\n  protocol    = \"tcp\"\n  cidr_blocks = [\"0.0.0.0/0\"]       # the whole internet can try to log in\n}\n\n# RIGHT: no SSH port at all; use Session Manager\n#   aws ssm start-session --target i-0a1b2c3d4e5f67890\n# or allow only the company VPN's range, if SSH is truly needed"
+      }
+    },
+    {
+      "id": "iam-identities-roles-and-least-privilege",
+      "subtitle": "IAM: Identities, Roles and Least Privilege",
+      "description": "Who may do what in the cloud account, and why applications use roles, not keys.",
+      "category": "boas-praticas",
+      "explanation": {
+        "text": "**Problem:** the app needs to write to S3, so a developer creates an access key with full administrator rights and pastes it into `application.yml`. The file reaches GitHub. Within hours someone is mining cryptocurrency on fifty large instances, on the company's bill.\n\n**Concept:** **IAM** (Identity and Access Management) decides **who** may do **what** on **which** resources in the cloud account. Every call to the cloud API is checked against it.\n\nIts pieces:\n\n**Users**: people (or, in old setups, programs) with a password or **access keys**.\n\n**Roles**: a set of permissions that something **takes on temporarily**, such as an EC2 instance, a Lambda function or a Kubernetes pod. The provider gives it **short-lived credentials** that rotate by themselves. Nothing to copy, nothing to leak.\n\n**Policies**: JSON documents listing what is allowed: **actions** (`s3:PutObject`), on **resources** (`arn:aws:s3:::shop-photos/*`).\n\nTwo rules matter most.\n\n**Applications use roles, not access keys.** The AWS SDK finds the role's credentials automatically. A long-lived access key in code, a config file or an environment variable is a password that never expires and eventually leaks.\n\n**Least privilege**: give only the permissions needed, on only the resources needed. `\"Action\": \"*\"` on `\"Resource\": \"*\"` means \"can do anything, to anything\": if that app is ever compromised, so is the whole account.\n\n**How it works:** for humans, use single sign-on with **MFA** (multi-factor authentication) and never use the **root** account for daily work. For apps, attach a role with a policy that names exact actions and exact resources.",
+        "code": "{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n    {\n      \"Effect\": \"Allow\",\n      \"Action\": [\"s3:PutObject\", \"s3:GetObject\"],\n      \"Resource\": \"arn:aws:s3:::shop-product-photos/products/*\"\n    }\n  ]\n}\n\n// The app has no keys at all: the SDK finds the role's temporary credentials\nS3Client s3 = S3Client.builder()\n        .region(Region.SA_EAST_1)\n        .build();                                   // default chain: env, profile, instance/pod role\n\n// Where the credentials come from, by platform\n//   EC2 instance   -> instance profile (a role attached to the instance)\n//   ECS task       -> task role\n//   EKS pod        -> IAM Roles for Service Accounts / Pod Identity\n//   Lambda         -> execution role\n//   your laptop    -> aws sso login (temporary credentials, with MFA)",
+        "interviewQuestion": "How should an application running in AWS get permission to use other AWS services?",
+        "interviewAnswer": "\"Through an IAM role, not access keys: an instance profile on EC2, a task role on ECS, IRSA or Pod Identity on EKS, or an execution role on Lambda. The SDK picks up short-lived credentials that rotate automatically, so there's no secret in the code or the config to leak. The role's policy follows least privilege: only the exact actions the app needs, on the exact resources, never `*` on `*`.\""
+      },
+      "mistake": {
+        "text": "Policies with wildcards everywhere because \"it works and we'll tighten it later\". Later never comes, and one bug or leaked credential in that app now gives full control of every resource in the account.",
+        "code": "// WRONG: anything, on everything\n{ \"Effect\": \"Allow\", \"Action\": \"*\", \"Resource\": \"*\" }\n{ \"Effect\": \"Allow\", \"Action\": \"s3:*\", \"Resource\": \"*\" }\n\n// RIGHT: named actions, named resources\n{ \"Effect\": \"Allow\",\n  \"Action\": [\"s3:PutObject\", \"s3:GetObject\"],\n  \"Resource\": \"arn:aws:s3:::shop-product-photos/products/*\" }"
+      }
+    },
+    {
+      "id": "shared-responsibility-model",
+      "subtitle": "The Shared Responsibility Model",
+      "description": "What the cloud provider secures, and what is still your job.",
+      "category": "conceitos",
+      "explanation": {
+        "text": "**Problem:** after a data leak, the team says \"but we're on AWS, isn't security their job?\". The leak came from a public bucket the team created and a database password in a public repository. AWS did nothing wrong.\n\n**Concept:** security in the cloud is **shared**, and the line is drawn clearly. AWS sums it up as: the provider is responsible for security **of** the cloud; you are responsible for security **in** the cloud.\n\n**The provider** secures the **physical** layer and what it runs: the data center buildings, the hardware, the network between data centers, and the software behind its managed services.\n\n**You** secure **everything you configure and put there**: who has access (IAM), what is open on the network (security groups), whether buckets are private, whether data is encrypted, your application's code and dependencies, your credentials, and, on virtual machines, the operating system and its patches.\n\nLike renting a flat: the landlord is responsible for the building's walls, wiring and front door. If you leave your own door open, that's on you.\n\nThe line **moves with the service model**. On EC2 (IaaS) you patch the operating system. On RDS the provider patches the database engine. On Lambda the provider manages the whole runtime. The more managed the service, the less is on your side, but **your data, access and configuration are always yours**.\n\n**How it works:** most cloud incidents are **misconfigurations** on the customer's side: public buckets, wide-open ports, over-privileged keys. Tools like **AWS Config**, **Security Hub** and Trusted Advisor check your account against good practices and flag them.",
+        "code": "                            EC2 (IaaS)    RDS (managed)   Lambda (serverless)\n  data center, hardware     provider      provider        provider\n  OS patches                YOU           provider        provider\n  database / runtime        YOU           provider        provider\n  network rules (SGs)       YOU           YOU             YOU (if in a VPC)\n  IAM: who can access       YOU           YOU             YOU\n  encryption settings       YOU           YOU             YOU\n  your data                 YOU           YOU             YOU\n  your code, dependencies   YOU           YOU             YOU\n\nTypical incidents, all on the customer's side\n  public S3 bucket with customer documents        -> storage configuration\n  access key committed to GitHub                  -> credential handling\n  database port open to 0.0.0.0/0                 -> network configuration\n  unpatched OS on an EC2 instance                 -> instance maintenance\n\n# Find public buckets and open ports automatically\n$ aws securityhub get-findings --filters '{\"SeverityLabel\":[{\"Value\":\"CRITICAL\",\"Comparison\":\"EQUALS\"}]}' ",
+        "interviewQuestion": "What is the shared responsibility model in the cloud?",
+        "interviewAnswer": "\"The provider is responsible for the security of the cloud: data centers, hardware, its network and the infrastructure behind managed services. The customer is responsible for security in the cloud: identities and permissions, network rules, bucket and encryption settings, data, application code and, on VMs, the operating system. The split moves with the service model, but data, access and configuration are always ours, and most cloud breaches come from customer misconfiguration.\""
+      },
+      "mistake": {
+        "text": "Assuming \"managed\" means \"secure by default for my case\". RDS patches the engine, but if you make the instance publicly accessible with a weak password, that is a configuration you chose. Managed services remove work, not responsibility for how you configure them.",
+        "code": "# The provider patched the engine. The customer still chose this:\nresource \"aws_db_instance\" \"shop\" {\n  publicly_accessible = true          # customer's responsibility\n  storage_encrypted   = false         # customer's responsibility\n  password            = \"shop123\"     # customer's responsibility\n}"
+      }
+    },
+    {
+      "id": "infrastructure-as-code-terraform",
+      "subtitle": "Infrastructure as Code with Terraform",
+      "description": "Describe your cloud resources in versioned files instead of clicking in the console.",
+      "category": "ferramentas",
+      "explanation": {
+        "text": "**Problem:** the production environment was built by clicking in the AWS console two years ago. Nobody remembers every setting. Creating a staging copy takes a week of screenshots and guesses, and it still ends up different from production.\n\n**Concept:** **infrastructure as code** (IaC) means describing your cloud resources, networks, databases, buckets, permissions, in **text files**, kept in **Git**, and letting a tool create and update them. The same idea as `kubectl apply` for Kubernetes manifests, for the whole cloud account.\n\n**Terraform** (and its open-source fork OpenTofu) is the most common tool, and works with AWS, Azure, GCP and many others. You write **resources** in its language, HCL. AWS also has its own tool, **CloudFormation**, and **CDK**, which lets you write infrastructure in Java or TypeScript.\n\nThe Terraform workflow has three commands.\n\n**`terraform init`**: download the provider plugins.\n\n**`terraform plan`**: compare the files with what exists, and show exactly what would be created, changed or **destroyed**. Read it carefully: it's your safety check.\n\n**`terraform apply`**: make the changes.\n\nTerraform remembers what it created in a **state file**. Keep it in a shared, locked **remote backend** (an S3 bucket with locking), never only on one laptop. It can contain secrets, so never commit it to Git either.\n\n**How it works:** changes go through pull requests: the pipeline runs `terraform plan` and posts it on the PR, a reviewer reads it, and `apply` runs after the merge. Then staging and production come from the same code, with different variables, and the console is for looking, not for changing.",
+        "code": "# main.tf\nterraform {\n  required_providers {\n    aws = { source = \"hashicorp/aws\", version = \"~> 5.0\" }\n  }\n  backend \"s3\" {                                  # shared state, locked during changes\n    bucket       = \"shop-terraform-state\"\n    key          = \"prod/terraform.tfstate\"\n    region       = \"sa-east-1\"\n    use_lockfile = true\n  }\n}\n\nprovider \"aws\" {\n  region = \"sa-east-1\"                            # credentials come from the pipeline's role\n}\n\nresource \"aws_s3_bucket\" \"photos\" {\n  bucket = \"shop-product-photos-${var.environment}\"\n  tags   = { Environment = var.environment, Team = \"catalog\" }\n}\n\n$ terraform plan\n  # aws_s3_bucket.photos will be created\n  + resource \"aws_s3_bucket\" \"photos\" {\n      + bucket = \"shop-product-photos-prod\"\n    }\n  # aws_db_instance.shop must be replaced          <- read this line twice\n-/+ resource \"aws_db_instance\" \"shop\" { ... }\nPlan: 2 to add, 0 to change, 1 to destroy.",
+        "interviewQuestion": "What is infrastructure as code, and why use it?",
+        "interviewAnswer": "\"Infrastructure as code means describing cloud resources in versioned files, with a tool like Terraform or CloudFormation, instead of configuring them by hand in the console. Changes are reviewed in pull requests, `terraform plan` shows exactly what will change before it happens, every environment is built from the same code, and the history shows who changed what. I keep the state in a locked remote backend and run applies from the pipeline.\""
+      },
+      "mistake": {
+        "text": "Fixing things by hand in the console \"just this once\" on infrastructure that Terraform manages. The next `terraform apply` either reverts the fix silently or plans something surprising, and the code no longer describes reality (\"drift\").",
+        "code": "# WRONG: someone opened a port in the console during an incident\n# next deploy:\n$ terraform plan\n  ~ resource \"aws_security_group\" \"db\" {\n      - ingress { from_port = 5432 ... }      # the manual fix is about to disappear\n    }\n\n# RIGHT: the fix goes into the .tf files, through a pull request,\n#        and terraform apply makes it real"
+      }
+    },
+    {
+      "id": "cost-basics",
+      "subtitle": "Cloud Cost Basics",
+      "description": "Pay-per-use cuts both ways: how bills grow, and how to keep them under control.",
+      "category": "boas-praticas",
+      "explanation": {
+        "text": "**Problem:** the first month's cloud bill is three times the estimate. Nobody knows why: test environments left running all weekend, a forgotten large instance, gigabytes of old logs, and data transfer charges nobody planned for.\n\n**Concept:** pay-per-use means you pay for everything that **exists** and everything that **moves**, whether anyone uses it or not. The main cost drivers:\n\n**Compute by the hour**: instances run, and bill, until someone stops them, even at 3 a.m. with zero traffic.\n\n**Storage by the gigabyte per month**: old snapshots, logs and backups pile up quietly.\n\n**Data transfer**: data leaving the cloud to the internet, and even between AZs, is charged per gigabyte.\n\n**Managed services** priced per request or per hour, such as NAT gateways and load balancers.\n\nThe habits that keep costs under control:\n\n**Right-size**: look at real CPU and memory use and pick smaller instances.\n\n**Autoscale**: fewer instances at night, more at peak.\n\n**Turn off** test environments outside working hours.\n\n**Lifecycle rules**: move old S3 data to cheaper storage classes, and delete it when it's no longer needed.\n\n**Commit** for steady usage: **Savings Plans** or reserved instances give big discounts for a one- or three-year commitment. **Spot instances** are much cheaper spare capacity that can be taken back at short notice, fine for batch jobs.\n\n**Tag** every resource (team, environment, project) so the bill shows **who** spends what, and set **budgets and alerts** so surprises arrive by email, not at the end of the month.\n\n**How it works:** cost is a design property, like performance. Developers who see the cost of their services make cheaper choices.",
+        "code": "# Tag everything: the bill can then be grouped by team and environment\nprovider \"aws\" {\n  region = \"sa-east-1\"\n  default_tags {\n    tags = { Project = \"shop\", Team = \"orders\", Environment = \"staging\" }\n  }\n}\n\n# Old logs: cheaper storage after 30 days, deleted after a year\nresource \"aws_s3_bucket_lifecycle_configuration\" \"logs\" {\n  bucket = aws_s3_bucket.logs.id\n  rule {\n    id     = \"age-out\"\n    status = \"Enabled\"\n    filter {}\n    transition {\n      days          = 30\n      storage_class = \"GLACIER_IR\"\n    }\n    expiration { days = 365 }\n  }\n}\n\n# Staging: zero instances at night and on weekends\nresource \"aws_autoscaling_schedule\" \"staging_night\" {\n  scheduled_action_name  = \"staging-off\"\n  autoscaling_group_name = aws_autoscaling_group.staging.name\n  recurrence             = \"0 22 * * 1-5\"\n  min_size               = 0\n  max_size               = 0\n  desired_capacity       = 0\n}\n\n# An alert before the month ends, not after\n$ aws budgets create-budget --account-id 123456789012 --budget file://budget-2000-usd.json \\\n    --notifications-with-subscribers file://alert-at-80-percent.json",
+        "interviewQuestion": "How do you keep cloud costs under control?",
+        "interviewAnswer": "\"I right-size instances based on real usage, autoscale with demand, and switch off non-production environments outside working hours. I set lifecycle rules for old storage and use Savings Plans for steady load and Spot for interruptible jobs. Every resource is tagged by team and environment so costs are visible per owner, and budgets with alerts catch surprises early. I also watch data transfer and NAT gateway charges, which are easy to miss.\""
+      },
+      "mistake": {
+        "text": "Creating resources by hand for a test and forgetting them. Untagged, nobody knows who owns them or whether they can be deleted, so they run for months. Create test resources from code, with an owner tag, and destroy them when the test ends.",
+        "code": "# WRONG: in the console, \"just for a quick test\" (still running 4 months later)\n#   EC2 m5.2xlarge \"test-ana\"   no tags   ~ 280 USD/month\n\n# RIGHT: from code, tagged, destroyed after the test\n$ terraform apply  -var environment=load-test\n$ ./run-load-test.sh\n$ terraform destroy -var environment=load-test"
+      }
+    }
+  ],
+  "traps": [
+    {
+      "id": "public-bucket",
+      "section": "storage-object-block-and-file"
+    },
+    {
+      "id": "static-access-keys",
+      "section": "iam-identities-roles-and-least-privilege"
+    },
+    {
+      "id": "wildcard-permissions",
+      "section": "iam-identities-roles-and-least-privilege"
+    },
+    {
+      "id": "open-to-internet",
+      "section": "networking-vpc-subnets-and-security-groups"
+    },
+    {
+      "id": "public-database",
+      "section": "managed-databases"
+    },
+    {
+      "id": "single-az",
+      "section": "regions-and-availability-zones"
+    },
+    {
+      "id": "no-backup",
+      "section": "managed-databases"
+    },
+    {
+      "id": "state-on-instance",
+      "section": "compute-vms-containers-and-functions"
+    }
+  ],
+  "drills": [
+    {
+      "id": "shop-storage-terraform",
+      "code": "provider \"aws\" {\n  region     = \"sa-east-1\"\n  access_key = \"AKIA-EXAMPLE-NOT-REAL\"\n  secret_key = \"example-secret-not-real\"\n}\n\nresource \"aws_s3_bucket\" \"invoices\" {\n  bucket = \"shop-customer-invoices\"\n}\n\nresource \"aws_s3_bucket_public_access_block\" \"invoices\" {\n  bucket                  = aws_s3_bucket.invoices.id\n  block_public_acls       = false\n  block_public_policy     = false\n  ignore_public_acls      = false\n  restrict_public_buckets = false\n}\n\nresource \"aws_s3_bucket_acl\" \"invoices\" {\n  bucket = aws_s3_bucket.invoices.id\n  acl    = \"public-read\"\n}\n\nresource \"aws_security_group\" \"api\" {\n  name   = \"shop-api\"\n  vpc_id = aws_vpc.main.id\n\n  ingress {\n    from_port   = 8080\n    to_port     = 8080\n    protocol    = \"tcp\"\n    security_groups = [aws_security_group.alb.id]\n  }\n\n  ingress {\n    from_port   = 22\n    to_port     = 22\n    protocol    = \"tcp\"\n    cidr_blocks = [\"0.0.0.0/0\"]\n  }\n}",
+      "findings": [
+        {
+          "lines": [
+            3
+          ],
+          "trap": "static-access-keys",
+          "answer": "Long-lived access keys written in the provider block end up in Git and never expire. Remove them: Terraform should get temporary credentials from the pipeline's IAM role or `aws sso login`, and these keys must be deactivated now."
+        },
+        {
+          "lines": [
+            13
+          ],
+          "trap": "public-bucket",
+          "answer": "Block Public Access is switched off and the ACL is `public-read`: every customer invoice in the bucket can be downloaded by anyone with the URL. Keep all four blocks `true`, drop the ACL, and serve downloads with short-lived presigned URLs."
+        },
+        {
+          "lines": [
+            39
+          ],
+          "trap": "open-to-internet",
+          "answer": "SSH is open to `0.0.0.0/0`, the whole internet, and bots will start guessing within minutes. Remove the rule and use Session Manager, or allow only the VPN range."
+        }
+      ]
+    },
+    {
+      "id": "orders-database-terraform",
+      "code": "resource \"aws_db_instance\" \"orders\" {\n  identifier              = \"orders-prod\"\n  engine                  = \"postgres\"\n  engine_version          = \"16.3\"\n  instance_class          = \"db.m6g.large\"\n  allocated_storage       = 200\n  username                = \"orders_admin\"\n  manage_master_user_password = true\n\n  publicly_accessible     = true\n  multi_az                = false\n  backup_retention_period = 0\n  skip_final_snapshot     = true\n  storage_encrypted       = true\n\n  db_subnet_group_name    = aws_db_subnet_group.public.name\n  vpc_security_group_ids  = [aws_security_group.orders_db.id]\n}\n\nresource \"aws_security_group\" \"orders_db\" {\n  name   = \"orders-db\"\n  vpc_id = aws_vpc.main.id\n\n  ingress {\n    from_port   = 5432\n    to_port     = 5432\n    protocol    = \"tcp\"\n    cidr_blocks = [\"0.0.0.0/0\"]\n  }\n}",
+      "findings": [
+        {
+          "lines": [
+            10
+          ],
+          "trap": "public-database",
+          "answer": "The production database is publicly accessible and placed in public subnets, so it gets an internet address. Set `publicly_accessible = false` and use a subnet group of private subnets."
+        },
+        {
+          "lines": [
+            11
+          ],
+          "trap": "single-az",
+          "answer": "A single-AZ production database: if that zone has a problem, orders stop until it recovers. Set `multi_az = true` for a standby in another zone with automatic failover."
+        },
+        {
+          "lines": [
+            12
+          ],
+          "trap": "no-backup",
+          "answer": "`backup_retention_period = 0` turns off automated backups and point-in-time recovery, and `skip_final_snapshot` means deleting the instance deletes the data for good. Keep backups for days or weeks and take a final snapshot."
+        },
+        {
+          "lines": [
+            28
+          ],
+          "trap": "open-to-internet",
+          "answer": "Port 5432 accepts connections from anywhere. Allow it only from the application's security group."
+        }
+      ]
+    },
+    {
+      "id": "app-permissions-terraform",
+      "code": "resource \"aws_iam_user\" \"catalog_app\" {\n  name = \"catalog-app\"\n}\n\nresource \"aws_iam_access_key\" \"catalog_app\" {\n  user = aws_iam_user.catalog_app.name\n}\n\nresource \"aws_iam_user_policy\" \"catalog_app\" {\n  name = \"catalog-app\"\n  user = aws_iam_user.catalog_app.name\n  policy = jsonencode({\n    Version = \"2012-10-17\"\n    Statement = [{\n      Effect   = \"Allow\"\n      Action   = \"s3:*\"\n      Resource = \"*\"\n    }]\n  })\n}\n\nresource \"aws_s3_bucket_policy\" \"product_photos\" {\n  bucket = aws_s3_bucket.product_photos.id\n  policy = jsonencode({\n    Version = \"2012-10-17\"\n    Statement = [{\n      Effect    = \"Allow\"\n      Principal = \"*\"\n      Action    = [\"s3:GetObject\", \"s3:PutObject\"]\n      Resource  = \"${aws_s3_bucket.product_photos.arn}/*\"\n    }]\n  })\n}\n\noutput \"catalog_app_secret\" {\n  value     = aws_iam_access_key.catalog_app.secret\n  sensitive = true\n}",
+      "findings": [
+        {
+          "lines": [
+            5
+          ],
+          "trap": "static-access-keys",
+          "answer": "An IAM user with an access key for an application: a long-lived secret that has to be copied into the app's config and will leak sooner or later. Give the application an IAM role (instance profile, task role or pod identity) instead."
+        },
+        {
+          "lines": [
+            16
+          ],
+          "trap": "wildcard-permissions",
+          "answer": "`s3:*` on `*` lets the catalog app read, overwrite and delete every bucket in the account, invoices and backups included. Allow only the actions it needs on its own bucket's ARN."
+        },
+        {
+          "lines": [
+            28
+          ],
+          "trap": "public-bucket",
+          "answer": "`Principal = \"*\"` with `s3:PutObject` lets anyone on the internet read and upload files into the bucket, so it can be used to host malware at your cost. Grant access to the app's role only, and use a CDN for public images."
+        }
+      ]
+    },
+    {
+      "id": "photo-upload-service",
+      "code": "@Service\npublic class ProductPhotoService {\n\n    private static final Path LOCAL_DIR = Path.of(\"/var/app/photos\");\n\n    private final S3Client s3 = S3Client.builder()\n            .region(Region.SA_EAST_1)\n            .credentialsProvider(StaticCredentialsProvider.create(\n                    AwsBasicCredentials.create(\"AKIA-EXAMPLE-NOT-REAL\", \"example-secret-not-real\")))\n            .build();\n\n    public String store(Long productId, MultipartFile photo) throws IOException {\n        Path file = LOCAL_DIR.resolve(productId + \".jpg\");\n        photo.transferTo(file);\n        s3.putObject(PutObjectRequest.builder()\n                        .bucket(\"shop-product-photos\")\n                        .key(\"products/\" + productId + \".jpg\")\n                        .acl(ObjectCannedACL.PUBLIC_READ)\n                        .build(),\n                RequestBody.fromFile(file));\n        return \"https://shop-product-photos.s3.sa-east-1.amazonaws.com/products/\" + productId + \".jpg\";\n    }\n\n    public byte[] download(Long productId) throws IOException {\n        return Files.readAllBytes(LOCAL_DIR.resolve(productId + \".jpg\"));\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            9
+          ],
+          "trap": "static-access-keys",
+          "answer": "Access keys hard-coded in the source: anyone with the repository, or the JAR, has them. Use `S3Client.builder().region(...).build()` and let the default credentials chain pick up the instance or task role."
+        },
+        {
+          "lines": [
+            14
+          ],
+          "trap": "state-on-instance",
+          "answer": "The photo is kept on the instance's disk, and `download` reads it from there. With two instances behind a load balancer, or after a redeploy, the file isn't there. Read from S3 and treat the instance as disposable."
+        },
+        {
+          "lines": [
+            18
+          ],
+          "trap": "public-bucket",
+          "answer": "Every uploaded object is made publicly readable with an ACL. Keep objects private and serve them through a CDN with origin access, or with presigned URLs."
+        }
+      ]
+    },
+    {
+      "id": "spring-cloud-config",
+      "code": "spring:\n  application:\n    name: orders-api\n  datasource:\n    url: jdbc:postgresql://orders-prod.c1abc2xyz.sa-east-1.rds.amazonaws.com:5432/orders\n    username: orders_app\n    password: ${DB_PASSWORD}\n  session:\n    store-type: none\n  cloud:\n    aws:\n      region:\n        static: sa-east-1\n      credentials:\n        access-key: AKIA-EXAMPLE-NOT-REAL\n        secret-key: example-secret-not-real\n\nserver:\n  port: 8080\n  servlet:\n    session:\n      timeout: 8h\n\norders:\n  invoice-dir: /opt/orders/invoices\n  max-items-per-order: 50",
+      "findings": [
+        {
+          "lines": [
+            9
+          ],
+          "trap": "state-on-instance",
+          "answer": "Sessions are kept in each instance's memory (`store-type: none`) for 8 hours: behind a load balancer, users get logged out when a request lands on another instance or an instance is replaced. Store sessions in Redis (Spring Session) or use stateless tokens."
+        },
+        {
+          "lines": [
+            15
+          ],
+          "trap": "static-access-keys",
+          "answer": "Access keys in `application.yml` end up in Git and in every build. Remove the `credentials` block: Spring Cloud AWS uses the default chain, which finds the IAM role of the instance, task or pod."
+        },
+        {
+          "lines": [
+            25
+          ],
+          "trap": "state-on-instance",
+          "answer": "Invoices written to a local directory disappear when the instance is replaced, and other instances can't see them. Store them in S3."
+        }
+      ]
+    },
+    {
+      "id": "api-compute-terraform",
+      "code": "resource \"aws_iam_role_policy\" \"api\" {\n  name = \"orders-api\"\n  role = aws_iam_role.api.id\n  policy = jsonencode({\n    Version = \"2012-10-17\"\n    Statement = [{\n      Effect   = \"Allow\"\n      Action   = \"*\"\n      Resource = \"*\"\n    }]\n  })\n}\n\nresource \"aws_launch_template\" \"api\" {\n  name_prefix   = \"orders-api-\"\n  image_id      = data.aws_ami.al2023.id\n  instance_type = \"t3.medium\"\n  iam_instance_profile { name = aws_iam_instance_profile.api.name }\n  user_data = base64encode(<<-EOF\n    #!/bin/bash\n    mkdir -p /data/uploads\n    java -Dapp.upload-dir=/data/uploads -jar /opt/orders-api.jar\n  EOF\n  )\n}\n\nresource \"aws_autoscaling_group\" \"api\" {\n  min_size            = 2\n  max_size            = 6\n  vpc_zone_identifier = [aws_subnet.private_a.id]\n  target_group_arns   = [aws_lb_target_group.api.arn]\n  launch_template {\n    id      = aws_launch_template.api.id\n    version = \"$Latest\"\n  }\n}\n\nresource \"aws_security_group_rule\" \"api_debug\" {\n  type              = \"ingress\"\n  security_group_id = aws_security_group.api.id\n  from_port         = 5005\n  to_port           = 5005\n  protocol          = \"tcp\"\n  cidr_blocks       = [\"0.0.0.0/0\"]\n}",
+      "findings": [
+        {
+          "lines": [
+            8
+          ],
+          "trap": "wildcard-permissions",
+          "answer": "The API's role may do anything to anything in the account (`*` on `*`): one vulnerability in the app becomes control of the whole account. List the exact actions and resources it needs."
+        },
+        {
+          "lines": [
+            22
+          ],
+          "trap": "state-on-instance",
+          "answer": "Uploads go to `/data/uploads` on each instance. Autoscaling replaces instances and the load balancer spreads requests, so files vanish or are only on one machine. Use S3."
+        },
+        {
+          "lines": [
+            30
+          ],
+          "trap": "single-az",
+          "answer": "Two instances \"for availability\", but the group has a single subnet, so both run in one zone. Give it private subnets in at least two AZs."
+        },
+        {
+          "lines": [
+            44
+          ],
+          "trap": "open-to-internet",
+          "answer": "The Java debug port 5005 is open to the internet. JDWP lets anyone who connects run code in the JVM. Remove the rule, and debug only in a test environment over a tunnel."
+        }
+      ]
+    },
+    {
+      "id": "quick-fix-script",
+      "code": "#!/usr/bin/env bash\nset -euo pipefail\n\nexport AWS_ACCESS_KEY_ID=AKIA-EXAMPLE-NOT-REAL\nexport AWS_SECRET_ACCESS_KEY=example-secret-not-real\nexport AWS_DEFAULT_REGION=sa-east-1\n\naws s3api put-bucket-acl --bucket shop-reports --acl public-read\n\naws ec2 authorize-security-group-ingress \\\n  --group-id sg-0a1b2c3d4e5f67890 \\\n  --protocol tcp --port 5432 \\\n  --cidr 0.0.0.0/0\n\naws rds modify-db-instance \\\n  --db-instance-identifier reports-db \\\n  --publicly-accessible \\\n  --apply-immediately\n\naws rds modify-db-instance \\\n  --db-instance-identifier reports-db \\\n  --backup-retention-period 0 \\\n  --apply-immediately\n\necho \"reports environment ready\"",
+      "findings": [
+        {
+          "lines": [
+            4
+          ],
+          "trap": "static-access-keys",
+          "answer": "Access keys exported inside a committed script: long-lived credentials in plain text. Run it with temporary credentials from `aws sso login` or a pipeline role, and rotate these keys."
+        },
+        {
+          "lines": [
+            8
+          ],
+          "trap": "public-bucket",
+          "answer": "Makes every report in the bucket readable by the internet. Share individual reports with presigned URLs."
+        },
+        {
+          "lines": [
+            13
+          ],
+          "trap": "open-to-internet",
+          "answer": "Opens the database port to everyone, from a script, where nobody reviews it. Allow only the application's security group, and make network changes in Terraform."
+        },
+        {
+          "lines": [
+            17
+          ],
+          "trap": "public-database",
+          "answer": "Gives the database a public address. Combined with the open port above, it can be reached from anywhere. Keep it private and connect through Session Manager port forwarding or a VPN."
+        },
+        {
+          "lines": [
+            22
+          ],
+          "trap": "no-backup",
+          "answer": "Disables automated backups and point-in-time recovery. Never set retention to 0 on a database whose data matters."
+        }
+      ]
+    },
+    {
+      "id": "analytics-database-terraform",
+      "code": "resource \"aws_db_subnet_group\" \"analytics\" {\n  name       = \"analytics\"\n  subnet_ids = [aws_subnet.public_a.id, aws_subnet.public_b.id]\n}\n\nresource \"aws_db_instance\" \"analytics\" {\n  identifier              = \"analytics-prod\"\n  engine                  = \"mysql\"\n  engine_version          = \"8.0\"\n  instance_class          = \"db.r6g.xlarge\"\n  allocated_storage       = 500\n  username                = \"analytics\"\n  manage_master_user_password = true\n  db_subnet_group_name    = aws_db_subnet_group.analytics.name\n  publicly_accessible     = true\n  availability_zone       = \"sa-east-1a\"\n  backup_retention_period = 1\n  skip_final_snapshot     = true\n  deletion_protection     = false\n}\n\nresource \"aws_iam_policy\" \"analytics_etl\" {\n  name = \"analytics-etl\"\n  policy = jsonencode({\n    Version = \"2012-10-17\"\n    Statement = [{\n      Effect   = \"Allow\"\n      Action   = [\"rds:*\", \"s3:*\"]\n      Resource = \"*\"\n    }]\n  })\n}",
+      "findings": [
+        {
+          "lines": [
+            14
+          ],
+          "trap": "public-database",
+          "answer": "The subnet group uses public subnets and the instance is publicly accessible, so the analytics database (customer data) is reachable from the internet. Use private subnets and `publicly_accessible = false`."
+        },
+        {
+          "lines": [
+            16
+          ],
+          "trap": "single-az",
+          "answer": "Pinned to one zone with no Multi-AZ standby. A production database should use `multi_az = true`."
+        },
+        {
+          "lines": [
+            18
+          ],
+          "trap": "no-backup",
+          "answer": "One day of backups, no final snapshot and no deletion protection: one mistaken `terraform destroy` or delete removes the database for good. Keep longer retention, a final snapshot and `deletion_protection = true`."
+        },
+        {
+          "lines": [
+            28
+          ],
+          "trap": "wildcard-permissions",
+          "answer": "The ETL job can do anything to every database and every bucket, including deleting them. Give it only the read and write actions it needs on its own resources."
+        }
+      ]
+    }
+  ]
+}

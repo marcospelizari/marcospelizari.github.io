@@ -1,0 +1,581 @@
+{
+  "title": "Behavioral Interviews",
+  "description": "Answer \"tell me about a time\" questions with short, specific stories from your own experience, using the STAR method.",
+  "version": "STAR method",
+  "resumo": [
+    "Behavioral questions ask about real past situations: answer with one specific event, not \"I usually\".",
+    "STAR: Situation and Task briefly, Action for most of the time, Result with a number.",
+    "Say \"I\" for your own actions; \"we\" hides your part.",
+    "Prepare 6-8 real stories in a private story bank; each answers several questions.",
+    "Tell me about yourself: present, past, future, 60-90 seconds.",
+    "Conflict: understand the other side, use facts, keep the other person reasonable.",
+    "Mistakes: own it, give the impact, show what changed afterwards.",
+    "Weakness: a real one, an example, and what you are doing about it.",
+    "Deadlines: show decisions and early warnings, not heroics.",
+    "Technical decisions: options, criteria, trade-off, result.",
+    "Never bluff: say what you know, reason out loud, say how you would find out.",
+    "Short sentences, short context, numbers; prepare 3-4 questions to ask."
+  ],
+  "subsections": [
+    {
+      "id": "how-behavioral-interviews-work",
+      "subtitle": "How Behavioral Interviews Work",
+      "description": "Why they ask about your past, and what they are really listening for.",
+      "category": "conceitos",
+      "explanation": {
+        "text": "**Problem:** the technical part went well, then the interviewer asks \"Tell me about a time you disagreed with a colleague\". The candidate answers \"I usually try to listen and find a compromise\", and gets a weak score without knowing why.\n\n**Concept:** a **behavioral interview** asks about **real situations from your past**, because how you acted before is the best predictor of how you will act again. The questions almost always start the same way: \"Tell me about a time...\", \"Give me an example of...\", \"Describe a situation where...\".\n\nThey are listening for a few qualities, and each question targets one:\n\n**Ownership**: do you take responsibility, or wait for someone else?\n\n**Collaboration**: how do you handle disagreement, help others, take feedback?\n\n**Judgement**: how do you decide under pressure, with incomplete information?\n\n**Learning**: what do you do after a mistake, or when you don't know something?\n\n**Communication**: can you explain a situation clearly and briefly?\n\nThe key word is **specific**. \"I usually...\", \"I would...\", \"I always...\" describe what you **think** you do. The interviewer wants **one real event**: when it was, what happened, what **you** did, and how it ended. A small, true story beats a big, vague claim.\n\n**How it works:** most companies score each answer against a rubric, often with the STAR method in mind (next section). The example answers in this topic come from a **fictional backend developer**; build your own from your real experience, in a private file, never on a public page.",
+        "interviewQuestion": "Why do interviewers ask \"Tell me about a time when...\" instead of \"What would you do if...\"?",
+        "interviewAnswer": "\"Because past behaviour is a better predictor than intentions. Anyone can describe the ideal reaction to a hypothetical, but a real example shows what I actually did, how I decided, and what happened afterwards. So I answer with one specific situation: when it was, what my part was, what I did, and the result, instead of describing what I usually do.\"",
+        "code": "Question shapes                        Quality they test\nTell me about a time you disagreed...   collaboration\nDescribe a mistake you made...          ownership, learning\nGive an example of a tight deadline...  prioritisation, judgement\nTell me about critical feedback...      learning, self-awareness\nWhat is your biggest weakness?          self-awareness, honesty\n\nWeak (general)      I usually try to listen to everyone.\nStrong (specific)   Last March, in the payments team, a colleague and I\n                    disagreed about retrying failed card charges..."
+      },
+      "mistake": {
+        "text": "Answering a \"tell me about a time\" question with a general rule or a hypothetical. It sounds sensible but gives the interviewer nothing to score, and it often reads as if you have no real example.",
+        "code": "Q   Tell me about a time you had to deal with an unclear requirement.\n\nWEAK    I always ask questions until things are clear.\n        Communication is very important to me.\n\nSTRONG  In my last project, a ticket said \"export orders to finance\".\n        It didn't say which orders or which format.\n        I set up a 15-minute call with the finance analyst..."
+      }
+    },
+    {
+      "id": "star-method",
+      "subtitle": "The STAR Method",
+      "description": "Situation, Task, Action, Result: a structure that keeps answers short and complete.",
+      "category": "pratica",
+      "explanation": {
+        "text": "**Problem:** the candidate has a good story, but tells it in the order they remember it: three minutes of background, a detour about the company's history, and the interviewer interrupts before hearing what the candidate actually did.\n\n**Concept:** **STAR** is a simple order for any behavioral answer.\n\n**S, Situation**: the context, in one or two sentences. Where, when, what was going on.\n\n**T, Task**: what **you** had to achieve, or what the problem was. One sentence.\n\n**A, Action**: what **you** did, step by step. This is the heart of the answer, about **60%** of the time. Say **\"I\"**, not \"we\": the interviewer is hiring you, not your team. Name the specific steps and why you chose them.\n\n**R, Result**: how it ended, with **a number** when you can (time saved, errors reduced, customers affected), plus what you learned or would do differently.\n\nAim for about **one and a half to two minutes**. Shorter is usually too thin, longer loses the listener. If they want more detail, they will ask, and follow-up questions are a good sign.\n\n**How it works:** two mistakes cost most points: answering only with \"we\", so your part is invisible, and stopping before the **result**, so the story has no ending. A useful check after each practice answer: could someone repeat back exactly what **I** did, and how it ended?",
+        "interviewQuestion": "Tell me about a time you improved the performance of a system.",
+        "interviewAnswer": "\"In my last job I worked on an order API whose order-history page took about 8 seconds at peak (Situation). My task was to bring it under one second before the Black Friday campaign (Task). I started by measuring instead of guessing: I enabled SQL logging and saw the page ran one query per order line, an N+1 problem. I rewrote the repository method with a join fetch, added an index on customer ID and created date, and added pagination, because some customers had thousands of orders. I wrote a load test with k6 to compare before and after (Action). Response time dropped from 8 seconds to about 300 milliseconds, and the page stayed fast during Black Friday. Since then I check the SQL log for every new list endpoint (Result).\"",
+        "code": "S  Situation  1-2 sentences   where, when, what was happening\nT  Task       1 sentence      what I had to achieve\nA  Action     about 60%       what I did, step by step, and why\nR  Result     1-2 sentences   the outcome, a number, the lesson\n\nTiming        about 90 to 120 seconds in total\n\nCheck after practising\n  Did I say \"I\" for my own actions?\n  Is there a result, ideally a number?\n  Could a stranger repeat what I did?"
+      },
+      "mistake": {
+        "text": "Telling the team's story instead of yours. \"We decided, we built, we released\" leaves the interviewer unable to tell whether you led the work or watched it.",
+        "code": "WEAK    We noticed the page was slow, so we analysed it,\n        we fixed the queries and we deployed it.\n\nSTRONG  I turned on SQL logging and found one query per order line.\n        I rewrote the query with a join fetch and added an index.\n        Our tech lead reviewed it, and I ran the load test."
+      }
+    },
+    {
+      "id": "building-a-story-bank",
+      "subtitle": "Building a Story Bank",
+      "description": "Six to eight prepared stories that together answer almost any question.",
+      "category": "pratica",
+      "explanation": {
+        "text": "**Problem:** the candidate prepares a different answer for each of fifty questions found online, can't remember any of them under pressure, and improvises anyway.\n\n**Concept:** behavioral questions repeat a small number of themes. Instead of fifty answers, prepare a **story bank**: **six to eight real stories**, each written in STAR form, each able to answer several questions.\n\nGood stories to have:\n\nA **technical problem you solved** (a bug, a slow system, an incident).\n\nA **conflict or disagreement**, ideally resolved well.\n\nA **mistake or failure**, and what you changed afterwards.\n\nA **tight deadline** or competing priorities.\n\nA time you **took initiative** beyond your task.\n\nA time you **learned something quickly**.\n\nA time you **received hard feedback**.\n\nA time you **helped someone else** (mentoring, unblocking a colleague).\n\nThen build a small table: questions on one side, stories on the other. One story about a production incident can answer \"a mistake\", \"working under pressure\" and \"a technical challenge\", by stressing a different part each time.\n\n**How it works:** write the stories down, with real numbers and dates, and say them **out loud**, timed. Reading an answer silently feels fine; speaking it reveals where it rambles. Keep the bank **private**: it contains real names, companies and details.",
+        "interviewQuestion": "How do you prepare for behavioral interviews?",
+        "interviewAnswer": "\"I prepare a small story bank instead of memorising answers: about seven real situations from my work, such as a performance problem I solved, a disagreement, a mistake, a tight deadline and something I learned quickly. I write each in STAR form with real numbers, map them to the common questions, and practise saying them out loud with a timer, so in the interview I'm choosing a story, not inventing one.\"",
+        "code": "Story bank (kept only on your own computer)\n\nStory                         Answers these questions\n1 Slow order-history page     technical challenge, performance, initiative\n2 Retry policy disagreement   conflict, persuading others, trade-offs\n3 Wrong migration in prod     mistake, pressure, ownership\n4 Two releases, one week      deadline, prioritisation\n5 Learned Kafka in 3 weeks    learning fast, adapting\n6 Code review feedback        receiving feedback, growth\n7 Onboarded an intern         helping others, communication\n\nEach story: S, T, A, R written out, plus one number for the result."
+      },
+      "mistake": {
+        "text": "Memorising word-for-word scripts. Under stress you lose your place, and a recited answer sounds rehearsed and breaks down at the first follow-up question. Learn the points of each story, not the sentences.",
+        "code": "WEAK    a page of text per question, memorised word for word\n\nSTRONG  per story, 4 short notes to speak from\n        S  order history page, 8 s at peak, before Black Friday\n        T  under 1 s\n        A  SQL log, N+1, join fetch, index, pagination, k6 test\n        R  300 ms, stayed fast at peak"
+      }
+    },
+    {
+      "id": "tell-me-about-yourself",
+      "subtitle": "Tell Me About Yourself",
+      "description": "The opening question: a short pitch of present, past and future.",
+      "category": "pratica",
+      "explanation": {
+        "text": "**Problem:** the first question is \"Tell me about yourself\", and the candidate starts with school, walks through every job in order, and ten minutes later reaches the present, with the interviewer checking the clock.\n\n**Concept:** this is not a request for your life story. It's an invitation to a **60 to 90 second pitch** that explains why you fit this role. A simple order:\n\n**Present**: what you do now, and the technologies you work with.\n\n**Past**: one or two experiences that prepared you for **this** job, with one concrete achievement.\n\n**Future**: why this role, at this company, is the logical next step.\n\nIt sets the tone for the whole interview, and the interviewer often picks follow-up questions from it, so mention things you **want** to be asked about.\n\nThe related question \"**Why are you leaving your current job?**\" needs the same care. Talk about what you are **moving towards** (bigger systems, a technology, a domain), not what you are running from. Criticising a former employer or manager, even if true, makes the interviewer wonder what you will say about them.\n\n**How it works:** write the pitch, say it out loud with a timer, and adjust it for each company: the \"future\" part should name something real about the role.",
+        "interviewQuestion": "Tell me about yourself.",
+        "interviewAnswer": "\"I'm a backend developer with four years of experience in Java and Spring Boot. Today I work on the order platform of an online retailer, where I own the order-history and checkout APIs. Before that I worked on a payments integration, where I reduced failed card charges by about 30% by redesigning the retry policy. I enjoy the part of the job where performance and reliability meet, and I'm looking for a team that works with larger event-driven systems, which is why this role caught my attention.\"",
+        "code": "Present  60-90 seconds in total\n  I'm a backend developer, 4 years with Java and Spring Boot,\n  currently on the order platform of an e-commerce company.\n\nPast\n  Before that I worked on a payments integration, where I cut\n  failed card charges by 30% with a better retry policy.\n\nFuture\n  I'm looking for a role with larger distributed systems,\n  and your team's event-driven platform is exactly that.\n\nWhy leaving: moving towards, not running from\n  towards   I want to work on systems with more scale.\n  from      My manager doesn't know what he is doing."
+      },
+      "mistake": {
+        "text": "Answering \"why are you leaving?\" with complaints about the current company. Even if every word is true, it sounds like a future complaint about the interviewer's company.",
+        "code": "WEAK    Honestly, the management is terrible and nobody listens.\n        The code base is a mess and I'm tired of it.\n\nSTRONG  I've learned a lot there, and I'd like to work on systems\n        with more scale and more ownership of the architecture."
+      }
+    },
+    {
+      "id": "conflict-and-disagreement",
+      "subtitle": "Conflict and Disagreement",
+      "description": "Disagreeing well: facts over opinions, and a shared goal.",
+      "category": "pratica",
+      "explanation": {
+        "text": "**Problem:** asked about a conflict, the candidate tells a story in which a colleague was stubborn and wrong, the candidate was right, and the manager finally agreed with the candidate. It is meant to sound strong; it sounds like someone who is hard to work with.\n\n**Concept:** every team disagrees. The question tests **how** you disagree. A good answer shows:\n\n**You understood the other side**: what they wanted, and why it was reasonable from where they stood.\n\n**You moved from opinions to facts**: data, a prototype, a measurement, a small experiment.\n\n**You focused on the shared goal**: the customer, the system, the deadline, not on winning.\n\n**It ended well**: a decision, a working relationship intact, ideally a result.\n\nThe other person should come out of your story as **reasonable**, not as the villain. And it's fine if you **didn't** win: \"we went with their approach, and it worked\" shows maturity.\n\n**How it works:** avoid stories that are really about personalities (\"he was arrogant\"). Pick a **technical** or **priority** disagreement, where both sides had a point.",
+        "interviewQuestion": "Tell me about a time you disagreed with a teammate.",
+        "interviewAnswer": "\"On the payments team, a colleague wanted to retry every failed card charge five times. I was worried that would cause duplicate charges and annoy the card networks. Instead of arguing in the pull request, I asked what problem he was trying to solve: about 8% of charges failed because of short timeouts. That was a fair point. I suggested we look at the failure codes from the last month together. We found that only timeouts and a few gateway errors were worth retrying, while declined cards never succeed on retry. We agreed on three retries for those codes only, with an idempotency key. Failed charges dropped by about 30%, with no duplicates, and he and I paired on the next payment feature.\"",
+        "code": "Shape of a good conflict answer\n  S  what we disagreed about, and why it mattered\n  T  we needed one decision by a date\n  A  I asked why they preferred their option\n     I proposed a way to decide with facts (a test, data, a spike)\n     I accepted the result, whichever side it favoured\n  R  the decision, the outcome, and the relationship afterwards\n\nAvoid\n  \"he was wrong\"   \"she was difficult\"   \"my manager agreed with me\""
+      },
+      "mistake": {
+        "text": "Blaming the other person. If the story only works because someone else was incompetent or difficult, the interviewer hears a candidate who blames others.",
+        "code": "WEAK    My teammate didn't understand how payments work,\n        so I had to explain it several times until he gave up.\n\nSTRONG  He had a real concern, timeouts were failing 8% of charges.\n        I suggested we check last month's failure codes together."
+      }
+    },
+    {
+      "id": "failure-and-mistakes",
+      "subtitle": "Failure and Mistakes",
+      "description": "Owning a mistake, fixing it, and showing what changed afterwards.",
+      "category": "pratica",
+      "explanation": {
+        "text": "**Problem:** asked about a mistake, the candidate picks something tiny (\"I once forgot a semicolon\") or tells a real one and stops after \"and then we fixed it\".\n\n**Concept:** everyone who ships software makes mistakes. The question tests **ownership** and **learning**, so the answer needs four parts:\n\n**The mistake, owned**: say clearly what **you** did wrong. No \"mistakes were made\", no \"the process allowed it\".\n\n**The impact**: what it caused, honestly, with size (how long, how many users).\n\n**What you did about it**: how you helped fix it, and who you told, quickly.\n\n**What changed afterwards**: the **lesson** and the **concrete change**: a test, a checklist item, a code-review rule, a monitoring alert. This is the part interviewers care about most.\n\nPick a **real** mistake with **moderate** consequences. Something trivial looks like dodging; a disaster with no lesson looks dangerous.\n\n**How it works:** end with what you **do differently now**, and if possible show it worked: \"since then, we haven't had another migration incident\".",
+        "interviewQuestion": "Tell me about a mistake you made at work.",
+        "interviewAnswer": "\"Last year I wrote a database migration that added a column with a default value to the orders table. It ran in two seconds on my machine, but in production the table had 40 million rows, and the migration locked it for about 12 minutes at lunchtime, so checkout failed for that time. I noticed the alerts, stopped the deploy and told the team in the incident channel straight away. Afterwards I wrote the incident report and changed how we do migrations: large tables are migrated in small batches, and every migration is rehearsed on a copy of production data before release. I added that step to the release checklist, and we haven't had a migration incident since.\"",
+        "code": "1 The mistake, owned      I ran a migration without testing it on production-size data\n2 The impact, honestly     the orders table was locked for 12 minutes at lunchtime\n3 What I did               I rolled it back, told the team, wrote the incident report\n4 What changed             migrations are now rehearsed on a copy of production data,\n                           and I added that step to our release checklist"
+      },
+      "mistake": {
+        "text": "Telling the failure without the lesson. A story that ends at \"and we fixed it\" shows you can fix, but not that you learn, which is what the question is about.",
+        "code": "WEAK    The migration locked the table and checkout was down.\n        We rolled it back and it was fine after that.\n\nSTRONG  Now large tables are migrated in batches, and every\n        migration is rehearsed on a copy of production data."
+      }
+    },
+    {
+      "id": "weaknesses-and-feedback",
+      "subtitle": "Weaknesses and Feedback",
+      "description": "An honest weakness, what you are doing about it, and how you take criticism.",
+      "category": "pratica",
+      "explanation": {
+        "text": "**Problem:** \"What is your biggest weakness?\" The candidate answers \"I'm a perfectionist\" or \"I work too hard\". The interviewer has heard it a hundred times and marks it as evasive.\n\n**Concept:** the question tests **self-awareness** and **honesty**. A good answer has three parts:\n\n**A real weakness**: something true, that matters a little at work, but is **not** a core requirement of the job. A backend developer shouldn't say \"I'm not good at debugging\".\n\n**An example**: when it showed up, briefly.\n\n**What you're doing about it**: a concrete habit or step, and some progress.\n\n\"Fake\" weaknesses that are really strengths (\"perfectionist\", \"I care too much\") sound rehearsed and suggest you either don't know yourself or won't admit anything.\n\nThe related question, \"**Tell me about critical feedback you received**\", works the same way: what the feedback was, how you reacted (listened, asked for examples, didn't argue), what you changed, and how it turned out.\n\n**How it works:** typical honest weaknesses for developers: speaking up in large meetings, estimating work, saying no to extra requests, writing documentation, delegating. Pick one that's true for you.",
+        "interviewQuestion": "What is your biggest weakness?",
+        "interviewAnswer": "\"I used to underestimate tasks, especially when the requirements were unclear. For example, I once estimated two days for a report export, and it took more than a week because the finance team needed three formats nobody had mentioned. Since then I do two things: before giving an estimate, I list the open questions and ask them first, and I give a range instead of a single number when something is still unclear. My estimates are much closer now, and my lead told me in my last review that my planning had become reliable.\"",
+        "code": "Weakness answer\n  1 a real weakness        I tend to say yes to every request\n  2 when it showed         two side tasks made me late on my sprint goal\n  3 what I am doing        I check my sprint goal before accepting work,\n                           and agree priorities with my lead first\n  4 progress               the last three sprints closed on time\n\nSounds fake               Sounds honest\nI'm a perfectionist.      I underestimate tasks with unclear requirements.\nI work too hard.          I'm quiet in large meetings."
+      },
+      "mistake": {
+        "text": "Choosing a weakness that is secretly a strength. It dodges the question, and the interviewer learns nothing except that you prepared a cliché.",
+        "code": "WEAK    My biggest weakness is that I'm a perfectionist.\n        I just care too much about quality.\n\nSTRONG  I tend to underestimate unclear tasks, so I now list the\n        open questions first and give a range, not one number."
+      }
+    },
+    {
+      "id": "pressure-deadlines-and-prioritisation",
+      "subtitle": "Pressure, Deadlines and Prioritisation",
+      "description": "Deciding what matters most, and telling people early.",
+      "category": "pratica",
+      "explanation": {
+        "text": "**Problem:** asked about a tight deadline, the candidate says \"I worked until midnight every day and we delivered\". It shows effort, but not judgement, and it hints at a habit of silently overworking.\n\n**Concept:** deadline questions test **judgement**, not stamina. Strong answers show:\n\n**You understood what really mattered**: the must-have part, versus nice-to-have.\n\n**You made trade-offs on purpose**: cutting or postponing scope, with agreement from the people affected.\n\n**You communicated early**: you warned your lead or the client **before** the deadline, not on the day.\n\n**You protected quality where it counts**: you didn't skip tests on the payment logic to save a day.\n\nA bit of extra effort is fine to mention, but the hero of the story should be your **decisions**, not the overtime.\n\n**How it works:** a good structure is: what was at stake, what you found was really required, what you proposed to cut or postpone, who agreed, and the outcome.",
+        "interviewQuestion": "Tell me about a time you had to deliver under a tight deadline.",
+        "interviewAnswer": "\"A partner integration had to go live in two weeks, before a marketing launch, and my estimate for the full scope was four weeks. I went through the requirements with the product owner and found the launch only needed order creation and status updates; refunds and reporting could follow. I proposed shipping those two first, and she agreed, as long as refunds came within a month. I also told my lead about the risk on day two instead of hoping it would work out. We launched on time with the two core flows fully tested, and refunds went live three weeks later.\"",
+        "code": "Questions to answer in the story\n  What was the deadline, and why did it matter?\n  What was truly required on that date?\n  What did I propose to postpone, and who agreed?\n  When did I tell people about the risk?\n  What was delivered, and what came after?"
+      },
+      "mistake": {
+        "text": "Describing heroics instead of decisions. Weeks of overtime with no trade-offs and no early warning suggest poor planning, and an interviewer may wonder whether you will do the same on their team.",
+        "code": "WEAK    I worked every weekend for a month and we made it.\n\nSTRONG  I found that the launch only needed two of the five flows.\n        I proposed postponing the rest, and told my lead on day two."
+      }
+    },
+    {
+      "id": "technical-decisions-and-trade-offs",
+      "subtitle": "Technical Decisions and Trade-offs",
+      "description": "Explaining a choice you made: the options, the criteria, the cost.",
+      "category": "pratica",
+      "explanation": {
+        "text": "**Problem:** asked about a technical decision, the candidate says \"we chose Kafka because it's the best\". The interviewer asks \"best for what?\", and the answer runs out.\n\n**Concept:** for developers, a common behavioral question is \"Tell me about a technical decision you made\" or \"a difficult technical problem\". It tests whether you **reason**, not whether you picked the fashionable tool. A strong answer covers:\n\n**The problem and constraints**: load, deadline, team skills, budget, existing systems.\n\n**The options you considered**: at least two. Considering only one isn't a decision.\n\n**The criteria**: what mattered most, such as simplicity, cost, latency, what the team could operate.\n\n**The trade-off**: what you gave up with your choice. Every option has a cost; naming it shows maturity.\n\n**The result**: how it worked out, and whether you'd decide the same today.\n\n**How it works:** say \"**I**\" for your part (you proposed, you measured, you wrote the comparison), and don't claim decisions you only watched. If the interviewer asks a follow-up about a technology you know little about, say so honestly (see the section on not knowing the answer).",
+        "interviewQuestion": "Tell me about a technical decision you made and its trade-offs.",
+        "interviewAnswer": "\"Our checkout called the email service directly, so when the mail provider was slow, checkout slowed down too. I compared two options: keep the call but add a short timeout, or publish an order-created event and send emails asynchronously. The timeout was simpler, but customers would sometimes get no email at all. I proposed the event approach using RabbitMQ, which we already ran, so there was no new infrastructure. The cost was that emails could arrive a few seconds later, and the consumer had to handle duplicate messages, so I made it idempotent using the order ID. After the change, email problems never affected checkout again.\"",
+        "code": "Decision story\n  problem      email sending blocked checkout when the mail server was slow\n  options      A  call the mail service with a timeout\n               B  publish an event, send emails asynchronously\n  criteria     checkout must never wait for email, small team, little ops\n  choice       B, using the RabbitMQ we already ran\n  trade-off    emails can arrive a few seconds late,\n               and we had to handle duplicate messages\n  result       no more checkout failures from email"
+      },
+      "mistake": {
+        "text": "Presenting a decision without alternatives or costs. \"We used X because it's the best\" sounds like following fashion, and a single follow-up question exposes it.",
+        "code": "WEAK    We chose microservices because they are the modern way.\n\nSTRONG  I compared a modular monolith with two services.\n        With a team of four, I proposed the monolith:\n        one deploy, simple transactions, and we could split later."
+      }
+    },
+    {
+      "id": "when-you-dont-know-the-answer",
+      "subtitle": "When You Don't Know the Answer",
+      "description": "Saying \"I don't know\" well: honesty, reasoning out loud, and how you would find out.",
+      "category": "boas-praticas",
+      "explanation": {
+        "text": "**Problem:** the interviewer asks \"Have you used Kafka in production?\" or \"How does the JVM decide when to collect garbage?\". The candidate doesn't know, panics, and invents something confident. The next question exposes it, and now the interviewer doubts every earlier answer too.\n\n**Concept:** no one knows everything, and interviewers know that. What they test is what you do at the **edge** of your knowledge. A good answer has three parts:\n\n**Be honest about the level**: \"I haven't used it in production; I've used it in a course project\", or \"I'm not sure of the exact details\".\n\n**Reason from what you do know**: \"I know it's an event log, so I'd expect consumers to track their position...\". Thinking out loud shows how you approach problems, which is often what they really want.\n\n**Say how you'd find out**: the documentation, a quick prototype, asking a colleague who knows it.\n\nIn a **code-analysis task**, the same applies: if you are unsure what a line does, say what you think it does and why, and what you'd check. A wrong guess said as fact is worse than an honest \"I believe this, because...\".\n\n**How it works:** bluffing is the single most damaging thing in an interview: it costs trust in everything else you said. A calm \"I don't know, but here's how I'd reason about it\" often scores **higher** than a shaky half-answer.",
+        "interviewQuestion": "Have you worked with Kubernetes in production?",
+        "interviewAnswer": "\"Not in production. I've used it in a course and in my own projects: I wrote deployments and services, used ConfigMaps, and debugged pods with `kubectl describe` and `kubectl logs`. At work our services ran on virtual machines, so I haven't dealt with things like autoscaling or cluster upgrades for real. I'm comfortable with the core ideas, and I'd expect to get up to speed quickly, the same way I learned Docker on the job last year.\"",
+        "code": "Three parts\n  honest      I haven't used Kafka in production.\n  reasoning   From what I know, it's a log of events that consumers read\n              at their own position, so I'd expect...\n  next step   I'd confirm it in the documentation, or with a small test.\n\nIn a code-analysis task\n  I believe this line runs once per item, so this is an N+1 query.\n  I'd confirm it by turning on the SQL log."
+      },
+      "mistake": {
+        "text": "Bluffing: inventing experience or an answer you aren't sure of. One follow-up question usually exposes it, and the interviewer then discounts everything else you said.",
+        "code": "WEAK    Yes, I've used it a lot, we had a big cluster.\n        (follow-up: How did you handle node upgrades?) ... silence\n\nSTRONG  Not in production. I've used it in my own projects,\n        so I know deployments, services and debugging pods."
+      }
+    },
+    {
+      "id": "delivery-and-language",
+      "subtitle": "Delivery: Length, Clarity and Language",
+      "description": "Short sentences, numbers, pauses, and answering in a second language.",
+      "category": "boas-praticas",
+      "explanation": {
+        "text": "**Problem:** the story is good, but it takes five minutes, wanders into details nobody asked about, and is told in long sentences in a second language, so the interviewer loses the thread.\n\n**Concept:** how you say it counts almost as much as what you say. A few habits help a lot:\n\n**Answer first, then explain**: for direct questions, say the answer in the first sentence. \"Yes, twice\", \"The main risk was data loss\", then the details.\n\n**Short sentences**: especially in a second language. One idea per sentence is easier to say and easier to follow.\n\n**Keep the context short**: one or two sentences of background. Leave out the company's history, the full team list, and details that don't change the story.\n\n**Use numbers**: \"8 seconds to 300 milliseconds\", \"12 minutes\", \"30% fewer failures\" are remembered; \"much faster\" is not.\n\n**Pause instead of filling**: a two-second pause to think is fine. \"Let me think of a good example\" is better than starting a story you don't have.\n\n**Check in**: after a long answer, \"Would you like more detail on the technical part?\"\n\n**How it works:** record yourself answering three questions, then listen back. Most people discover they spend half the time on background. In a second language, prepare the **key words** of each story (the technical terms, the numbers) so you're not searching for them under pressure.",
+        "interviewQuestion": "How long should an answer to a behavioral question be?",
+        "interviewAnswer": "\"About one and a half to two minutes for a full STAR story. I keep the background to a sentence or two, spend most of the time on what I did, and finish with the result. If the interviewer wants more detail, they'll ask, so I'd rather give a clear, complete answer and offer to go deeper than talk for five minutes and lose them.\"",
+        "code": "Before                                After\nWell, so, the company I worked at       I worked on an order API.\nwas founded in 2005 and at the time     The history page took 8 seconds.\nwe had like six teams and the main      My task was to get it under 1 second.\nsystem was very old and...\n\nPhrases that buy time\n  Let me think of a good example.\n  That's a good question, give me a second.\n  Would you like more detail on that part?"
+      },
+      "mistake": {
+        "text": "Long background before the point. By the time the action starts, the interviewer has stopped listening, and time runs out before the result.",
+        "code": "WEAK    So first some context about the company, the team had\n        changed three times, and there was a reorganisation,\n        and my manager at the time had come from another area...\n\nSTRONG  The order history page took 8 seconds at peak.\n        My task was to get it under 1 second before Black Friday."
+      }
+    },
+    {
+      "id": "questions-to-ask-the-interviewer",
+      "subtitle": "Questions to Ask the Interviewer",
+      "description": "The end of the interview is part of it: good questions show interest and help you decide.",
+      "category": "boas-praticas",
+      "explanation": {
+        "text": "**Problem:** at the end, the interviewer asks \"Do you have any questions for us?\" and the candidate says \"No, I think you covered everything\". A last chance to show interest, and to learn about the job, is gone.\n\n**Concept:** the questions you ask show what you care about, and they also help **you** decide whether you want the job. Prepare **three or four**, and ask the ones that weren't already answered.\n\n**About the work**: \"What would my first three months look like?\", \"What is the team working on right now?\".\n\n**About how the team works**: \"How do code reviews and deploys work here?\", \"How are technical decisions made?\".\n\n**About success**: \"What does a good first year look like in this role?\", \"What do people who do well here have in common?\".\n\n**About challenges**: \"What is the biggest technical challenge the team has right now?\".\n\nAvoid questions you could answer with a quick look at their website, and leave salary and benefits for the recruiter or a later stage, unless they bring it up.\n\n**How it works:** listen to the answers and react to them: a follow-up such as \"how do you handle that today?\" turns the end of the interview into a conversation, which is the impression you want to leave.",
+        "interviewQuestion": "Do you have any questions for us?",
+        "interviewAnswer": "\"Yes, a few. What would my first three months on the team look like? And how does a change go from a pull request to production here, how long does that usually take? I'm also curious about the biggest technical challenge the team is facing right now.\"",
+        "code": "Good questions\n  What would my first three months look like?\n  How does a change get from a pull request to production here?\n  What is the biggest technical challenge the team has now?\n  What do people who do well in this team have in common?\n\nWeak questions\n  What does the company do?           (on the website)\n  How many vacation days do I get?    (recruiter, later)\n  No, I think you covered everything."
+      },
+      "mistake": {
+        "text": "Saying you have no questions. It reads as low interest, and you miss information you need to decide whether you want the job.",
+        "code": "WEAK    No, I think you covered everything. Thank you!\n\nSTRONG  Yes: what would my first three months look like?\n        And what's the biggest technical challenge the team has now?"
+      }
+    }
+  ],
+  "traps": [
+    {
+      "id": "we-not-i",
+      "section": "star-method"
+    },
+    {
+      "id": "no-result",
+      "section": "star-method"
+    },
+    {
+      "id": "blaming-others",
+      "section": "conflict-and-disagreement"
+    },
+    {
+      "id": "fake-weakness",
+      "section": "weaknesses-and-feedback"
+    },
+    {
+      "id": "no-lesson",
+      "section": "failure-and-mistakes"
+    },
+    {
+      "id": "vague-or-hypothetical",
+      "section": "how-behavioral-interviews-work"
+    },
+    {
+      "id": "bluffing",
+      "section": "when-you-dont-know-the-answer"
+    },
+    {
+      "id": "rambling-context",
+      "section": "delivery-and-language"
+    },
+    {
+      "id": "badmouthing-employer",
+      "section": "tell-me-about-yourself"
+    },
+    {
+      "id": "no-trade-offs",
+      "section": "technical-decisions-and-trade-offs"
+    }
+  ],
+  "drills": [
+    {
+      "id": "conflict-with-teammate",
+      "code": "\"Tell me about a time you disagreed with a teammate.\"\n\nSure. Last year a colleague wanted to cache the whole product catalogue.\nI thought the prices would go stale, because they change during sales.\nHonestly, he didn't really understand how our pricing worked.\nHe also never read the documentation, so it was hard to discuss.\nWe talked about it in a meeting with the tech lead.\nWe looked at the options together and we decided on a solution.\nSo in the end it worked out, and everybody was happy.",
+      "findings": [
+        {
+          "lines": [
+            5
+          ],
+          "trap": "blaming-others",
+          "answer": "The colleague becomes the villain (\"didn't understand\", \"never read the documentation\"). Describe his reasonable goal instead (the catalogue was slow), and how you moved from opinions to facts."
+        },
+        {
+          "lines": [
+            8
+          ],
+          "trap": "we-not-i",
+          "answer": "\"We looked at the options and we decided\" hides your part. Say what you did: \"I measured how often prices change and proposed a short TTL with eviction on price updates.\""
+        },
+        {
+          "lines": [
+            9
+          ],
+          "trap": "no-result",
+          "answer": "\"It worked out, and everybody was happy\" is not a result. Give the decision and a number: \"we cached with a 5-minute TTL and evicted on price changes; page load fell from 900 to 150 ms, with no stale prices.\""
+        }
+      ]
+    },
+    {
+      "id": "production-incident",
+      "code": "\"Tell me about a mistake you made at work.\"\n\nOK, so to explain this I need to start with how the company was organised.\nThere were three squads, and two of them had merged the year before,\nand our product manager had just moved from the marketing area.\nAnyway, I deployed a change to the invoice job on a Friday.\nIt sent duplicate invoices to about two hundred customers.\nThe QA team should have caught it, it was their job to test it.\nI helped to cancel the duplicates on Monday,\nand after that everything went back to normal.",
+      "findings": [
+        {
+          "lines": [
+            3
+          ],
+          "trap": "rambling-context",
+          "answer": "Three lines about squads and a product manager before the story starts, and none of it matters to the mistake. One sentence of context is enough: \"I deployed a change to our monthly invoice job.\""
+        },
+        {
+          "lines": [
+            8
+          ],
+          "trap": "blaming-others",
+          "answer": "The question is about your mistake, and the answer hands it to QA. Own it: \"I didn't test the job with a rerun, which is how the duplicates happened.\""
+        },
+        {
+          "lines": [
+            10
+          ],
+          "trap": "no-lesson",
+          "answer": "The story ends at \"back to normal\", with no lesson and no change. Add what you do differently now, such as making the job idempotent, adding a test for reruns, or not deploying batch jobs on Fridays."
+        }
+      ]
+    },
+    {
+      "id": "greatest-weakness",
+      "code": "\"What is your biggest weakness?\"\n\nThat's a good question. I'd say I'm a perfectionist.\nI always want everything to be done in the best possible way.\nIn general I think it's important to always deliver quality.\nSometimes people tell me I spend too much time on the details.\nBut I think in the end it's a good thing for the team.",
+      "findings": [
+        {
+          "lines": [
+            3
+          ],
+          "trap": "fake-weakness",
+          "answer": "\"Perfectionist\" is the classic weakness that is secretly a strength, and interviewers read it as evasive. Pick a real one, such as underestimating unclear tasks or staying quiet in large meetings."
+        },
+        {
+          "lines": [
+            5
+          ],
+          "trap": "vague-or-hypothetical",
+          "answer": "\"In general\", \"always\": no example of when the weakness actually showed up. Give one short real situation."
+        },
+        {
+          "lines": [
+            7
+          ],
+          "trap": "no-lesson",
+          "answer": "Instead of saying what you are doing about it, the answer defends the weakness. Say what habit you have changed and what progress you've seen."
+        }
+      ]
+    },
+    {
+      "id": "tell-me-about-yourself",
+      "code": "\"Tell me about yourself.\"\n\nI was born in Campinas and I always liked computers as a kid.\nI studied systems analysis, and in my second year I did an internship\nin a small agency, and then I moved to another agency, and after that...\nToday I'm a backend developer at a retail company, mostly Java.\nI want to leave because my manager micromanages everything.\nI'm a hard worker and a fast learner, and I like challenges.",
+      "findings": [
+        {
+          "lines": [
+            3
+          ],
+          "trap": "rambling-context",
+          "answer": "The answer starts with childhood and walks through every job in order. Start with the present (what you do, the technologies), then one or two relevant past experiences, in 60-90 seconds."
+        },
+        {
+          "lines": [
+            7
+          ],
+          "trap": "badmouthing-employer",
+          "answer": "Criticising the current manager in the opening answer. Talk about what you are moving towards: larger systems, a domain, a technology."
+        },
+        {
+          "lines": [
+            8
+          ],
+          "trap": "vague-or-hypothetical",
+          "answer": "\"Hard worker, fast learner, likes challenges\" are claims every candidate makes. Replace them with one concrete achievement, ideally with a number."
+        }
+      ]
+    },
+    {
+      "id": "hard-technical-decision",
+      "code": "\"Tell me about a technical decision you made.\"\n\nIn my last project we needed to store user sessions somewhere.\nWe chose Redis, because Redis is the best option for that.\nWe set it up in the cluster and we migrated the sessions.\nIt was a big project, it took around two months.\nAnd that was the decision.",
+      "findings": [
+        {
+          "lines": [
+            4
+          ],
+          "trap": "no-trade-offs",
+          "answer": "\"The best option\" with no alternatives, criteria or cost. Name what you compared (sticky sessions, database sessions, tokens), why Redis won for you, and what it cost (another system to run)."
+        },
+        {
+          "lines": [
+            5
+          ],
+          "trap": "we-not-i",
+          "answer": "\"We set it up and we migrated\" hides your part. What did you do: write the configuration, plan the migration, test the failover?"
+        },
+        {
+          "lines": [
+            7
+          ],
+          "trap": "no-result",
+          "answer": "The answer ends with no outcome. Say what changed, for example: \"we could autoscale the API, and users stopped being logged out on deploys.\""
+        }
+      ]
+    },
+    {
+      "id": "tight-deadline",
+      "code": "\"Tell me about a time you had a tight deadline.\"\n\nWe had a client integration that had to be ready in two weeks.\nWe worked really hard, we split the tasks and we did a lot of overtime.\nI think deadlines are normal in our area, you just have to focus.\nI'm someone who works well under pressure.\nIn the end we managed to deliver it.",
+      "findings": [
+        {
+          "lines": [
+            4
+          ],
+          "trap": "we-not-i",
+          "answer": "Everything is \"we\", and the only action named is overtime. What did you decide? Did you cut scope, warn your lead early, or protect the tests on the critical path?"
+        },
+        {
+          "lines": [
+            5
+          ],
+          "trap": "vague-or-hypothetical",
+          "answer": "Two lines of general opinions (\"deadlines are normal\", \"works well under pressure\") in place of what actually happened."
+        },
+        {
+          "lines": [
+            7
+          ],
+          "trap": "no-result",
+          "answer": "\"We managed to deliver it\": what, when, and what came after? \"We launched the two core flows on time, and the rest followed three weeks later.\""
+        }
+      ]
+    },
+    {
+      "id": "kafka-experience",
+      "code": "\"Have you worked with Kafka in production?\"\n\nYes, quite a lot actually.\nKafka is basically a database, so it's similar to working with Postgres.\nI think in general messaging is very important for microservices.\nAt my company there is another team that uses it,\nand that team was created after a reorganisation two years ago,\nwhen the platform area was split into three parts.",
+      "findings": [
+        {
+          "lines": [
+            3
+          ],
+          "trap": "bluffing",
+          "answer": "\"Yes, quite a lot\", but the next line shows otherwise (Kafka is an event log, not a database like Postgres), and the experience turns out to be another team's. Say your real level: \"Not in production; I've used it in a course project, producing and consuming events.\""
+        },
+        {
+          "lines": [
+            5
+          ],
+          "trap": "vague-or-hypothetical",
+          "answer": "A general opinion about messaging fills the space where a concrete example should be."
+        },
+        {
+          "lines": [
+            6
+          ],
+          "trap": "rambling-context",
+          "answer": "The answer drifts into the history of the other team. Stop after the honest answer and the one relevant fact, and offer what you do know."
+        }
+      ]
+    },
+    {
+      "id": "why-leave-current-job",
+      "code": "\"Why do you want to leave your current job?\"\n\nTo be honest, the company is a mess.\nThe architecture is terrible and nobody there knows how to fix it.\nMy last project failed because the other team delivered their API late.\nI want to grow, I want challenges, I want to learn.",
+      "findings": [
+        {
+          "lines": [
+            3
+          ],
+          "trap": "badmouthing-employer",
+          "answer": "Calling the current company \"a mess\" makes the interviewer picture you saying it about them. Talk about what you are moving towards."
+        },
+        {
+          "lines": [
+            5
+          ],
+          "trap": "blaming-others",
+          "answer": "A failed project blamed entirely on another team. If you mention it at all, say what you did and learned, for example agreeing a contract and a date with the other team earlier."
+        },
+        {
+          "lines": [
+            6
+          ],
+          "trap": "vague-or-hypothetical",
+          "answer": "\"Grow, challenges, learn\" fits any job. Name something specific about this role: its scale, its domain, the event-driven platform."
+        }
+      ]
+    },
+    {
+      "id": "critical-feedback",
+      "code": "\"Tell me about a time you received critical feedback.\"\n\nIn a review, my manager said I spend too much time making the code perfect.\nBut I think that's just how I am, I care about quality.\nAlso, she didn't really follow my work closely, so it wasn't fair.\nI didn't change much, because the feedback wasn't very useful.",
+      "findings": [
+        {
+          "lines": [
+            3
+          ],
+          "trap": "fake-weakness",
+          "answer": "The feedback chosen is a compliment in disguise (\"too perfect\"), so it shows nothing. Pick real feedback that was hard to hear."
+        },
+        {
+          "lines": [
+            5
+          ],
+          "trap": "blaming-others",
+          "answer": "The manager gets blamed for giving the feedback. Show that you listened and asked for examples, even if you didn't agree at first."
+        },
+        {
+          "lines": [
+            6
+          ],
+          "trap": "no-lesson",
+          "answer": "\"I didn't change much\" is the worst ending for this question. Say what you changed and how it turned out."
+        }
+      ]
+    },
+    {
+      "id": "disagree-with-manager",
+      "code": "\"Tell me about a time you disagreed with your manager.\"\n\nMy manager wanted to rewrite our monolith as microservices.\nI said no, because monoliths are always better for small teams.\nI've read that Netflix went back from microservices to a monolith.\nIn the end we kept the monolith, so I was right.",
+      "findings": [
+        {
+          "lines": [
+            4
+          ],
+          "trap": "no-trade-offs",
+          "answer": "\"Always better\" is a slogan, not a reason. Explain the criteria (team of four, deploy frequency, transactions) and what the monolith would cost you later."
+        },
+        {
+          "lines": [
+            5
+          ],
+          "trap": "bluffing",
+          "answer": "A confident fact that is likely wrong, here used to win the argument. If you're not sure of a fact, don't present it as proof."
+        },
+        {
+          "lines": [
+            6
+          ],
+          "trap": "we-not-i",
+          "answer": "\"We kept the monolith, so I was right\" claims a win without saying what you actually did: write a comparison, propose a modular monolith, agree on when to revisit. Disagreement stories are about how you worked together, not who won."
+        }
+      ]
+    },
+    {
+      "id": "last-project",
+      "code": "\"Tell me about the most important project you worked on.\"\n\nI designed the whole microservice architecture of our checkout.\nWe used Kafka, Kubernetes and MongoDB, because they are modern.\nMy previous company never let us use those technologies.\nIt's handling a lot of traffic now.",
+      "findings": [
+        {
+          "lines": [
+            3
+          ],
+          "trap": "bluffing",
+          "answer": "\"I designed the whole architecture\" is an exaggeration if you implemented part of it, and the follow-up questions will show it. Say exactly what your part was."
+        },
+        {
+          "lines": [
+            4
+          ],
+          "trap": "no-trade-offs",
+          "answer": "Technologies chosen \"because they are modern\", with no problem or criteria. Say why each was needed, or why you would choose differently."
+        },
+        {
+          "lines": [
+            5
+          ],
+          "trap": "badmouthing-employer",
+          "answer": "A complaint about the previous company that adds nothing. Leave it out."
+        }
+      ]
+    },
+    {
+      "id": "manager-improvement",
+      "code": "\"What would your manager say you need to improve?\"\n\nShe'd probably say I work too much and should rest more.\nI don't really get much feedback, she's always too busy for one-on-ones.\nI'll keep working hard, and I'm sure it will be fine.",
+      "findings": [
+        {
+          "lines": [
+            3
+          ],
+          "trap": "fake-weakness",
+          "answer": "\"I work too much\" is a disguised strength. Give a real area to improve and an example of it."
+        },
+        {
+          "lines": [
+            4
+          ],
+          "trap": "badmouthing-employer",
+          "answer": "A complaint about the manager sneaks in. Even if it's true, it adds nothing to your answer and costs goodwill."
+        },
+        {
+          "lines": [
+            5
+          ],
+          "trap": "no-result",
+          "answer": "No action and no progress, only \"it will be fine\". Say what you are doing about it and what has improved."
+        }
+      ]
+    }
+  ]
+}

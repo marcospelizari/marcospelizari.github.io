@@ -85,6 +85,11 @@ export const TOPIC_GROUPS: TopicGroup[] = [
         files: { essencial: 'essencial/kubernetes.json', intermediario: 'intermediario/kubernetes-intermediario.json', avancado: 'avancado/kubernetes-avancado.json' },
       },
       {
+        slug: 'cloud',
+        label: 'Cloud Fundamentals (AWS)',
+        files: { essencial: 'essencial/cloud.json' },
+      },
+      {
         slug: 'ci-cd',
         label: 'CI/CD',
         files: { essencial: 'essencial/ci-cd.json', intermediario: 'intermediario/ci-cd-intermediario.json', avancado: 'avancado/ci-cd-avancado.json' },
@@ -135,6 +140,22 @@ export const TOPIC_GROUPS: TopicGroup[] = [
         slug: 'boas-praticas',
         label: 'Best Practices & Clean Code',
         files: { essencial: 'essencial/boas-praticas.json' },
+      },
+      {
+        slug: 'refactoring',
+        label: 'Code Smells & Refactoring',
+        files: { essencial: 'essencial/refactoring.json' },
+      },
+    ],
+  },
+  {
+    label: 'Career',
+    icon: 'record_voice_over',
+    topics: [
+      {
+        slug: 'behavioral',
+        label: 'Behavioral Interviews',
+        files: { essencial: 'essencial/behavioral.json' },
       },
     ],
   },

@@ -1,0 +1,594 @@
+{
+  "title": "Code Smells & Refactoring",
+  "description": "Recognise the warning signs in code, name them, and clean them up in small, safe steps.",
+  "version": "Java 21",
+  "resumo": [
+    "A code smell is not a bug but a warning sign; refactoring changes structure, never behaviour.",
+    "Long method: extract steps into well-named methods until it reads like a summary.",
+    "God class: group methods by the fields they use and extract each group.",
+    "Duplicated code: one home per rule, but only merge what must change together.",
+    "Long parameter list: introduce a parameter object; replace boolean flags with enums.",
+    "Primitive obsession: value objects (Email, Money) validate once, on creation.",
+    "Feature envy: move the method to the data it uses (\"tell, don't ask\").",
+    "Repeated switch on type: move the behaviour into the types (enum or Strategy).",
+    "Magic numbers: named constants, enums, or configuration.",
+    "Deep nesting: guard clauses first, the main path at the left margin.",
+    "Dead code and speculative generality: delete it; Git remembers.",
+    "Refactor safely: tests first, small steps, IDE refactorings, separate commits."
+  ],
+  "subsections": [
+    {
+      "id": "what-are-code-smells",
+      "subtitle": "What Are Code Smells",
+      "description": "Warning signs in code, and the safe way to clean them up.",
+      "category": "boas-praticas",
+      "explanation": {
+        "text": "**Problem:** in a code-analysis interview you get forty lines and the question \"what would you improve here?\". The code compiles and probably works. You can tell something feels wrong, but you can't name it, so you can't explain it.\n\n**Concept:** a **code smell** is a warning sign in code: not a bug, but a pattern that usually makes code hard to read, hard to test or easy to break. Like a smell in a kitchen: it doesn't prove the food is bad, but it tells you where to look. The name comes from Martin Fowler's book *Refactoring*.\n\nSmells have **names**, and that's their real value: \"this method is a **long method**\", \"this class has **feature envy**\" is a precise, shared vocabulary, much better than \"this is messy\".\n\n**Refactoring** is the cure: changing the **structure** of code **without changing what it does**. Rename a variable, extract a method, move a method to another class. Each step is small, and the behaviour stays the same after every one.\n\nThe safety net is **tests**. You run them before you start and after each small step. If they stay green, the behaviour didn't change.\n\n**How it works:** when you read code, look for the smells in this topic, name each one, say **why** it hurts (what change becomes harder, what bug it invites), and propose the refactoring that removes it. That's exactly the structure a good interview answer has.",
+        "code": "public double calc(String t, double v, int c) {          // what are t, v, c?\n    double r = 0;\n    if (t.equals(\"A\")) {                                  // a type code in a String\n        r = v * 0.9;                                      // what is 0.9?\n    } else if (t.equals(\"B\")) {\n        r = v * 0.85;\n    }\n    if (c > 3) r = r - 5;                                 // what is 3? what is 5?\n    return r;                                             // money in a double\n}\n\n// The same behaviour, refactored step by step (tests green after each step)\npublic BigDecimal priceFor(CustomerType type, BigDecimal listPrice, int ordersThisYear) {\n    BigDecimal price = listPrice.multiply(type.priceFactor());\n    if (ordersThisYear > LOYALTY_THRESHOLD) {\n        price = price.subtract(LOYALTY_BONUS);\n    }\n    return price;\n}\n\n// Smells named: unclear names, type code, magic numbers, money as double\n// Refactorings:  rename, replace type code with enum, extract constants, BigDecimal",
+        "interviewQuestion": "What is a code smell, and what is refactoring?",
+        "interviewAnswer": "\"A code smell is a pattern that isn't a bug but usually makes code harder to understand or change, like a long method, duplicated logic or magic numbers. Refactoring is changing the structure of the code without changing its behaviour, in small steps, with tests run after each step to prove nothing changed. When I review code, I name the smell, explain what it makes harder, and propose the refactoring.\""
+      },
+      "mistake": {
+        "text": "Refactoring and new behaviour in the same change. When a test fails, nobody knows whether the restructuring broke something or the new feature is wrong, and the reviewer can't tell either. Refactor first, in its own commit with the tests green, then add the feature.",
+        "code": "// WRONG: one commit \"refactor discount + add VIP rule\"\n//   moved 4 methods, renamed 6 variables, AND changed the discount for VIP customers\n\n// RIGHT: two commits\n// 1. refactor(pricing): extract discount calculation        (behaviour unchanged, tests green)\n// 2. feat(pricing): VIP customers get 15% off                (new test for the new rule)"
+      }
+    },
+    {
+      "id": "long-method",
+      "subtitle": "Long Method",
+      "description": "A method that does many things: split it into named steps.",
+      "category": "boas-praticas",
+      "explanation": {
+        "text": "**Problem:** `checkout()` is 120 lines long. It validates the cart, calculates prices, applies coupons, charges the card, updates stock and sends an email. To change how coupons work, you have to read all 120 lines, and you're never sure what else you'll break.\n\n**Concept:** a **long method** does several things one after another. The usual sign: **comments that announce sections**, like `// validate`, `// calculate total`, `// send email`. Each comment is a method waiting to be born.\n\nLong methods are hard to read (you have to keep everything in your head), hard to test (you can't test the coupon logic alone), and they attract more code: the next developer adds their ten lines in the middle.\n\nThe cure is **Extract Method**: take a block that does one thing, move it into its own method, and give it a name that says **what** it does. The section comment becomes the method name.\n\nAfter a few extractions, the original method reads like a **table of contents**: `validate(cart); total = priceOf(cart); charge(customer, total); confirm(order);`. You read the high-level story in five lines, and only open a step when you need its details.\n\n**How it works:** in IntelliJ, select the lines and press **Ctrl+Alt+M** (Extract Method): the IDE works out the parameters and the return value for you. There's no magic line count, but if a method doesn't fit on your screen, or needs comments to explain its parts, it's probably doing too much.",
+        "code": "// Before: one method, sections announced by comments\npublic Order checkout(Cart cart, Customer customer) {\n    // validate\n    if (cart.items().isEmpty()) throw new IllegalStateException(\"Empty cart\");\n    for (Item item : cart.items()) {\n        if (item.quantity() <= 0) throw new IllegalArgumentException(\"Bad quantity\");\n    }\n    // calculate total\n    BigDecimal total = BigDecimal.ZERO;\n    for (Item item : cart.items()) {\n        total = total.add(item.price().multiply(BigDecimal.valueOf(item.quantity())));\n    }\n    // charge and confirm\n    payments.charge(customer, total);\n    Order order = orders.save(new Order(customer, cart.items(), total));\n    mailer.sendConfirmation(customer, order);\n    return order;\n}\n\n// After: the method reads like a table of contents\npublic Order checkout(Cart cart, Customer customer) {\n    validate(cart);\n    BigDecimal total = totalOf(cart);\n    payments.charge(customer, total);\n    Order order = orders.save(new Order(customer, cart.items(), total));\n    mailer.sendConfirmation(customer, order);\n    return order;\n}",
+        "interviewQuestion": "How do you deal with a method that is too long?",
+        "interviewAnswer": "\"I look for the blocks that do one thing, often the ones introduced by a comment, and extract each into a method named after what it does, so the original method reads like a summary of steps. Each step can then be read, tested and changed on its own. I do it in small steps with the IDE's Extract Method and run the tests after each one.\""
+      },
+      "mistake": {
+        "text": "Extracting methods but keeping vague names: `process()`, `handle()`, `doStep2()`. The code is split, but the reader still has to open every method to know what it does. The name is the whole point of extracting.",
+        "code": "// WRONG: split, but the names say nothing\npublic Order checkout(Cart cart, Customer customer) {\n    step1(cart);\n    BigDecimal t = process(cart);\n    return handle(customer, t);\n}\n\n// RIGHT: each name says what the step does\npublic Order checkout(Cart cart, Customer customer) {\n    validate(cart);\n    BigDecimal total = totalOf(cart);\n    return chargeAndConfirm(customer, cart, total);\n}"
+      }
+    },
+    {
+      "id": "large-class",
+      "subtitle": "Large Class (God Class)",
+      "description": "A class that knows and does everything: split it by responsibility.",
+      "category": "boas-praticas",
+      "explanation": {
+        "text": "**Problem:** `UserService` has 1,400 lines and 60 methods. It registers users, hashes passwords, sends emails, generates PDF reports and exports CSV files. Every developer edits it every week, merge conflicts are constant, and its constructor takes eleven dependencies.\n\n**Concept:** a **large class**, nicknamed a **god class**, has taken on many unrelated **responsibilities**. It's the class version of the long method, and it breaks the **Single Responsibility Principle**: a class should have **one reason to change**. This one changes when the email layout changes, when the CSV format changes, and when the password rules change.\n\nSigns to look for: a vague name (`Manager`, `Helper`, `Service` with nothing before it); **many dependencies** in the constructor; groups of methods that use **different fields** (the email methods use `mailer` and `templates`, the report methods use `pdf`); and a test class that needs ten mocks to test one method.\n\nThe cure is **Extract Class**: find a group of methods and fields that belong together, move them into a new class with a clear name (`WelcomeMailer`, `UserReportExporter`), and let the original class use it.\n\n**How it works:** group the methods by the fields they use. Each group is usually a class waiting to come out. Move one group at a time, run the tests, and repeat. The constructor's dependency list shrinks with every move, which is a good way to see your progress.",
+        "code": "// Before: one class, four reasons to change\n@Service\npublic class UserService {\n    private final UserRepository users;\n    private final PasswordEncoder encoder;\n    private final JavaMailSender mailer;\n    private final TemplateEngine templates;\n    private final PdfWriter pdf;\n\n    public User register(String email, String password) { ... }    // users, encoder\n    public void changePassword(Long id, String password) { ... }    // users, encoder\n    public void sendWelcome(User user) { ... }                      // mailer, templates\n    public void sendPasswordReset(User user) { ... }                // mailer, templates\n    public byte[] monthlyReport(YearMonth month) { ... }            // users, pdf\n}\n\n// After: each class has one reason to change\n@Service class UserService       { UserRepository users; PasswordEncoder encoder;  // register, changePassword\n                                   UserMailer mailer; }\n@Service class UserMailer        { JavaMailSender mailer; TemplateEngine templates; } // sendWelcome, sendPasswordReset\n@Service class UserReportService { UserRepository users; PdfWriter pdf; }           // monthlyReport",
+        "interviewQuestion": "How do you recognize and split a class that does too much?",
+        "interviewAnswer": "\"Signs are a vague name, many constructor dependencies, groups of methods that use different fields, and tests that need lots of mocks. That class has several reasons to change, which breaks the Single Responsibility Principle. I group the methods by the fields and dependencies they use, and extract each group into its own well-named class, one group at a time with the tests green.\""
+      },
+      "mistake": {
+        "text": "Splitting by technical type instead of by responsibility: `UserValidator`, `UserHelper`, `UserUtils`. The code is spread over more files, but each one still changes for every reason. Split along what changes together: mail, reports, accounts.",
+        "code": "// WRONG: split by kind of code; every change still touches all of them\nclass UserHelper { ... }       // a bit of mail, a bit of reports\nclass UserUtils { ... }        // more of the same\nclass UserValidator { ... }\n\n// RIGHT: split by responsibility\nclass UserService { ... }       // accounts: register, change password\nclass UserMailer { ... }        // emails to users\nclass UserReportService { ... } // reports about users"
+      }
+    },
+    {
+      "id": "duplicated-code",
+      "subtitle": "Duplicated Code",
+      "description": "The same rule in several places: give it one home.",
+      "category": "boas-praticas",
+      "explanation": {
+        "text": "**Problem:** the rule \"orders above 200 get free shipping\" is written in the checkout, in the cart preview and in the order confirmation email. Marketing changes the limit to 150. Two places get updated; the email still promises free shipping only above 200.\n\n**Concept:** **duplicated code** means the same piece of **knowledge** lives in more than one place. Every copy must be found and changed together, and sooner or later one is forgotten. The bug isn't in any one copy: it's in the **difference** between them.\n\nThis is what the **DRY** principle is about (Don't Repeat Yourself): each rule should have **one** home in the code.\n\nBut careful: DRY is about **knowledge**, not about text that happens to look alike. Two lines that look the same but mean different things, like a password minimum of 8 characters and a username minimum of 8, are **not** duplication. If you merge them, changing one rule silently changes the other.\n\nThe fixes depend on the shape of the copies.\n\n**Extract Method**: the same lines in two methods of one class.\n\n**Extract a shared class or method**: the same rule in several classes, such as a `ShippingPolicy` with `isFree(total)`.\n\n**A named constant**: the same important number repeated in several places.\n\n**How it works:** before merging two copies, ask: \"if the business changes one of them, must the other change too?\" If yes, it's duplication: give it one home. If no, leave them apart.",
+        "code": "// Before: one rule, three copies\n// CheckoutService\nif (order.total().compareTo(new BigDecimal(\"200\")) > 0) shipping = BigDecimal.ZERO;\n// CartPreview\nboolean free = cart.total().compareTo(new BigDecimal(\"200\")) > 0;\n// ConfirmationEmail (forgotten when the limit changed to 150)\nif (order.total().compareTo(new BigDecimal(\"200\")) > 0) body.append(\"Free shipping!\");\n\n// After: one home for the rule\npublic final class ShippingPolicy {\n    private static final BigDecimal FREE_SHIPPING_ABOVE = new BigDecimal(\"150\");\n\n    public static boolean isFree(BigDecimal total) {\n        return total.compareTo(FREE_SHIPPING_ABOVE) > 0;\n    }\n}\n\nif (ShippingPolicy.isFree(order.total())) shipping = BigDecimal.ZERO;\nboolean free = ShippingPolicy.isFree(cart.total());\nif (ShippingPolicy.isFree(order.total())) body.append(\"Free shipping!\");\n\n// NOT duplication: same text, different knowledge\nstatic final int PASSWORD_MIN_LENGTH = 8;   // a security rule\nstatic final int USERNAME_MIN_LENGTH = 8;   // a usability rule: may change independently",
+        "interviewQuestion": "When is duplicated code a problem, and how do you remove it?",
+        "interviewAnswer": "\"It's a problem when the same knowledge, a business rule or a calculation, lives in several places, because a change has to find every copy and one always gets missed. I give the rule one home, extracting a method, a small policy class or a named constant, and call it from everywhere. But I only merge things that must change together; code that just looks similar but means different things stays separate.\""
+      },
+      "mistake": {
+        "text": "Merging code that only looks alike. A shared helper now serves two rules that change for different reasons, and it slowly grows flags and `if`s to tell its callers apart. That is worse than the duplication it replaced.",
+        "code": "// WRONG: one helper for two different rules, now full of flags\nstatic boolean isValid(String s, boolean isPassword, boolean isAdmin) {\n    if (isPassword && isAdmin) return s.length() >= 12;\n    return s.length() >= 8;\n}\n\n// RIGHT: two rules, two homes, free to change separately\nstatic boolean isValidPassword(String s, Role role) { return s.length() >= role.minPasswordLength(); }\nstatic boolean isValidUsername(String s) { return s.length() >= 8; }"
+      }
+    },
+    {
+      "id": "long-parameter-list",
+      "subtitle": "Long Parameter List",
+      "description": "Too many parameters: group the ones that travel together.",
+      "category": "boas-praticas",
+      "explanation": {
+        "text": "**Problem:** `createShipment(String name, String street, String number, String city, String zip, String country, BigDecimal weight, boolean express, boolean insured)`. Nine parameters. At the call site you see `createShipment(n, s, \"12\", c, z, \"BR\", w, true, false)`, and nobody can tell what `true, false` mean, or whether city and zip were swapped.\n\n**Concept:** a **long parameter list** is a method with many parameters, roughly more than three or four. It's hard to call correctly: values of the same type can be **swapped** without any compiler error. And it's hard to read: `true, false` at the call site means nothing.\n\nVery often some parameters **always travel together**: street, number, city, zip and country appear side by side in method after method. That group is called a **data clump**, and it's an object that hasn't been created yet: an `Address`.\n\nFixes:\n\n**Introduce Parameter Object**: replace the group with one object (`Address`, `DateRange`, `Money`). The method gets shorter, and the object can check itself (a valid zip code) and gain behaviour later.\n\n**Pass the whole object** instead of pulling five fields out of it: `ship(order)`, not `ship(order.id(), order.customer(), order.total())`.\n\n**Replace boolean flags**: `true, false` means the method does two or more different things. Use an enum (`ShippingSpeed.EXPRESS`) or split it into two methods.\n\n**How it works:** in Java a **record** is the quickest parameter object: `record Address(String street, String number, String city, String zip, String country) {}`.",
+        "code": "// Before: nine parameters, two of them unreadable flags\npublic Shipment createShipment(String name, String street, String number, String city,\n                               String zip, String country, BigDecimal weightKg,\n                               boolean express, boolean insured) { ... }\n\ncreateShipment(\"Ana\", \"Rua A\", \"12\", \"01310-100\", \"São Paulo\", \"BR\",   // zip and city swapped:\n               new BigDecimal(\"2.5\"), true, false);                    // compiles fine\n\n// After: the data clump becomes an object, the flags become words\npublic record Address(String street, String number, String city, String zip, String country) {}\n\npublic enum Speed { STANDARD, EXPRESS }\n\npublic Shipment createShipment(String recipient, Address to, BigDecimal weightKg,\n                               Speed speed, Insurance insurance) { ... }\n\ncreateShipment(\"Ana\",\n               new Address(\"Rua A\", \"12\", \"São Paulo\", \"01310-100\", \"BR\"),\n               new BigDecimal(\"2.5\"), Speed.EXPRESS, Insurance.NONE);",
+        "interviewQuestion": "What do you do with a method that takes many parameters?",
+        "interviewAnswer": "\"Many parameters make calls easy to get wrong, because values of the same type can be swapped without a compile error, and boolean flags are unreadable at the call site. I look for parameters that always travel together and introduce a parameter object, often a record like `Address` or `DateRange`. I pass whole objects instead of their fields, and replace boolean flags with an enum or separate methods.\""
+      },
+      "mistake": {
+        "text": "Hiding a long parameter list inside a \"context\" or `Map<String, Object>`. The method signature looks short, but now nobody knows which keys are required, typos fail at runtime, and the compiler can't help at all.",
+        "code": "// WRONG: short signature, hidden mess\npublic Shipment createShipment(Map<String, Object> params) {\n    String city = (String) params.get(\"citty\");     // typo: null at runtime\n    ...\n}\n\n// RIGHT: a typed object; the compiler checks every field\npublic Shipment createShipment(String recipient, Address to, BigDecimal weightKg, Speed speed)"
+      }
+    },
+    {
+      "id": "primitive-obsession",
+      "subtitle": "Primitive Obsession",
+      "description": "Using String, int and double for things that deserve their own type.",
+      "category": "boas-praticas",
+      "explanation": {
+        "text": "**Problem:** an email is a `String`, a tax id is a `String`, an amount is a `BigDecimal` and its currency another `String`. A method `transfer(String from, String to, BigDecimal amount, String currency)` happily accepts the currency in the account field, and an email like `\"ana\"` is accepted everywhere, because to Java a String is a String.\n\n**Concept:** **primitive obsession** means using basic types (`String`, `int`, `double`, `BigDecimal`) for ideas that have their own **rules**: an email must contain `@`, money has a currency and two decimals, a tax id has check digits, a percentage goes from 0 to 100.\n\nWith plain strings, those rules end up **scattered**: the email is validated in the controller, again in the service, and forgotten in the batch import. Nothing stops you from passing a tax id where an email is expected.\n\nThe cure is a **value object**: a small, immutable type for the idea, such as `Email`, `Money`, `Cpf` or `Percentage`. It **checks its own rules once, when it's created**, so an `Email` object is valid by definition, everywhere. Like a passport: once issued, nobody re-checks your birth certificate at every border.\n\nValue objects also make **signatures speak**: `transfer(AccountId from, AccountId to, Money amount)` can't be called with the arguments in the wrong order.\n\n**How it works:** in Java, a **record** with a validating constructor is the easiest value object. Add the behaviour that belongs to the idea, such as `Money.add` refusing to mix currencies.",
+        "code": "// Before: every idea is a String or a number\npublic void register(String email, String cpf, int discountPercent) { ... }\nregister(\"12345678900\", \"ana@shop.com\", 150);      // swapped, and 150%: compiles fine\n\n// After: value objects check their rules once, on creation\npublic record Email(String value) {\n    public Email {\n        if (value == null || !value.matches(\"^[^@\\\\s]+@[^@\\\\s]+\\\\.[^@\\\\s]+$\"))\n            throw new IllegalArgumentException(\"Invalid email: \" + value);\n    }\n}\n\npublic record Percentage(int value) {\n    public Percentage {\n        if (value < 0 || value > 100) throw new IllegalArgumentException(\"0 to 100: \" + value);\n    }\n}\n\npublic record Money(BigDecimal amount, Currency currency) {\n    public Money add(Money other) {\n        if (!currency.equals(other.currency)) throw new IllegalArgumentException(\"Different currencies\");\n        return new Money(amount.add(other.amount), currency);\n    }\n}\n\npublic void register(Email email, Cpf cpf, Percentage discount) { ... }\n// register(cpf, email, ...)  -> compile error: the types don't match",
+        "interviewQuestion": "What is primitive obsession, and how do value objects help?",
+        "interviewAnswer": "\"Primitive obsession is representing domain ideas like emails, money or ids with plain strings and numbers, so their rules get validated in scattered places, or not at all, and values can be swapped without the compiler noticing. A value object, usually an immutable record, validates itself when it's created, so every instance is valid, and it carries the behaviour that belongs to the idea, like `Money.add` checking currencies. It also makes method signatures type-safe.\""
+      },
+      "mistake": {
+        "text": "Money as `double`. Binary floating point can't represent most decimal fractions, so totals drift by cents (`0.1 + 0.2` is `0.30000000000000004`). Use `BigDecimal` (or a `Money` value object built on it), created from a String.",
+        "code": "// WRONG\ndouble total = 0.1 + 0.2;                       // 0.30000000000000004\nnew BigDecimal(0.1);                            // 0.1000000000000000055511151231257827...\n\n// RIGHT\nBigDecimal total = new BigDecimal(\"0.10\").add(new BigDecimal(\"0.20\"));   // 0.30"
+      }
+    },
+    {
+      "id": "feature-envy",
+      "subtitle": "Feature Envy",
+      "description": "A method more interested in another class's data than its own.",
+      "category": "boas-praticas",
+      "explanation": {
+        "text": "**Problem:** `InvoiceService.lineTotal(item)` calls `item.getPrice()`, `item.getQuantity()`, `item.getDiscount()` and `item.getTaxRate()`, and does all the arithmetic itself. The same calculation, slightly different, also appears in `CartService` and `ReportService`.\n\n**Concept:** a method has **feature envy** when it uses another object's data much more than its own: it keeps reaching into the other object with getters to make decisions about it. Like a neighbour who comes over every day to rearrange your furniture.\n\nThe result is that the knowledge about `Item` (how its total is calculated) lives **outside** `Item`, scattered across the services that need it. The `Item` class becomes a bag of getters and setters with no behaviour, called an **anemic** object.\n\nThe cure is **Move Method**: move the calculation **into the class that owns the data**. `item.total()` instead of `service.lineTotal(item)`. The rule now has one home, next to the fields it uses, and every caller asks the item instead of doing its homework for it.\n\nA helpful slogan here is **\"Tell, don't ask\"**: tell an object what you need (`item.total()`, `account.withdraw(amount)`), instead of asking for its data and deciding for it (`if (account.getBalance() >= amount) account.setBalance(...)`).\n\n**How it works:** look for methods whose body is mostly `other.getX()` calls. Move the method into `other` (in IntelliJ: F6, Move), and leave the old method calling the new one until all callers are updated.",
+        "code": "// Before: the service does the item's job, using only the item's data\npublic class InvoiceService {\n    BigDecimal lineTotal(Item item) {\n        BigDecimal gross = item.getPrice().multiply(BigDecimal.valueOf(item.getQuantity()));\n        BigDecimal net = gross.subtract(item.getDiscount());\n        return net.add(net.multiply(item.getTaxRate())).setScale(2, RoundingMode.HALF_UP);\n    }\n}\n\n// After: the calculation lives with its data\npublic class Item {\n    private BigDecimal price;\n    private int quantity;\n    private BigDecimal discount;\n    private BigDecimal taxRate;\n\n    public BigDecimal total() {\n        BigDecimal net = price.multiply(BigDecimal.valueOf(quantity)).subtract(discount);\n        return net.add(net.multiply(taxRate)).setScale(2, RoundingMode.HALF_UP);\n    }\n}\n\nBigDecimal invoiceTotal = items.stream().map(Item::total).reduce(BigDecimal.ZERO, BigDecimal::add);\n\n// Tell, don't ask\nif (account.getBalance().compareTo(amount) >= 0) account.setBalance(account.getBalance().subtract(amount));  // ask\naccount.withdraw(amount);                                                                                // tell",
+        "interviewQuestion": "What is feature envy, and how do you fix it?",
+        "interviewAnswer": "\"Feature envy is when a method uses another object's data more than its own, pulling values out with getters to make decisions that belong to that object. It spreads the object's rules across other classes and leaves the object anemic. I fix it by moving the method into the class that owns the data, following 'tell, don't ask', so the rule lives in one place next to its fields.\""
+      },
+      "mistake": {
+        "text": "Generating getters and setters for every field by reflex. Every field becomes public in practice, and any class can change the object's state without its rules: a negative balance, an order marked paid without a payment. Expose behaviour instead.",
+        "code": "// WRONG: anyone can break the rules\norder.setStatus(OrderStatus.PAID);              // no payment recorded\naccount.setBalance(new BigDecimal(\"-500\"));     // overdraft by accident\n\n// RIGHT: methods that keep the object valid\norder.markPaid(payment);                        // checks the amount, records the payment\naccount.withdraw(new BigDecimal(\"500\"));        // refuses when funds are insufficient"
+      }
+    },
+    {
+      "id": "switch-on-type",
+      "subtitle": "Switch on Type",
+      "description": "The same switch over a type in many places: let each type decide.",
+      "category": "boas-praticas",
+      "explanation": {
+        "text": "**Problem:** a `switch (customer.getType())` with `REGULAR`, `VIP` and `EMPLOYEE` appears in the discount calculation, the shipping cost, the email greeting and the credit limit. The business adds a `PARTNER` type, and you have to find every switch. One is missed, and partners silently fall into the `default` branch.\n\n**Concept:** a **switch on type** (or a chain of `if/else` over a type code) decides behaviour by **asking what kind of thing** an object is. One switch is fine. The smell is the **same switch repeated** in many places: every new type means editing all of them. This breaks the **Open/Closed Principle**: adding a type should mean **adding** code, not changing code all over the system.\n\nThe cure is **Replace Conditional with Polymorphism**: give each type its own implementation of the behaviour, and let the object decide. Two common shapes in Java:\n\n**An enum with behaviour**: each constant implements the method (`VIP.discountFor(total)`). Good when the behaviour is small.\n\n**An interface with one class per type** (the **Strategy** pattern): `DiscountPolicy` with `VipDiscount`, `RegularDiscount`. Good when the behaviour is bigger or needs dependencies.\n\nThen the caller just says `customer.type().discountFor(total)`, with no switch at all. A new type is a new constant or a new class, and the compiler makes you implement every method.\n\n**How it works:** not every switch is a smell. A single switch that turns input into an object (a **factory**) is fine. Look for the **same** switch, over the **same** type, in **several** places.",
+        "code": "// Before: the same switch in four places; PARTNER forgotten in one\nBigDecimal discount = switch (customer.getType()) {\n    case \"VIP\" -> total.multiply(new BigDecimal(\"0.10\"));\n    case \"EMPLOYEE\" -> total.multiply(new BigDecimal(\"0.20\"));\n    default -> BigDecimal.ZERO;\n};\n// ...and again in shipping, greeting, credit limit\n\n// After: each type carries its own behaviour\npublic enum CustomerType {\n    REGULAR  { BigDecimal discountRate() { return BigDecimal.ZERO; } },\n    VIP      { BigDecimal discountRate() { return new BigDecimal(\"0.10\"); } },\n    EMPLOYEE { BigDecimal discountRate() { return new BigDecimal(\"0.20\"); } },\n    PARTNER  { BigDecimal discountRate() { return new BigDecimal(\"0.05\"); } };   // new type: one place\n\n    abstract BigDecimal discountRate();\n\n    public BigDecimal discountFor(BigDecimal total) {\n        return total.multiply(discountRate()).setScale(2, RoundingMode.HALF_UP);\n    }\n}\n\nBigDecimal discount = customer.type().discountFor(total);    // no switch",
+        "interviewQuestion": "When would you replace a switch with polymorphism?",
+        "interviewAnswer": "\"When the same switch over a type appears in several places, because every new type then means finding and editing all of them, and a missed one silently falls into the default. I move the behaviour into the types, with an enum with methods for small cases or a Strategy interface with one class per type, so adding a type is adding code in one place and the compiler checks it's complete. A single switch in a factory is fine.\""
+      },
+      "mistake": {
+        "text": "A `default` branch that hides new types. When someone adds `PARTNER`, the switch quietly gives partners the default behaviour instead of failing. With an enum, a switch expression without `default` makes the compiler point at every place that needs a decision.",
+        "code": "// WRONG: new types silently get \"regular\" treatment\nBigDecimal rate = switch (type) {\n    case VIP -> new BigDecimal(\"0.10\");\n    default -> BigDecimal.ZERO;\n};\n\n// RIGHT: exhaustive switch over an enum, no default\nBigDecimal rate = switch (type) {\n    case REGULAR -> BigDecimal.ZERO;\n    case VIP -> new BigDecimal(\"0.10\");\n    case EMPLOYEE -> new BigDecimal(\"0.20\");\n};   // adding PARTNER makes this a compile error until it is handled"
+      }
+    },
+    {
+      "id": "magic-numbers-and-strings",
+      "subtitle": "Magic Numbers and Strings",
+      "description": "Unexplained literals: give them a name.",
+      "category": "boas-praticas",
+      "explanation": {
+        "text": "**Problem:** `if (attempts > 3)`, `price * 0.85`, `status == 2`, `if (role.equals(\"ADM\"))`. Why 3? What is 0.85? What does status 2 mean? And when the business changes the limit of 3 attempts to 5, how many places have a `3` that means that?\n\n**Concept:** a **magic number** (or magic string) is a literal value in the code whose **meaning isn't written anywhere**. The reader has to guess, and a search for \"3\" finds hundreds of unrelated threes.\n\nMagic values cause three problems.\n\n**Unreadable**: `price * 0.85` doesn't say \"15% loyalty discount\".\n\n**Hard to change**: the same value is repeated, and one copy gets missed.\n\n**Easy to mistype**: `\"ADM\"` in one place, `\"ADMIN\"` in another, and the compiler can't tell.\n\nThe fixes:\n\n**A named constant**: `MAX_LOGIN_ATTEMPTS = 3`, `LOYALTY_DISCOUNT = new BigDecimal(\"0.15\")`. The name explains it, and there's one place to change it.\n\n**An enum** for a fixed set of codes: `OrderStatus.SHIPPED` instead of `2`, `Role.ADMIN` instead of `\"ADM\"`. The compiler then rejects a typo.\n\n**Configuration** (`application.yml` with `@ConfigurationProperties`) for values the business may change without a new release, such as limits and rates.\n\n**How it works:** not every literal is magic. `0` and `1` as starting values, `i + 1`, or `100` in \"percent of 100\" are clear in context. Ask: \"would a new teammate know why this value is here?\"",
+        "code": "// Before\nif (attempts > 3) lock(user);\nBigDecimal price = listPrice.multiply(new BigDecimal(\"0.85\"));\nif (order.getStatus() == 2) notifyCustomer(order);\nif (user.getRole().equals(\"ADM\")) showAdminMenu();\n\n// After\nprivate static final int MAX_LOGIN_ATTEMPTS = 3;\nprivate static final BigDecimal LOYALTY_PRICE_FACTOR = new BigDecimal(\"0.85\");   // 15% off\n\nif (attempts > MAX_LOGIN_ATTEMPTS) lock(user);\nBigDecimal price = listPrice.multiply(LOYALTY_PRICE_FACTOR);\nif (order.status() == OrderStatus.SHIPPED) notifyCustomer(order);\nif (user.role() == Role.ADMIN) showAdminMenu();\n\n// Values the business tunes: configuration, not code\n// application.yml\n//   login:\n//     max-attempts: 3\n@ConfigurationProperties(\"login\")\npublic record LoginProperties(int maxAttempts) {}",
+        "interviewQuestion": "Why are magic numbers a problem?",
+        "interviewAnswer": "\"A magic number is a literal whose meaning isn't stated, like `0.85` or `status == 2`. It forces readers to guess, it gets repeated so a change misses some copies, and with magic strings a typo compiles fine. I replace them with named constants, enums for fixed sets of codes, or configuration properties for values the business tunes, so the name explains the value and there's one place to change it.\""
+      },
+      "mistake": {
+        "text": "A constant named after its value instead of its meaning: `THREE = 3`, `ZERO_EIGHTY_FIVE = 0.85`. It removes the literal but explains nothing, and when the value changes to 5 the name becomes a lie.",
+        "code": "// WRONG: the name repeats the value\nprivate static final int THREE = 3;\nif (attempts > THREE) lock(user);            // and when the limit becomes 5?\n\n// RIGHT: the name says what it means\nprivate static final int MAX_LOGIN_ATTEMPTS = 3;\nif (attempts > MAX_LOGIN_ATTEMPTS) lock(user);"
+      }
+    },
+    {
+      "id": "deep-nesting-and-guard-clauses",
+      "subtitle": "Deep Nesting and Guard Clauses",
+      "description": "Arrow-shaped code: handle the exceptions first and return early.",
+      "category": "boas-praticas",
+      "explanation": {
+        "text": "**Problem:** the real work of `approveLoan` is on line 14, indented six levels deep, inside `if (customer != null)`, `if (customer.isActive())`, `if (amount > 0)`, `if (score >= 600)`... At the bottom, a staircase of `else` branches throws different errors, and you can't tell which `else` belongs to which `if`.\n\n**Concept:** **deep nesting** is code that keeps going **inwards**: conditions inside conditions inside loops. The shape on screen looks like an arrow pointing right, which is why it's sometimes called **arrow code**. To understand the innermost line, you have to hold every condition above it in your head at once.\n\nThe cure is the **guard clause**: check the special and invalid cases **first**, and **leave immediately** (`return` or `throw`) when one applies. Like a bouncer at the door: problems are turned away at the entrance, and inside, everyone can just enjoy the party.\n\nAfter the guards, the main logic sits at the **left margin**, at the first level of indentation, and reads straight down. Each guard is one line saying exactly what's rejected and why, with its error right next to it.\n\nInside loops, **`continue`** does the same job: skip the items that don't apply, early, instead of wrapping the body in an `if`.\n\n**How it works:** take the outermost `if`, invert its condition, and make the `else` branch an early exit. Repeat for the next level. Extracting the inner block into a named method also helps when nesting comes from loops.",
+        "code": "// Before: the real work is buried six levels deep\npublic Loan approve(Customer customer, BigDecimal amount) {\n    if (customer != null) {\n        if (customer.isActive()) {\n            if (amount.signum() > 0) {\n                if (customer.score() >= 600) {\n                    return loans.create(customer, amount);\n                } else {\n                    throw new LoanRejectedException(\"Score too low\");\n                }\n            } else {\n                throw new IllegalArgumentException(\"Amount must be positive\");\n            }\n        } else {\n            throw new LoanRejectedException(\"Inactive customer\");\n        }\n    } else {\n        throw new IllegalArgumentException(\"Customer is required\");\n    }\n}\n\n// After: guard clauses first, the main path at the left margin\npublic Loan approve(Customer customer, BigDecimal amount) {\n    if (customer == null) throw new IllegalArgumentException(\"Customer is required\");\n    if (!customer.isActive()) throw new LoanRejectedException(\"Inactive customer\");\n    if (amount.signum() <= 0) throw new IllegalArgumentException(\"Amount must be positive\");\n    if (customer.score() < MIN_SCORE) throw new LoanRejectedException(\"Score too low\");\n\n    return loans.create(customer, amount);\n}",
+        "interviewQuestion": "How do guard clauses improve deeply nested code?",
+        "interviewAnswer": "\"Guard clauses handle the invalid and special cases first and exit immediately with a return or throw, so the main logic isn't buried inside many levels of `if`. Each rule becomes one line with its error right next to it, the happy path reads straight down at the left margin, and there's no staircase of `else` branches to match up. In loops I use `continue` the same way.\""
+      },
+      "mistake": {
+        "text": "Inverting the conditions but keeping the `else`. Once a guard returns or throws, the `else` is redundant, and keeping it pushes the main path back into a nested block.",
+        "code": "// WRONG: the guard exits, yet the main path is still nested\nif (customer == null) {\n    throw new IllegalArgumentException(\"Customer is required\");\n} else {\n    return loans.create(customer, amount);\n}\n\n// RIGHT: no else after an early exit\nif (customer == null) throw new IllegalArgumentException(\"Customer is required\");\nreturn loans.create(customer, amount);"
+      }
+    },
+    {
+      "id": "dead-code-and-speculative-generality",
+      "subtitle": "Dead Code and Speculative Generality",
+      "description": "Code nobody uses, and abstractions built for a future that never came.",
+      "category": "boas-praticas",
+      "explanation": {
+        "text": "**Problem:** the project has a `PaymentProcessorFactoryProvider` with one implementation, an `exportToXml()` that no screen calls since 2021, 40 lines of commented-out code \"just in case\", and a `boolean legacyMode` parameter that is always `false`. Every new developer reads all of it, trying to understand what it's for.\n\n**Concept:** two related smells.\n\n**Dead code**: code that never runs or is never used. Unused methods, private fields nobody reads, parameters always passed the same value, branches that can never be true, and **commented-out code**. It costs nothing to the computer, but a lot to every reader: they assume it matters, and they keep maintaining it, updating it in refactorings and fixing it when the build breaks.\n\n**Speculative generality**: flexibility built for a future that hasn't come. An interface with one implementation \"in case we change it\", a factory for a single class, parameters \"for later\", a plugin system nobody plugs into. It's the **YAGNI** principle (You Aren't Gonna Need It) being ignored.\n\nThe cure for both is the same, and very satisfying: **delete it**. Remove the unused method, inline the one-implementation interface, drop the always-`false` parameter. **Git remembers everything**: if it's ever needed, it's one `git log -S` away. That's also why commented-out code never needs to be kept.\n\n**How it works:** the IDE marks unused code in grey and shows \"no usages\". Before deleting public code, check that nothing outside the project uses it (another service, reflection, a scheduled job), then delete, run the tests, and commit.",
+        "code": "// Before\npublic interface DiscountCalculator {                 // one implementation, ever\n    BigDecimal calculate(Order order, boolean legacyMode);\n}\n\npublic class DefaultDiscountCalculator implements DiscountCalculator {\n    @Override\n    public BigDecimal calculate(Order order, boolean legacyMode) {   // always called with false\n        if (legacyMode) {\n            return oldCalculation(order);\n        }\n        // BigDecimal d = order.total().multiply(new BigDecimal(\"0.05\"));\n        // if (order.isVip()) d = d.multiply(new BigDecimal(\"2\"));\n        // return d;\n        return order.total().multiply(DISCOUNT_RATE);\n    }\n\n    private BigDecimal oldCalculation(Order order) { ... }           // unreachable in practice\n\n    public String exportToXml(Order order) { ... }                    // no usages\n}\n\n// After: what the system actually does\npublic class DiscountCalculator {\n    public BigDecimal calculate(Order order) {\n        return order.total().multiply(DISCOUNT_RATE);\n    }\n}\n// The old code is still in Git: git log -S \"oldCalculation\"",
+        "interviewQuestion": "What should you do with dead code or abstractions nobody uses?",
+        "interviewAnswer": "\"I delete them. Dead code and unused abstractions still cost reading and maintenance time, and people assume they matter. Version control keeps the history, so commented-out code and 'just in case' methods don't need to stay. Before deleting public code I check it isn't used outside the project, through reflection or another service, then delete it, run the tests and commit. And I add an abstraction when a second real case appears, not before.\""
+      },
+      "mistake": {
+        "text": "Keeping commented-out code \"in case we need it again\". Nobody knows whether it still compiles, whether it was a bug or a feature, or who may delete it, so it stays forever. Git already keeps it: delete it and mention it in the commit message if it matters.",
+        "code": "// WRONG\n// public void oldSync() {\n//     legacyClient.pushAll(repository.findAll());   // still needed?? (2022)\n// }\n\n// RIGHT: delete; find it again when needed\n// git log -S \"oldSync\" --oneline\n// 8e7d6c5 refactor: remove legacy sync (replaced by events)"
+      }
+    },
+    {
+      "id": "refactoring-safely",
+      "subtitle": "Refactoring Safely",
+      "description": "Small steps, tests first, behaviour unchanged.",
+      "category": "boas-praticas",
+      "explanation": {
+        "text": "**Problem:** a developer decides to \"clean up\" a 2,000-line legacy service over a weekend. On Monday there are 300 changed lines across 40 files, three tests fail for unclear reasons, and nobody dares to merge it. The branch is abandoned.\n\n**Concept:** refactoring is safe when it follows a few rules.\n\n**Tests first.** Before changing anything, make sure tests cover the behaviour you're about to touch. If there are none, which is common in legacy code, first write **characterization tests**: tests that record what the code does **today**, right or wrong, so you'll notice if your refactoring changes it.\n\n**Small steps.** One refactoring at a time: rename, then run the tests; extract a method, then run the tests. When something breaks, you know it was the last small step, and undoing it is trivial.\n\n**Use the IDE's refactorings.** Rename (Shift+F6), Extract Method (Ctrl+Alt+M), Move (F6) and Inline (Ctrl+Alt+N) in IntelliJ update every usage correctly, which hand edits often miss.\n\n**Commit often**, with the tests green each time. Each commit is a safe point to return to.\n\n**Keep behaviour and structure apart.** A refactoring commit changes no behaviour; a feature commit adds behaviour. Never both at once.\n\n**Leave it a bit better than you found it** (the \"Boy Scout rule\"): refactor the code you're **already** changing for a task, instead of planning a giant clean-up that never gets finished.\n\n**How it works:** if the tests stay green after every step, the behaviour didn't change, which is the definition of refactoring.",
+        "code": "// 1. Characterization test: record what the legacy code does TODAY\n@Test\nvoid legacyPriceForVipWithCouponIsUnchanged() {\n    assertThat(legacy.price(\"VIP\", new BigDecimal(\"100.00\"), \"SAVE10\"))\n        .isEqualByComparingTo(\"81.00\");          // whatever it returns now, right or wrong\n}\n\n// 2. Small steps, tests after each one\n//    rename t -> customerType                     ./mvnw test   green   commit\n//    extract method applyCoupon(...)              ./mvnw test   green   commit\n//    replace \"VIP\" string with CustomerType enum  ./mvnw test   green   commit\n//    move discount rule into CustomerType         ./mvnw test   green   commit\n\n// 3. Only then, in a separate commit, change behaviour\n//    feat(pricing): coupons no longer stack with the VIP discount\n//    -> update the characterization test on purpose, with the new expected value\n\n$ git log --oneline -5\n# 4b2c1d0 feat(pricing): coupons no longer stack with the VIP discount\n# 9f8e7d6 refactor(pricing): move discount rule into CustomerType\n# 3f9a2b1 refactor(pricing): replace customer type string with an enum\n# a1b2c3d refactor(pricing): extract applyCoupon\n# 7e6d5c4 test(pricing): characterize legacy pricing",
+        "interviewQuestion": "How do you refactor legacy code without breaking it?",
+        "interviewAnswer": "\"First I make sure there are tests around the code I'll touch; in legacy code that usually means writing characterization tests that capture the current behaviour. Then I refactor in small steps, preferably with the IDE's automated refactorings, running the tests and committing after each step, and I keep refactoring commits separate from behaviour changes. I refactor the code I'm already working on instead of attempting one big rewrite.\""
+      },
+      "mistake": {
+        "text": "The big rewrite: \"this code is so bad, let's rewrite it from scratch\". The old code contains years of fixed edge cases nobody documented; the rewrite loses them, takes far longer than planned, and has to chase a moving target while the old system keeps changing. Improve it in small, safe steps instead.",
+        "code": "// WRONG\n// branch: rewrite-pricing   (3 months, 120 files, never merged)\n\n// RIGHT: many small refactorings, merged as you go\n// refactor(pricing): extract applyCoupon               merged Monday\n// refactor(pricing): replace type string with enum      merged Tuesday\n// refactor(pricing): move discount into CustomerType    merged Wednesday"
+      }
+    }
+  ],
+  "traps": [
+    {
+      "id": "long-method",
+      "section": "long-method"
+    },
+    {
+      "id": "god-class",
+      "section": "large-class"
+    },
+    {
+      "id": "duplicated-logic",
+      "section": "duplicated-code"
+    },
+    {
+      "id": "long-parameter-list",
+      "section": "long-parameter-list"
+    },
+    {
+      "id": "primitive-obsession",
+      "section": "primitive-obsession"
+    },
+    {
+      "id": "feature-envy",
+      "section": "feature-envy"
+    },
+    {
+      "id": "type-switch",
+      "section": "switch-on-type"
+    },
+    {
+      "id": "magic-number",
+      "section": "magic-numbers-and-strings"
+    },
+    {
+      "id": "dead-code",
+      "section": "dead-code-and-speculative-generality"
+    },
+    {
+      "id": "deep-nesting",
+      "section": "deep-nesting-and-guard-clauses"
+    }
+  ],
+  "drills": [
+    {
+      "id": "invoice-service",
+      "code": "@Service\npublic class InvoiceService {\n\n    private final InvoiceRepository invoices;\n    private final CustomerRepository customers;\n    private final JavaMailSender mailer;\n    private final PdfWriter pdf;\n    private final FtpClient ftp;\n    private final AuditLog audit;\n\n    public InvoiceService(InvoiceRepository invoices, CustomerRepository customers, JavaMailSender mailer,\n                          PdfWriter pdf, FtpClient ftp, AuditLog audit) {\n        this.invoices = invoices;\n        this.customers = customers;\n        this.mailer = mailer;\n        this.pdf = pdf;\n        this.ftp = ftp;\n        this.audit = audit;\n    }\n\n    public Invoice issue(Long customerId, String street, String city, String zip, String country,\n                         BigDecimal amount, boolean urgent, boolean sendCopy) {\n        Customer customer = customers.findById(customerId).orElseThrow();\n        BigDecimal tax = amount.multiply(new BigDecimal(\"0.17\"));\n        Invoice invoice = invoices.save(new Invoice(customer, street, city, zip, country, amount, tax, urgent));\n        audit.record(\"invoice issued \" + invoice.id());\n        return invoice;\n    }\n\n    public void emailInvoice(Invoice invoice) {\n        mailer.send(InvoiceMail.of(invoice, pdf.render(invoice)));\n    }\n\n    public void uploadToAccounting(Invoice invoice) {\n        ftp.upload(\"/invoices/\" + invoice.id() + \".pdf\", pdf.render(invoice));\n    }\n\n    private String formatForOldErp(Invoice invoice) {\n        return invoice.id() + \";\" + invoice.amount() + \";\" + invoice.customer().name();\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            2
+          ],
+          "trap": "god-class",
+          "answer": "One class issues invoices, emails them, uploads them by FTP and writes audit records: four reasons to change and six dependencies. Extract `InvoiceMailer` and `AccountingExporter`, grouping methods by the dependencies they use."
+        },
+        {
+          "lines": [
+            21
+          ],
+          "trap": "long-parameter-list",
+          "answer": "Eight parameters, five of them an address that travels together, plus two boolean flags that read as `true, false` at the call site. Introduce an `Address` record and replace the flags with enums or separate methods."
+        },
+        {
+          "lines": [
+            24
+          ],
+          "trap": "magic-number",
+          "answer": "`0.17` is an unexplained tax rate, and when it changes nobody will find every copy. Name it (`ICMS_RATE`) or load it from configuration."
+        },
+        {
+          "lines": [
+            38
+          ],
+          "trap": "dead-code",
+          "answer": "`formatForOldErp` is private and never called. Delete it; Git keeps it if the old ERP ever comes back."
+        }
+      ]
+    },
+    {
+      "id": "shipping-cost",
+      "code": "public class ShippingCalculator {\n\n    public BigDecimal cost(String method, BigDecimal weightKg, String zip) {\n        BigDecimal cost;\n        switch (method) {\n            case \"STANDARD\":\n                cost = weightKg.multiply(new BigDecimal(\"4.50\"));\n                break;\n            case \"EXPRESS\":\n                cost = weightKg.multiply(new BigDecimal(\"9.00\"));\n                break;\n            case \"PICKUP\":\n                cost = BigDecimal.ZERO;\n                break;\n            default:\n                cost = weightKg.multiply(new BigDecimal(\"4.50\"));\n        }\n        if (zip.startsWith(\"69\")) {\n            cost = cost.add(new BigDecimal(\"25.00\"));\n        }\n        return cost.setScale(2, RoundingMode.HALF_UP);\n    }\n\n    public String estimate(String method) {\n        switch (method) {\n            case \"EXPRESS\":\n                return \"1-2 business days\";\n            case \"PICKUP\":\n                return \"ready tomorrow\";\n            default:\n                return \"5-8 business days\";\n        }\n    }\n\n    public boolean isFree(Order order) {\n        return order.total().compareTo(new BigDecimal(\"200\")) > 0;\n    }\n\n    public String banner(Cart cart) {\n        if (cart.total().compareTo(new BigDecimal(\"200\")) > 0) {\n            return \"Free shipping on this order!\";\n        }\n        return \"\";\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            3
+          ],
+          "trap": "primitive-obsession",
+          "answer": "The shipping method is a free-form `String` (a typo like \"EXPRES\" compiles and silently gets the default) and the zip code is a bare `String` checked with `startsWith`. Use a `ShippingMethod` enum and a `ZipCode` value object that knows its region."
+        },
+        {
+          "lines": [
+            5
+          ],
+          "trap": "type-switch",
+          "answer": "The same switch over the method name appears in `cost` and again in `estimate`; a new method must be added to both, and a missed one falls into `default`. Move rate and estimate into a `ShippingMethod` enum so each method carries its own behaviour."
+        },
+        {
+          "lines": [
+            18
+          ],
+          "trap": "magic-number",
+          "answer": "`\"69\"` and `25.00` hide a business rule (a surcharge for a remote region). Name them, for example `REMOTE_REGION_PREFIX` and `REMOTE_SURCHARGE`, or move the rule into the zip code type."
+        },
+        {
+          "lines": [
+            36,
+            40
+          ],
+          "trap": "duplicated-logic",
+          "answer": "The free-shipping rule \"total above 200\" is written twice; when marketing changes the limit, one copy will be missed. Give it one home, such as `ShippingPolicy.isFree(total)`, and call it from both places."
+        }
+      ]
+    },
+    {
+      "id": "order-checkout",
+      "code": "@Service\npublic class CheckoutService {\n\n    private final OrderRepository orders;\n    private final PaymentGateway payments;\n    private final StockService stock;\n\n    public CheckoutService(OrderRepository orders, PaymentGateway payments, StockService stock) {\n        this.orders = orders;\n        this.payments = payments;\n        this.stock = stock;\n    }\n\n    public Order checkout(Cart cart, Customer customer) {\n        BigDecimal total = BigDecimal.ZERO;\n        for (CartItem item : cart.getItems()) {\n            if (item != null) {\n                if (item.getQuantity() > 0) {\n                    if (stock.available(item.getSku()) >= item.getQuantity()) {\n                        BigDecimal line = item.getPrice().multiply(BigDecimal.valueOf(item.getQuantity()));\n                        line = line.subtract(item.getDiscount());\n                        line = line.add(line.multiply(item.getTaxRate()));\n                        total = total.add(line);\n                    } else {\n                        throw new OutOfStockException(item.getSku());\n                    }\n                }\n            }\n        }\n        if (customer.isVip()) {\n            total = total.multiply(new BigDecimal(\"0.95\"));\n        }\n        Payment payment = payments.charge(customer.getCardToken(), total);\n        if (!payment.approved()) {\n            throw new PaymentDeclinedException(payment.reason());\n        }\n        for (CartItem item : cart.getItems()) {\n            stock.reserve(item.getSku(), item.getQuantity());\n        }\n        Order order = new Order(customer, cart.getItems(), total, payment.id());\n        orders.save(order);\n        return order;\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            14
+          ],
+          "trap": "long-method",
+          "answer": "`checkout` validates stock, prices every line, applies the VIP discount, charges the card, reserves stock and saves the order. Extract steps such as `checkStock`, `totalOf`, `charge` and `reserve`, so the method reads like a summary and each part can be tested alone."
+        },
+        {
+          "lines": [
+            20
+          ],
+          "trap": "deep-nesting",
+          "answer": "The line calculation sits four levels deep, inside a null check, a quantity check and a stock check, with the error in a distant `else`. Use guard clauses: `continue` past empty items and throw the stock error first, so the main path sits at the left margin."
+        },
+        {
+          "lines": [
+            22
+          ],
+          "trap": "feature-envy",
+          "answer": "The service pulls price, quantity, discount and tax rate out of `CartItem` and does the item's arithmetic itself. Move it into the item (`item.total()`), so the rule lives next to its data."
+        }
+      ]
+    },
+    {
+      "id": "customer-registration",
+      "code": "@Service\npublic class RegistrationService {\n\n    private final CustomerRepository customers;\n\n    public RegistrationService(CustomerRepository customers) {\n        this.customers = customers;\n    }\n\n    public Customer register(String name, String email, String cpf, String phone,\n                             String street, String city, String zip, boolean newsletter, boolean partner) {\n        if (email == null || !email.contains(\"@\") || email.length() > 120) {\n            throw new IllegalArgumentException(\"Invalid email\");\n        }\n        if (cpf == null || cpf.replaceAll(\"\\\\D\", \"\").length() != 11) {\n            throw new IllegalArgumentException(\"Invalid CPF\");\n        }\n        return customers.save(new Customer(name, email, cpf, phone, street, city, zip, newsletter, partner));\n    }\n\n    public Customer changeEmail(Long id, String newEmail) {\n        if (newEmail == null || !newEmail.contains(\"@\")) {\n            throw new IllegalArgumentException(\"Invalid email\");\n        }\n        Customer customer = customers.findById(id).orElseThrow();\n        customer.setEmail(newEmail);\n        return customers.save(customer);\n    }\n\n    public Optional<Customer> findByCpf(String cpf) {\n        if (cpf == null || cpf.replaceAll(\"\\\\D\", \"\").length() != 11) {\n            return Optional.empty();\n        }\n        return customers.findByCpf(cpf.replaceAll(\"\\\\D\", \"\"));\n    }\n\n    public Customer registerLegacy(String name, String email) {\n        return register(name, email, null, null, null, null, null, false, false);\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            10
+          ],
+          "trap": "long-parameter-list",
+          "answer": "Nine parameters, including an address that travels together and two boolean flags. Introduce an `Address` record and a `NewCustomer` request object, and replace the flags with clearer types."
+        },
+        {
+          "lines": [
+            12
+          ],
+          "trap": "primitive-obsession",
+          "answer": "Email is a plain `String`, so its rules are written inline here: a contains-@ check and a 120-character limit."
+        },
+        {
+          "lines": [
+            15,
+            31
+          ],
+          "trap": "duplicated-logic",
+          "answer": "The CPF check (strip non-digits, expect 11) is copied in two methods, and the cleaning is repeated a third time. A `Cpf` value object, or one `normalizeCpf` method, gives the rule one home."
+        },
+        {
+          "lines": [
+            22
+          ],
+          "trap": "primitive-obsession",
+          "answer": "...and written again, differently, in `changeEmail` (no length limit). An `Email` value object would validate once, on creation, the same way everywhere."
+        },
+        {
+          "lines": [
+            37
+          ],
+          "trap": "dead-code",
+          "answer": "`registerLegacy` passes `null` for the CPF, which `register` rejects, so it can only throw; nothing calls it. Delete it."
+        }
+      ]
+    },
+    {
+      "id": "sales-report",
+      "code": "public class SalesReport {\n\n    public String render(List<Sale> sales, String format) {\n        StringBuilder out = new StringBuilder();\n        switch (format) {\n            case \"CSV\" -> out.append(\"date;seller;amount\\n\");\n            case \"HTML\" -> out.append(\"<table><tr><th>Date</th><th>Seller</th><th>Amount</th></tr>\");\n            default -> out.append(\"SALES REPORT\\n\");\n        }\n        BigDecimal total = BigDecimal.ZERO;\n        for (Sale sale : sales) {\n            BigDecimal amount = sale.getUnitPrice()\n                    .multiply(BigDecimal.valueOf(sale.getUnits()))\n                    .subtract(sale.getRefunded());\n            total = total.add(amount);\n            switch (format) {\n                case \"CSV\" -> out.append(sale.getDate()).append(';').append(sale.getSeller())\n                        .append(';').append(amount).append('\\n');\n                case \"HTML\" -> out.append(\"<tr><td>\").append(sale.getDate()).append(\"</td><td>\")\n                        .append(sale.getSeller()).append(\"</td><td>\").append(amount).append(\"</td></tr>\");\n                default -> out.append(sale.getDate()).append(\"  \").append(sale.getSeller())\n                        .append(\"  \").append(amount).append('\\n');\n            }\n        }\n        switch (format) {\n            case \"CSV\" -> out.append(\"total;;\").append(total).append('\\n');\n            case \"HTML\" -> out.append(\"<tr><td colspan=2>Total</td><td>\").append(total).append(\"</td></tr></table>\");\n            default -> out.append(\"TOTAL  \").append(total).append('\\n');\n        }\n        return out.toString();\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            3
+          ],
+          "trap": "long-method",
+          "answer": "One method computes amounts and totals and also produces three output formats, header, rows and footer. Separate the calculation from the formatting, and give each format its own small renderer."
+        },
+        {
+          "lines": [
+            5
+          ],
+          "trap": "type-switch",
+          "answer": "The same switch over `format` appears three times (header, row, footer); a new format such as JSON means editing all three. Use a `ReportFormat` interface with `header`, `row` and `footer`, one class per format."
+        },
+        {
+          "lines": [
+            14
+          ],
+          "trap": "feature-envy",
+          "answer": "The report pulls unit price, units and refunds out of `Sale` to compute its net amount. That belongs on the sale: `sale.netAmount()`."
+        }
+      ]
+    },
+    {
+      "id": "discount-engine",
+      "code": "public class DiscountEngine {\n\n    public BigDecimal discountFor(Customer customer, Order order) {\n        if (customer != null) {\n            if (order != null) {\n                if (order.total().signum() > 0) {\n                    if (customer.getType().equals(\"VIP\")) {\n                        return order.total().multiply(new BigDecimal(\"0.10\"));\n                    } else if (customer.getType().equals(\"EMPLOYEE\")) {\n                        return order.total().multiply(new BigDecimal(\"0.30\"));\n                    } else if (customer.getType().equals(\"PARTNER\")) {\n                        return order.total().multiply(new BigDecimal(\"0.05\"));\n                    }\n                }\n            }\n        }\n        return BigDecimal.ZERO;\n    }\n\n    public BigDecimal maxCouponFor(Customer customer, Order order) {\n        BigDecimal cap = order.total().multiply(new BigDecimal(\"0.50\"));\n        if (customer.getType().equals(\"VIP\")) {\n            return cap.min(new BigDecimal(\"100.00\"));\n        }\n        return order.total().compareTo(new BigDecimal(\"300\")) > 0\n                ? cap.min(new BigDecimal(\"50.00\"))\n                : BigDecimal.ZERO;\n    }\n\n    public boolean qualifiesForGift(Order order) {\n        return order.total().compareTo(new BigDecimal(\"300\")) > 0;\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            7
+          ],
+          "trap": "type-switch",
+          "answer": "Customer type is compared as a string with `if/else` chains, here and again in `maxCouponFor`; a new type must be added in each chain. Make it an enum that carries its own discount rate and coupon cap."
+        },
+        {
+          "lines": [
+            8
+          ],
+          "trap": "deep-nesting",
+          "answer": "The real result is four levels deep, behind null and amount checks. Guard clauses (`if (customer == null || order == null || order.total().signum() <= 0) return BigDecimal.ZERO;`) put the main logic at the left margin."
+        },
+        {
+          "lines": [
+            10
+          ],
+          "trap": "magic-number",
+          "answer": "Rates (`0.10`, `0.30`, `0.05`, `0.50`) and caps (`100.00`, `50.00`) are bare literals; `0.30` for employees is the kind of value finance asks to change. Name them, or move them into the customer type enum."
+        },
+        {
+          "lines": [
+            25,
+            31
+          ],
+          "trap": "duplicated-logic",
+          "answer": "The \"orders above 300\" threshold appears twice; if the gift rule and the coupon rule must move together, one copy will be missed. Give it one name and one home."
+        }
+      ]
+    },
+    {
+      "id": "user-admin-service",
+      "code": "@Service\npublic class UserAdminService {\n\n    private final UserRepository users;\n    private final PasswordEncoder encoder;\n    private final JavaMailSender mailer;\n    private final CsvWriter csv;\n    private final SlackClient slack;\n\n    public UserAdminService(UserRepository users, PasswordEncoder encoder, JavaMailSender mailer,\n                            CsvWriter csv, SlackClient slack) {\n        this.users = users;\n        this.encoder = encoder;\n        this.mailer = mailer;\n        this.csv = csv;\n        this.slack = slack;\n    }\n\n    public void block(Long id, String reason, int roleCode) {\n        User user = users.findById(id).orElseThrow();\n        if (roleCode == 1) throw new IllegalStateException(\"Cannot block an admin\");\n        user.setBlocked(true);\n        users.save(user);\n        slack.post(\"#security\", \"User \" + id + \" blocked: \" + reason);\n    }\n\n    public String displayName(User user) {\n        return user.getFirstName() + \" \" + user.getLastName() + (user.getNickname() != null\n                ? \" (\" + user.getNickname() + \")\" : \"\");\n    }\n\n    public byte[] exportAll() {\n        return csv.write(users.findAll());\n    }\n\n    public void resetPassword(Long id, String newPassword) {\n        User user = users.findById(id).orElseThrow();\n        user.setPasswordHash(encoder.encode(newPassword));\n        users.save(user);\n        mailer.send(PasswordChangedMail.to(user));\n    }\n\n    // public void syncWithLdap() {\n    //     ldap.findAll().forEach(e -> users.save(User.from(e)));\n    // }\n    public void purgeInactive() {\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            2
+          ],
+          "trap": "god-class",
+          "answer": "Blocking users, notifying Slack, formatting names, exporting CSV and resetting passwords: one class with many reasons to change and five dependencies. Split by responsibility, for example `UserAccounts`, `UserExport` and `SecurityNotifier`."
+        },
+        {
+          "lines": [
+            19
+          ],
+          "trap": "primitive-obsession",
+          "answer": "`int roleCode` where `1` secretly means admin, and `String reason`, invite wrong values and need a comment to understand. Use a `Role` enum; the check becomes `user.role() == Role.ADMIN`."
+        },
+        {
+          "lines": [
+            28
+          ],
+          "trap": "feature-envy",
+          "answer": "`displayName` uses only the user's fields: first name, last name and nickname. Move it into `User` (`user.displayName()`)."
+        },
+        {
+          "lines": [
+            46
+          ],
+          "trap": "dead-code",
+          "answer": "Commented-out LDAP sync and an empty `purgeInactive` method: both only mislead readers. Delete them; Git keeps the history."
+        }
+      ]
+    },
+    {
+      "id": "payroll-calculator",
+      "code": "public class PayrollCalculator {\n\n    public BigDecimal netSalary(BigDecimal base, int overtimeHours, BigDecimal hourlyRate, int dependents,\n                                boolean hasHealthPlan, boolean hasMealCard, String contractType, int absences) {\n        BigDecimal gross = base.add(hourlyRate.multiply(new BigDecimal(\"1.5\")).multiply(BigDecimal.valueOf(overtimeHours)));\n        gross = gross.subtract(base.divide(new BigDecimal(\"30\"), 2, RoundingMode.HALF_UP)\n                .multiply(BigDecimal.valueOf(absences)));\n        BigDecimal deductions = BigDecimal.ZERO;\n        if (contractType.equals(\"CLT\")) {\n            deductions = deductions.add(gross.multiply(new BigDecimal(\"0.11\")));\n            if (gross.compareTo(new BigDecimal(\"2259.20\")) > 0) {\n                if (dependents < 3) {\n                    if (!hasHealthPlan) {\n                        deductions = deductions.add(gross.multiply(new BigDecimal(\"0.075\")));\n                    }\n                }\n            }\n        } else if (contractType.equals(\"PJ\")) {\n            deductions = BigDecimal.ZERO;\n        } else if (contractType.equals(\"INTERN\")) {\n            deductions = gross.multiply(new BigDecimal(\"0.02\"));\n        }\n        if (hasHealthPlan) {\n            deductions = deductions.add(new BigDecimal(\"120.00\"));\n        }\n        if (hasMealCard) {\n            deductions = deductions.add(gross.multiply(new BigDecimal(\"0.06\")));\n        }\n        return gross.subtract(deductions).setScale(2, RoundingMode.HALF_UP);\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            3
+          ],
+          "trap": "long-parameter-list",
+          "answer": "Eight parameters with two boolean flags; a call reads `netSalary(b, 4, r, 2, true, false, \"CLT\", 1)`, which nobody can check by eye. Group them into an `Employee` or `PayrollInput` record, with benefits as their own type."
+        },
+        {
+          "lines": [
+            8
+          ],
+          "trap": "long-method",
+          "answer": "One method computes overtime, absences, contract deductions, health plan and meal card. Extract each step, such as `gross`, `absenceDiscount`, `contractDeductions` and `benefitDeductions`, and the method becomes a short sum of named parts. (The many literals, like 2259.20, also deserve names.)"
+        },
+        {
+          "lines": [
+            9
+          ],
+          "trap": "type-switch",
+          "answer": "The contract type is a string compared in an `if/else` chain, and each contract's rules are mixed into one method. A `ContractType` enum, or a strategy per contract, keeps each contract's deductions in one place."
+        },
+        {
+          "lines": [
+            14
+          ],
+          "trap": "deep-nesting",
+          "answer": "The 7.5% deduction sits four levels deep, under conditions whose meaning is not stated. Extract a named method (`incomeTax(...)`) with guard clauses, so each condition reads as a rule."
+        }
+      ]
+    },
+    {
+      "id": "notification-hub",
+      "code": "@Component\npublic class NotificationHub {\n\n    private final JavaMailSender mailer;\n    private final SmsClient sms;\n    private final PushClient push;\n    private final TemplateEngine templates;\n    private final UserRepository users;\n    private final MetricsRegistry metrics;\n\n    public NotificationHub(JavaMailSender mailer, SmsClient sms, PushClient push,\n                           TemplateEngine templates, UserRepository users, MetricsRegistry metrics) {\n        this.mailer = mailer;\n        this.sms = sms;\n        this.push = push;\n        this.templates = templates;\n        this.users = users;\n        this.metrics = metrics;\n    }\n\n    public void send(Long userId, String template, Map<String, Object> vars, boolean email,\n                       boolean text, boolean mobile, boolean urgent, String locale) {\n        User user = users.findById(userId).orElseThrow();\n        String body = templates.render(template + \"_\" + locale, vars);\n        if (email) {\n            String subject = body.length() > 60 ? body.substring(0, 57) + \"...\" : body;\n            mailer.send(Mail.to(user.email(), subject, body));\n        }\n        if (text) {\n            sms.send(user.phone(), body.length() > 60 ? body.substring(0, 57) + \"...\" : body);\n        }\n        if (mobile) {\n            push.send(user.deviceToken(), body, urgent);\n        }\n        metrics.increment(\"notifications.sent\");\n    }\n\n    public void notifyLater(Long userId, String template) {\n        throw new UnsupportedOperationException(\"Not implemented yet\");\n    }\n\n    public int dailyQuota(User user) {\n        return user.isPremium() ? 50 : 10;\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            2
+          ],
+          "trap": "god-class",
+          "answer": "One component loads users, renders templates, sends email, SMS and push, and records metrics. Each channel is a separate reason to change; extract a `Channel` interface with one class per channel."
+        },
+        {
+          "lines": [
+            21
+          ],
+          "trap": "long-parameter-list",
+          "answer": "Eight parameters, including four booleans that choose channels; a call like `send(id, \"welcome\", vars, true, false, true, false, \"pt\")` is unreadable. Pass a `Notification` object with a `Set<Channel>` and a priority enum."
+        },
+        {
+          "lines": [
+            26,
+            30
+          ],
+          "trap": "duplicated-logic",
+          "answer": "The \"cut at 60 characters with ...\" rule is written twice, for email and SMS. Extract `abbreviate(body, 60)` (with a named limit) so both channels stay consistent."
+        },
+        {
+          "lines": [
+            38
+          ],
+          "trap": "dead-code",
+          "answer": "`notifyLater` only throws and has no callers: speculative code for a feature that doesn't exist. Delete it until it is needed."
+        }
+      ]
+    },
+    {
+      "id": "price-quote",
+      "code": "public class QuoteService {\n\n    private final ProductCatalog catalog;\n\n    public QuoteService(ProductCatalog catalog) {\n        this.catalog = catalog;\n    }\n\n    public double quote(String sku, int quantity, String couponCode, String currency) {\n        Product product = catalog.find(sku);\n        double price = product.getBasePrice();\n        if (product.getCategory().equals(\"BOOKS\") && product.getPages() > 500) {\n            price = price * 1.10;\n        }\n        if (product.getStock() < 10 && product.isImported()) {\n            price = price + product.getBasePrice() * 0.05;\n        }\n        double total = price * quantity;\n        if (quantity >= 12) {\n            total = total * 0.92;\n        }\n        if (couponCode != null && couponCode.startsWith(\"SAVE\")) {\n            int percent = Integer.parseInt(couponCode.substring(4));\n            total = total - total * percent / 100.0;\n        }\n        if (currency.equals(\"USD\")) {\n            total = total / 5.40;\n        } else if (currency.equals(\"EUR\")) {\n            total = total / 5.90;\n        }\n        return Math.round(total * 100) / 100.0;\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            9
+          ],
+          "trap": "primitive-obsession",
+          "answer": "Money as `double` (rounding errors), and SKU, coupon and currency as plain strings: `\"SAVE1O\"` with a letter O crashes in `parseInt`. Use `BigDecimal` or a `Money` value object, a `Currency`, and a `Coupon` type that parses and validates itself."
+        },
+        {
+          "lines": [
+            12
+          ],
+          "trap": "feature-envy",
+          "answer": "The service reads category, pages, stock, import flag and base price from `Product` to decide its price. Move the rule into the product (`product.unitPrice()`)."
+        },
+        {
+          "lines": [
+            18
+          ],
+          "trap": "long-method",
+          "answer": "Pricing, bulk discount, coupon parsing, currency conversion and rounding in one method. Extract each step (`unitPrice`, `bulkDiscount`, `applyCoupon`, `convert`) so each can be read and tested alone."
+        },
+        {
+          "lines": [
+            19
+          ],
+          "trap": "magic-number",
+          "answer": "`12`, `0.92`, `1.10`, `0.05` and hard-coded exchange rates `5.40` and `5.90` are unexplained, and exchange rates change daily. Name the business values, and get rates from a rate service, not from code."
+        }
+      ]
+    }
+  ]
+}
