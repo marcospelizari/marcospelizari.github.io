@@ -24,9 +24,10 @@ describe('detectLanguage', () => {
 
 describe('matchesQuery', () => {
   const subsection: Subsection = {
+    id: 'version-control',
     subtitle: 'Controle de Versão',
     description: 'Básico',
-    examples: [{ title: 'Explicação', explanation: 'Use branches.', code: 'git rebase main' }],
+    explanation: { text: 'Use branches.', code: 'git rebase main' },
   };
 
   it('matches every subsection on an empty query', () => {

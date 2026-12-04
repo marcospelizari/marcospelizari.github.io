@@ -13,159 +13,131 @@
   ],
   "subsections": [
     {
+      "id": "what-is-software-architecture",
       "subtitle": "What Is Software Architecture?",
-      "formerSubtitle": "O que é Arquitetura de Software?",
       "description": "The structural decisions that are hard to change later.",
       "category": "conceitos",
-      "examples": [
-        {
-          "title": "Explanation",
-          "explanation": "**Problem:** the first version is quick to build. A year later every change takes weeks, because everything depends on everything else.\n\n**Concept:** software architecture is the set of important structural decisions: how the system is split into parts, how the parts communicate, where the data lives, and which qualities matter most — scalability, maintainability, availability, security, cost. These are the decisions that are expensive to change later, and each one is a trade-off.\n\n**How it works:** start from the quality requirements (how many users, how often it changes, what can never go down) and choose the simplest structure that meets them. In a Spring Boot application, organizing packages by feature keeps each business area together and makes boundaries visible.",
-          "code": "com.shop\n ├── orders      (OrderController, OrderService, OrderRepository, Order)\n ├── payments    (PaymentController, PaymentService, ...)\n └── catalog     (ProductController, ProductService, ...)\n\n# Each feature package holds its own controller, service and repository;\n# other features use only its public classes.",
-          "interview_question": "Why does software architecture matter in large projects?",
-          "references": [
-            "https://martinfowler.com/architecture/"
-          ]
-        },
-        {
-          "title": "Common mistake",
-          "explanation": "Copying the architecture of a big tech company for a small team. Microservices, Kafka and Kubernetes for three developers and a few hundred users add operational cost without solving a problem you have.",
-          "code": "WRONG: 3 developers, 500 users -> 12 microservices, Kafka, Kubernetes, service mesh\n       most of the time goes into keeping the platform running\n\nRIGHT: a well-structured monolith; split a part out when a real need appears\n       (independent scaling, a separate team, a different release pace)"
-        }
-      ]
+      "explanation": {
+        "text": "**Problem:** the first version is quick to build. A year later every change takes weeks, because everything depends on everything else.\n\n**Concept:** software architecture is the set of important structural decisions: how the system is split into parts, how the parts communicate, where the data lives, and which qualities matter most — scalability, maintainability, availability, security, cost. These are the decisions that are expensive to change later, and each one is a trade-off.\n\n**How it works:** start from the quality requirements (how many users, how often it changes, what can never go down) and choose the simplest structure that meets them. In a Spring Boot application, organizing packages by feature keeps each business area together and makes boundaries visible.",
+        "code": "com.shop\n ├── orders      (OrderController, OrderService, OrderRepository, Order)\n ├── payments    (PaymentController, PaymentService, ...)\n └── catalog     (ProductController, ProductService, ...)\n\n# Each feature package holds its own controller, service and repository;\n# other features use only its public classes.",
+        "interviewQuestion": "Why does software architecture matter in large projects?",
+        "references": [
+          "https://martinfowler.com/architecture/"
+        ]
+      },
+      "mistake": {
+        "text": "Copying the architecture of a big tech company for a small team. Microservices, Kafka and Kubernetes for three developers and a few hundred users add operational cost without solving a problem you have.",
+        "code": "WRONG: 3 developers, 500 users -> 12 microservices, Kafka, Kubernetes, service mesh\n       most of the time goes into keeping the platform running\n\nRIGHT: a well-structured monolith; split a part out when a real need appears\n       (independent scaling, a separate team, a different release pace)"
+      }
     },
     {
+      "id": "monolithic-architecture",
       "subtitle": "Monolithic Architecture",
-      "formerSubtitle": "Arquitetura Monolítica",
       "description": "One deployable unit with every feature.",
       "category": "conceitos",
-      "examples": [
-        {
-          "title": "Explanation",
-          "explanation": "**Problem:** a small team starting a product needs to ship quickly, test easily and deploy simply.\n\n**Concept:** a monolith is a single deployable unit — one JAR, usually one database — containing every feature. It is simple to develop, test, debug and deploy, and calls between parts are plain method calls. The problems appear with size: long builds, everything deployed together, one module's bug or load affecting all of them, and many teams stepping on each other.\n\n**How it works:** a modular monolith — clear internal boundaries, modules talking through public APIs — is often the best start, and can be split later where it is really needed.",
-          "code": "shop.jar\n ├── orders\n ├── payments\n ├── catalog\n └── one database\n\n@SpringBootApplication\npublic class ShopApplication {\n    public static void main(String[] args) {\n        SpringApplication.run(ShopApplication.class, args);\n    }\n}",
-          "interview_question": "Which scenarios favor a monolithic architecture?",
-          "references": [
-            "https://martinfowler.com/bliki/MonolithFirst.html"
-          ]
-        },
-        {
-          "title": "Common mistake",
-          "explanation": "The \"big ball of mud\": any class uses any other class's internals, and modules read each other's tables. Nothing can change in isolation, and the monolith can never be split. Go through each module's public API.",
-          "code": "// WRONG: inside PaymentService, reading the orders table directly\njdbc.query(\"SELECT * FROM orders WHERE status = 'PAID'\", ...);\n\n// RIGHT: ask the orders module through its public API\norderService.findPaidOrders();"
-        }
-      ]
+      "explanation": {
+        "text": "**Problem:** a small team starting a product needs to ship quickly, test easily and deploy simply.\n\n**Concept:** a monolith is a single deployable unit — one JAR, usually one database — containing every feature. It is simple to develop, test, debug and deploy, and calls between parts are plain method calls. The problems appear with size: long builds, everything deployed together, one module's bug or load affecting all of them, and many teams stepping on each other.\n\n**How it works:** a modular monolith — clear internal boundaries, modules talking through public APIs — is often the best start, and can be split later where it is really needed.",
+        "code": "shop.jar\n ├── orders\n ├── payments\n ├── catalog\n └── one database\n\n@SpringBootApplication\npublic class ShopApplication {\n    public static void main(String[] args) {\n        SpringApplication.run(ShopApplication.class, args);\n    }\n}",
+        "interviewQuestion": "Which scenarios favor a monolithic architecture?",
+        "references": [
+          "https://martinfowler.com/bliki/MonolithFirst.html"
+        ]
+      },
+      "mistake": {
+        "text": "The \"big ball of mud\": any class uses any other class's internals, and modules read each other's tables. Nothing can change in isolation, and the monolith can never be split. Go through each module's public API.",
+        "code": "// WRONG: inside PaymentService, reading the orders table directly\njdbc.query(\"SELECT * FROM orders WHERE status = 'PAID'\", ...);\n\n// RIGHT: ask the orders module through its public API\norderService.findPaidOrders();"
+      }
     },
     {
+      "id": "microservices-architecture",
       "subtitle": "Microservices Architecture",
-      "formerSubtitle": "Arquitetura de Microserviços",
       "description": "Independent services, each owning its data.",
       "category": "conceitos",
-      "examples": [
-        {
-          "title": "Explanation",
-          "explanation": "**Problem:** eight teams work on one monolith and wait for each other: one release train, one slow build, and on Black Friday the whole application must scale just for the checkout.\n\n**Concept:** microservices split the system into small services, each owning one business capability and its own database, deployed independently and communicating over the network (REST or messaging). The benefits are independent deploys and scaling, and team autonomy. The costs are network failures, distributed data and consistency, observability across services, and much more to operate.\n\n**How it works:** split by business capability (catalog, orders, payments), not by technical layer. Expect to need an API gateway, centralized logs and tracing, and a CI/CD pipeline per service.",
-          "code": "           ┌─────────────┐\nclient ──▶ │ API Gateway │\n           └──┬───┬───┬──┘\n              ▼   ▼   ▼\n       catalog  orders  payments    <- each one deploys independently\n          │       │        │\n         db      db       db        <- each one owns its data",
-          "interview_question": "What are the challenges of microservices compared with a monolith?",
-          "references": [
-            "https://microservices.io/",
-            "https://martinfowler.com/articles/microservices.html"
-          ]
-        },
-        {
-          "title": "Common mistake",
-          "explanation": "Microservices sharing a database. A column change in one service breaks the others, and they must deploy together — a distributed monolith, with all the costs and none of the benefits. Each service owns its tables; others use its API or events.",
-          "code": "# WRONG\norders-service   -> shop_db.orders\npayments-service -> shop_db.orders        # a column change breaks the other service\n\n# RIGHT\npayments-service -> GET orders-service/orders/42   (or consumes OrderPaid events)"
-        }
-      ]
+      "explanation": {
+        "text": "**Problem:** eight teams work on one monolith and wait for each other: one release train, one slow build, and on Black Friday the whole application must scale just for the checkout.\n\n**Concept:** microservices split the system into small services, each owning one business capability and its own database, deployed independently and communicating over the network (REST or messaging). The benefits are independent deploys and scaling, and team autonomy. The costs are network failures, distributed data and consistency, observability across services, and much more to operate.\n\n**How it works:** split by business capability (catalog, orders, payments), not by technical layer. Expect to need an API gateway, centralized logs and tracing, and a CI/CD pipeline per service.",
+        "code": "           ┌─────────────┐\nclient ──▶ │ API Gateway │\n           └──┬───┬───┬──┘\n              ▼   ▼   ▼\n       catalog  orders  payments    <- each one deploys independently\n          │       │        │\n         db      db       db        <- each one owns its data",
+        "interviewQuestion": "What are the challenges of microservices compared with a monolith?",
+        "references": [
+          "https://microservices.io/",
+          "https://martinfowler.com/articles/microservices.html"
+        ]
+      },
+      "mistake": {
+        "text": "Microservices sharing a database. A column change in one service breaks the others, and they must deploy together — a distributed monolith, with all the costs and none of the benefits. Each service owns its tables; others use its API or events.",
+        "code": "# WRONG\norders-service   -> shop_db.orders\npayments-service -> shop_db.orders        # a column change breaks the other service\n\n# RIGHT\npayments-service -> GET orders-service/orders/42   (or consumes OrderPaid events)"
+      }
     },
     {
+      "id": "layered-architecture",
       "subtitle": "Layered Architecture",
-      "formerSubtitle": "Camadas de Arquitetura",
       "description": "Controller, service and repository, each with one job.",
       "category": "conceitos",
-      "examples": [
-        {
-          "title": "Explanation",
-          "explanation": "**Problem:** SQL in the controller, HTTP status codes in the repository: one change touches everything, and the rules cannot be tested without a database.\n\n**Concept:** a layered architecture separates responsibilities: presentation (the controller turns HTTP into calls and results into responses), business (the service holds rules and transactions) and persistence (the repository reads and writes data). Each layer depends only on the one below it.\n\n**How it works:** the controller is thin, the service does not know about HTTP, and the repository does not know about business rules. The service can then be unit-tested with a mocked repository.",
-          "code": "@RestController\npublic class UserController {                          // presentation: HTTP only\n    private final UserService service;\n    public UserController(UserService service) { this.service = service; }\n\n    @GetMapping(\"/users/{id}\")\n    public UserResponse get(@PathVariable Long id) { return service.find(id); }\n}\n\n@Service\nclass UserService {                                    // business: rules, transactions\n    private final UserRepository repo;\n    UserService(UserRepository repo) { this.repo = repo; }\n\n    UserResponse find(Long id) {\n        return UserResponse.from(repo.findById(id).orElseThrow(() -> new UserNotFoundException(id)));\n    }\n}\n\ninterface UserRepository extends JpaRepository<User, Long> {}   // persistence",
-          "interview_question": "How does a layered architecture make a system easier to maintain?",
-          "references": [
-            "https://martinfowler.com/bliki/PresentationDomainDataLayering.html"
-          ]
-        },
-        {
-          "title": "Common mistake",
-          "explanation": "A controller that calls the repository directly. The business rules in the service are skipped for that endpoint, and the same rule ends up re-implemented (or forgotten) in the controller.",
-          "code": "// WRONG: skips the service and its rules\n@PostMapping(\"/orders\")\npublic Order create(@RequestBody Order order) { return orderRepository.save(order); }\n\n// RIGHT\n@PostMapping(\"/orders\")\npublic OrderResponse create(@Valid @RequestBody CreateOrderRequest req) { return orderService.create(req); }"
-        }
-      ]
+      "explanation": {
+        "text": "**Problem:** SQL in the controller, HTTP status codes in the repository: one change touches everything, and the rules cannot be tested without a database.\n\n**Concept:** a layered architecture separates responsibilities: presentation (the controller turns HTTP into calls and results into responses), business (the service holds rules and transactions) and persistence (the repository reads and writes data). Each layer depends only on the one below it.\n\n**How it works:** the controller is thin, the service does not know about HTTP, and the repository does not know about business rules. The service can then be unit-tested with a mocked repository.",
+        "code": "@RestController\npublic class UserController {                          // presentation: HTTP only\n    private final UserService service;\n    public UserController(UserService service) { this.service = service; }\n\n    @GetMapping(\"/users/{id}\")\n    public UserResponse get(@PathVariable Long id) { return service.find(id); }\n}\n\n@Service\nclass UserService {                                    // business: rules, transactions\n    private final UserRepository repo;\n    UserService(UserRepository repo) { this.repo = repo; }\n\n    UserResponse find(Long id) {\n        return UserResponse.from(repo.findById(id).orElseThrow(() -> new UserNotFoundException(id)));\n    }\n}\n\ninterface UserRepository extends JpaRepository<User, Long> {}   // persistence",
+        "interviewQuestion": "How does a layered architecture make a system easier to maintain?",
+        "references": [
+          "https://martinfowler.com/bliki/PresentationDomainDataLayering.html"
+        ]
+      },
+      "mistake": {
+        "text": "A controller that calls the repository directly. The business rules in the service are skipped for that endpoint, and the same rule ends up re-implemented (or forgotten) in the controller.",
+        "code": "// WRONG: skips the service and its rules\n@PostMapping(\"/orders\")\npublic Order create(@RequestBody Order order) { return orderRepository.save(order); }\n\n// RIGHT\n@PostMapping(\"/orders\")\npublic OrderResponse create(@Valid @RequestBody CreateOrderRequest req) { return orderService.create(req); }"
+      }
     },
     {
+      "id": "synchronous-vs-asynchronous-communication",
       "subtitle": "Synchronous vs Asynchronous Communication",
-      "formerSubtitle": "Comunicação Síncrona vs Assíncrona",
       "description": "Direct HTTP calls or messaging between services.",
       "category": "conceitos",
-      "examples": [
-        {
-          "title": "Explanation",
-          "explanation": "**Problem:** checkout calls the email service directly. When the email service is down, nobody can check out.\n\n**Concept:** in synchronous communication (REST, gRPC) the caller waits for the answer: simple, but it couples availability — if the stock service is down, checkout is down too. In asynchronous communication, a service publishes an event to a broker (Kafka, RabbitMQ) and moves on; consumers process it at their own pace.\n\n**How it works:** use asynchronous messaging for work that does not need an immediate answer — emails, invoices, stock updates — and to absorb load spikes. Use synchronous calls when the caller needs the answer now, always with a timeout.",
-          "code": "// Synchronous: checkout depends on the email service being up\nemailClient.sendConfirmation(order);\n\n// Asynchronous: publish an event and move on\n@Service\nclass OrderService {\n    private final KafkaTemplate<String, OrderCreated> kafka;\n\n    void complete(Order order) {\n        repository.save(order);\n        kafka.send(\"orders.created\", order.id().toString(), OrderCreated.from(order));\n    }\n}",
-          "interview_question": "When should you use messaging instead of HTTP calls between services?",
-          "references": [
-            "https://microservices.io/patterns/communication-style/messaging.html"
-          ]
-        },
-        {
-          "title": "Common mistake",
-          "explanation": "Saving to the database and then publishing to the broker as two separate steps (a \"dual write\"). If the publish fails after the save, the event is lost and the other services never hear about the order. The Outbox pattern (Databases, advanced) solves it.",
-          "code": "// WRONG: two systems, no shared transaction\nrepository.save(order);                  // saved\nkafka.send(\"orders.created\", event);     // fails -> event lost, stock never reserved\n\n// RIGHT: write the event to an outbox table in the same transaction;\n// a separate process publishes it (see \"Distributed Transactions and Outbox\")"
-        }
-      ]
+      "explanation": {
+        "text": "**Problem:** checkout calls the email service directly. When the email service is down, nobody can check out.\n\n**Concept:** in synchronous communication (REST, gRPC) the caller waits for the answer: simple, but it couples availability — if the stock service is down, checkout is down too. In asynchronous communication, a service publishes an event to a broker (Kafka, RabbitMQ) and moves on; consumers process it at their own pace.\n\n**How it works:** use asynchronous messaging for work that does not need an immediate answer — emails, invoices, stock updates — and to absorb load spikes. Use synchronous calls when the caller needs the answer now, always with a timeout.",
+        "code": "// Synchronous: checkout depends on the email service being up\nemailClient.sendConfirmation(order);\n\n// Asynchronous: publish an event and move on\n@Service\nclass OrderService {\n    private final KafkaTemplate<String, OrderCreated> kafka;\n\n    void complete(Order order) {\n        repository.save(order);\n        kafka.send(\"orders.created\", order.id().toString(), OrderCreated.from(order));\n    }\n}",
+        "interviewQuestion": "When should you use messaging instead of HTTP calls between services?",
+        "references": [
+          "https://microservices.io/patterns/communication-style/messaging.html"
+        ]
+      },
+      "mistake": {
+        "text": "Saving to the database and then publishing to the broker as two separate steps (a \"dual write\"). If the publish fails after the save, the event is lost and the other services never hear about the order. The Outbox pattern (Databases, advanced) solves it.",
+        "code": "// WRONG: two systems, no shared transaction\nrepository.save(order);                  // saved\nkafka.send(\"orders.created\", event);     // fails -> event lost, stock never reserved\n\n// RIGHT: write the event to an outbox table in the same transaction;\n// a separate process publishes it (see \"Distributed Transactions and Outbox\")"
+      }
     },
     {
+      "id": "scalability-and-stateless-services",
       "subtitle": "Scalability and Stateless Services",
-      "formerSubtitle": "Escalabilidade e Serviços Stateless",
       "description": "Growing by adding instances.",
       "category": "conceitos",
-      "examples": [
-        {
-          "title": "Explanation",
-          "explanation": "**Problem:** traffic doubles. A bigger server works for a while, until there is no bigger server — and that one machine is a single point of failure.\n\n**Concept:** vertical scaling means a bigger machine (more CPU and memory): simple, but with a ceiling and a single point of failure. Horizontal scaling means more instances behind a load balancer: almost unlimited and tolerant to failures, but the services must be stateless — sessions, carts and uploads cannot live in one instance's memory or disk.\n\n**How it works:** state goes to a database, a distributed cache (Redis) or object storage (S3), and authentication uses tokens instead of local sessions.",
-          "code": "               ┌──────────────┐\nclients ─────▶ │ Load balancer│\n               └──────┬───────┘\n        ┌─────────────┼─────────────┐\n        ▼             ▼             ▼\n    api (1)       api (2)       api (3)    <- identical, stateless instances\n        └─────────────┼─────────────┘\n                      ▼\n            PostgreSQL + Redis (shared state)",
-          "interview_question": "What is the difference between vertical and horizontal scaling?",
-          "references": [
-            "https://12factor.net/processes"
-          ]
-        },
-        {
-          "title": "Common mistake",
-          "explanation": "State in the instance. With two or more instances, the next request may hit another one: the cart is empty, the uploaded file is not there.",
-          "code": "// WRONG\nsession.setAttribute(\"cart\", cart);                // other instances do not see it\nFiles.write(Path.of(\"/uploads\", name), bytes);      // the file exists on one instance only\n\n// RIGHT: shared state outside the instances\ncartRepository.save(cart);                         // database or Redis\ns3.putObject(bucket, name, bytes);                 // object storage"
-        }
-      ]
+      "explanation": {
+        "text": "**Problem:** traffic doubles. A bigger server works for a while, until there is no bigger server — and that one machine is a single point of failure.\n\n**Concept:** vertical scaling means a bigger machine (more CPU and memory): simple, but with a ceiling and a single point of failure. Horizontal scaling means more instances behind a load balancer: almost unlimited and tolerant to failures, but the services must be stateless — sessions, carts and uploads cannot live in one instance's memory or disk.\n\n**How it works:** state goes to a database, a distributed cache (Redis) or object storage (S3), and authentication uses tokens instead of local sessions.",
+        "code": "               ┌──────────────┐\nclients ─────▶ │ Load balancer│\n               └──────┬───────┘\n        ┌─────────────┼─────────────┐\n        ▼             ▼             ▼\n    api (1)       api (2)       api (3)    <- identical, stateless instances\n        └─────────────┼─────────────┘\n                      ▼\n            PostgreSQL + Redis (shared state)",
+        "interviewQuestion": "What is the difference between vertical and horizontal scaling?",
+        "references": [
+          "https://12factor.net/processes"
+        ]
+      },
+      "mistake": {
+        "text": "State in the instance. With two or more instances, the next request may hit another one: the cart is empty, the uploaded file is not there.",
+        "code": "// WRONG\nsession.setAttribute(\"cart\", cart);                // other instances do not see it\nFiles.write(Path.of(\"/uploads\", name), bytes);      // the file exists on one instance only\n\n// RIGHT: shared state outside the instances\ncartRepository.save(cart);                         // database or Redis\ns3.putObject(bucket, name, bytes);                 // object storage"
+      }
     },
     {
+      "id": "caching",
       "subtitle": "Caching",
-      "formerSubtitle": "Cache",
       "description": "Lower latency and less load on the database.",
       "category": "pratica",
-      "examples": [
-        {
-          "title": "Explanation",
-          "explanation": "**Problem:** the product page queries the database on every visit, even though the catalog changes a few times a day.\n\n**Concept:** a cache keeps expensive results in memory — local (Caffeine) or distributed (Redis). The main risk is serving stale data, so set a TTL and evict the entry when the data changes (`@CacheEvict`). Cache data that is read often and changes rarely — catalog, configuration — never data that must always be exact, like a bank balance.\n\n**How it works:** in Spring, enable caching once with `@EnableCaching`, then annotate methods. Without it, the annotations are silently ignored.",
-          "code": "@Configuration\n@EnableCaching\nclass CacheConfig {}\n\n@Service\npublic class ProductService {\n    @Cacheable(value = \"products\", key = \"#id\")\n    public ProductResponse find(Long id) {\n        return ProductResponse.from(repository.findById(id).orElseThrow());\n    }\n\n    @CacheEvict(value = \"products\", key = \"#id\")\n    public void updatePrice(Long id, BigDecimal price) {\n        repository.updatePrice(id, price);\n    }\n}",
-          "interview_question": "What are the risks of caching, and how do you invalidate a cache?",
-          "references": [
-            "https://docs.spring.io/spring-boot/reference/io/caching.html"
-          ]
-        },
-        {
-          "title": "Common mistake",
-          "explanation": "A local cache on several instances. A price update evicts the entry only on the instance that handled it; the others keep the old price until the TTL expires. Use a shared cache (Redis) for data that must be consistent, or keep the TTL short.",
-          "code": "# 3 instances, each with its own Caffeine cache\nupdatePrice(42) -> handled by instance 1 -> evicted on instance 1 only\nGET /products/42 -> instance 2 -> old price (until the TTL)\n\n# RIGHT\nspring.cache.type: redis       # one shared cache for every instance"
-        }
-      ]
+      "explanation": {
+        "text": "**Problem:** the product page queries the database on every visit, even though the catalog changes a few times a day.\n\n**Concept:** a cache keeps expensive results in memory — local (Caffeine) or distributed (Redis). The main risk is serving stale data, so set a TTL and evict the entry when the data changes (`@CacheEvict`). Cache data that is read often and changes rarely — catalog, configuration — never data that must always be exact, like a bank balance.\n\n**How it works:** in Spring, enable caching once with `@EnableCaching`, then annotate methods. Without it, the annotations are silently ignored.",
+        "code": "@Configuration\n@EnableCaching\nclass CacheConfig {}\n\n@Service\npublic class ProductService {\n    @Cacheable(value = \"products\", key = \"#id\")\n    public ProductResponse find(Long id) {\n        return ProductResponse.from(repository.findById(id).orElseThrow());\n    }\n\n    @CacheEvict(value = \"products\", key = \"#id\")\n    public void updatePrice(Long id, BigDecimal price) {\n        repository.updatePrice(id, price);\n    }\n}",
+        "interviewQuestion": "What are the risks of caching, and how do you invalidate a cache?",
+        "references": [
+          "https://docs.spring.io/spring-boot/reference/io/caching.html"
+        ]
+      },
+      "mistake": {
+        "text": "A local cache on several instances. A price update evicts the entry only on the instance that handled it; the others keep the old price until the TTL expires. Use a shared cache (Redis) for data that must be consistent, or keep the TTL short.",
+        "code": "# 3 instances, each with its own Caffeine cache\nupdatePrice(42) -> handled by instance 1 -> evicted on instance 1 only\nGET /products/42 -> instance 2 -> old price (until the TTL)\n\n# RIGHT\nspring.cache.type: redis       # one shared cache for every instance"
+      }
     }
   ]
 }

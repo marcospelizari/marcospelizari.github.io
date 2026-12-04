@@ -12,131 +12,108 @@
   ],
   "subsections": [
     {
+      "id": "kubernetes-deployment-service-and-configuration",
       "subtitle": "Kubernetes: Deployment, Service and Configuration",
-      "formerSubtitle": "Kubernetes: Deployment, Service e Configuração",
       "description": "Covered in the Kubernetes topic.",
       "category": "pratica",
-      "examples": [
-        {
-          "title": "Explanation",
-          "explanation": "Deployments, Services, ConfigMaps and Secrets are taught in **Kubernetes & kubectl** (Essentials), and readiness, liveness and startup probes in **Kubernetes & kubectl → Intermediate** (Probes and Graceful Shutdown)."
-        }
-      ]
+      "explanation": {
+        "text": "Deployments, Services, ConfigMaps and Secrets are taught in **Kubernetes & kubectl** (Essentials), and readiness, liveness and startup probes in **Kubernetes & kubectl → Intermediate** (Probes and Graceful Shutdown)."
+      }
     },
     {
+      "id": "resources-and-autoscaling",
       "subtitle": "Resources and Autoscaling",
-      "formerSubtitle": "Recursos e Autoescalonamento",
       "description": "Requests, limits and the HorizontalPodAutoscaler.",
       "category": "conceitos",
-      "examples": [
-        {
-          "title": "Explanation",
-          "explanation": "**Problem:** one pod uses all the memory of its node and the neighbors are evicted; at peak there are not enough replicas, and at night far too many.\n\n**Concept:** requests are what the scheduler reserves for the pod (guaranteed); limits are the ceiling. Exceeding the memory limit kills the container (`OOMKilled`); exceeding the CPU limit causes throttling (slowness). For Java, align the heap with the limit using `MaxRAMPercentage`. The HorizontalPodAutoscaler adds or removes replicas based on CPU or custom metrics, which requires stateless applications.\n\n**How it works:** set memory requests and limits; for CPU, set a request and think twice about a limit, because throttling shows up as unexplained latency.",
-          "code": "resources:\n  requests: { cpu: \"250m\", memory: \"512Mi\" }\n  limits:   { memory: \"768Mi\" }\n---\napiVersion: autoscaling/v2\nkind: HorizontalPodAutoscaler\nmetadata:\n  name: api-orders\nspec:\n  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: api-orders }\n  minReplicas: 3\n  maxReplicas: 10\n  metrics:\n    - type: Resource\n      resource:\n        name: cpu\n        target: { type: Utilization, averageUtilization: 70 }",
-          "interview_question": "What is the difference between requests and limits in Kubernetes?",
-          "references": [
-            "https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/",
-            "https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/"
-          ]
-        },
-        {
-          "title": "Common mistake",
-          "explanation": "An HPA on CPU without CPU requests. Utilization is a percentage of the request, so with no request the HPA cannot compute it and never scales.",
-          "code": "kubectl get hpa\n# NAME         TARGETS         MINPODS   MAXPODS   REPLICAS\n# api-orders   <unknown>/70%   3         10        3\n\nkubectl describe hpa api-orders\n# failed to get cpu utilization: missing request for cpu\n\n# RIGHT\nresources:\n  requests: { cpu: \"250m\" }"
-        }
-      ]
+      "explanation": {
+        "text": "**Problem:** one pod uses all the memory of its node and the neighbors are evicted; at peak there are not enough replicas, and at night far too many.\n\n**Concept:** requests are what the scheduler reserves for the pod (guaranteed); limits are the ceiling. Exceeding the memory limit kills the container (`OOMKilled`); exceeding the CPU limit causes throttling (slowness). For Java, align the heap with the limit using `MaxRAMPercentage`. The HorizontalPodAutoscaler adds or removes replicas based on CPU or custom metrics, which requires stateless applications.\n\n**How it works:** set memory requests and limits; for CPU, set a request and think twice about a limit, because throttling shows up as unexplained latency.",
+        "code": "resources:\n  requests: { cpu: \"250m\", memory: \"512Mi\" }\n  limits:   { memory: \"768Mi\" }\n---\napiVersion: autoscaling/v2\nkind: HorizontalPodAutoscaler\nmetadata:\n  name: api-orders\nspec:\n  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: api-orders }\n  minReplicas: 3\n  maxReplicas: 10\n  metrics:\n    - type: Resource\n      resource:\n        name: cpu\n        target: { type: Utilization, averageUtilization: 70 }",
+        "interviewQuestion": "What is the difference between requests and limits in Kubernetes?",
+        "references": [
+          "https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/",
+          "https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/"
+        ]
+      },
+      "mistake": {
+        "text": "An HPA on CPU without CPU requests. Utilization is a percentage of the request, so with no request the HPA cannot compute it and never scales.",
+        "code": "kubectl get hpa\n# NAME         TARGETS         MINPODS   MAXPODS   REPLICAS\n# api-orders   <unknown>/70%   3         10        3\n\nkubectl describe hpa api-orders\n# failed to get cpu utilization: missing request for cpu\n\n# RIGHT\nresources:\n  requests: { cpu: \"250m\" }"
+      }
     },
     {
+      "id": "release-strategies",
       "subtitle": "Release Strategies",
-      "formerSubtitle": "Estratégias de Release",
       "description": "Rolling update, blue/green and canary.",
       "category": "conceitos",
-      "examples": [
-        {
-          "title": "Explanation",
-          "explanation": "**Problem:** every deploy is all-or-nothing: if the new version has a bug, every user hits it at once.\n\n**Concept:** a rolling update (the Deployment default) replaces pods gradually without duplicating infrastructure. Blue/green keeps two complete versions and switches all traffic at once — instant rollback, but double the cost during the switch. A canary sends a small share of traffic (say 5%) to the new version and increases it as error and latency metrics stay healthy — the choice when you want to validate with real users and limit the impact of a bug.\n\n**How it works:** with `maxUnavailable: 0`, a rolling update never reduces capacity; Argo Rollouts and Flagger automate canaries on Kubernetes.",
-          "code": "# Controlled rolling update\nstrategy:\n  type: RollingUpdate\n  rollingUpdate:\n    maxUnavailable: 0   # never below the desired capacity\n    maxSurge: 1         # one new pod at a time\n\n# Canary with Argo Rollouts (summary)\nsteps:\n  - setWeight: 5\n  - pause: { duration: 10m }\n  - setWeight: 50\n  - pause: { duration: 10m }",
-          "interview_question": "When would you choose a canary over blue/green?",
-          "references": [
-            "https://martinfowler.com/bliki/CanaryRelease.html",
-            "https://martinfowler.com/bliki/BlueGreenDeployment.html"
-          ]
-        },
-        {
-          "title": "Common mistake",
-          "explanation": "Blue/green or canary with a database change that the old version cannot handle. During the switch both versions run against the same database, and rolling back to blue breaks it. Make schema changes backward compatible first (expand/contract).",
-          "code": "WRONG: green drops the column \"email\" that blue still reads\n       -> switch to green OK... rollback to blue -> errors everywhere\n\nRIGHT: deploy 1 adds the new column (both versions work)\n       deploy 2 switches the code\n       deploy 3 removes the old column"
-        }
-      ]
+      "explanation": {
+        "text": "**Problem:** every deploy is all-or-nothing: if the new version has a bug, every user hits it at once.\n\n**Concept:** a rolling update (the Deployment default) replaces pods gradually without duplicating infrastructure. Blue/green keeps two complete versions and switches all traffic at once — instant rollback, but double the cost during the switch. A canary sends a small share of traffic (say 5%) to the new version and increases it as error and latency metrics stay healthy — the choice when you want to validate with real users and limit the impact of a bug.\n\n**How it works:** with `maxUnavailable: 0`, a rolling update never reduces capacity; Argo Rollouts and Flagger automate canaries on Kubernetes.",
+        "code": "# Controlled rolling update\nstrategy:\n  type: RollingUpdate\n  rollingUpdate:\n    maxUnavailable: 0   # never below the desired capacity\n    maxSurge: 1         # one new pod at a time\n\n# Canary with Argo Rollouts (summary)\nsteps:\n  - setWeight: 5\n  - pause: { duration: 10m }\n  - setWeight: 50\n  - pause: { duration: 10m }",
+        "interviewQuestion": "When would you choose a canary over blue/green?",
+        "references": [
+          "https://martinfowler.com/bliki/CanaryRelease.html",
+          "https://martinfowler.com/bliki/BlueGreenDeployment.html"
+        ]
+      },
+      "mistake": {
+        "text": "Blue/green or canary with a database change that the old version cannot handle. During the switch both versions run against the same database, and rolling back to blue breaks it. Make schema changes backward compatible first (expand/contract).",
+        "code": "WRONG: green drops the column \"email\" that blue still reads\n       -> switch to green OK... rollback to blue -> errors everywhere\n\nRIGHT: deploy 1 adds the new column (both versions work)\n       deploy 2 switches the code\n       deploy 3 removes the old column"
+      }
     },
     {
+      "id": "gitops-with-argo-cd",
       "subtitle": "GitOps with Argo CD",
-      "formerSubtitle": "GitOps com Argo CD",
       "description": "Git as the source of truth for the cluster.",
       "category": "ferramentas",
-      "examples": [
-        {
-          "title": "Explanation",
-          "explanation": "**Problem:** the pipeline runs `kubectl apply` with cluster-admin credentials, nobody knows what is really running, and manual changes pile up.\n\n**Concept:** in GitOps, the desired state of the cluster is versioned in a repository, and an agent inside the cluster (Argo CD or Flux) continuously compares Git with the cluster and syncs the differences. CI only updates the image tag in the configuration repository. You get an audit trail (each deploy is a commit), rollback with `git revert`, and fewer cluster credentials exposed to CI.\n\n**How it works:** `selfHeal` reverts manual changes in the cluster; `prune` deletes resources removed from Git.",
-          "code": "apiVersion: argoproj.io/v1alpha1\nkind: Application\nmetadata:\n  name: api-orders\n  namespace: argocd\nspec:\n  project: default\n  source:\n    repoURL: https://github.com/shop/infra-config.git\n    path: apps/api-orders/overlays/production\n    targetRevision: main\n  destination:\n    server: https://kubernetes.default.svc\n    namespace: orders\n  syncPolicy:\n    automated: { prune: true, selfHeal: true }",
-          "interview_question": "What is GitOps, and what is its advantage over applying manifests from the pipeline?",
-          "references": [
-            "https://argo-cd.readthedocs.io/en/stable/",
-            "https://opengitops.dev/"
-          ]
-        },
-        {
-          "title": "Common mistake",
-          "explanation": "Fixing production with `kubectl edit` while `selfHeal` is on. Argo CD reverts the change within minutes, and the incident comes back. Change it in Git — even during an incident.",
-          "code": "# WRONG during an incident\nkubectl scale deploy/api-orders --replicas=10\n# a few minutes later Argo CD syncs back to 3 replicas\n\n# RIGHT: commit the change to the config repository (or pause auto-sync explicitly)"
-        }
-      ]
+      "explanation": {
+        "text": "**Problem:** the pipeline runs `kubectl apply` with cluster-admin credentials, nobody knows what is really running, and manual changes pile up.\n\n**Concept:** in GitOps, the desired state of the cluster is versioned in a repository, and an agent inside the cluster (Argo CD or Flux) continuously compares Git with the cluster and syncs the differences. CI only updates the image tag in the configuration repository. You get an audit trail (each deploy is a commit), rollback with `git revert`, and fewer cluster credentials exposed to CI.\n\n**How it works:** `selfHeal` reverts manual changes in the cluster; `prune` deletes resources removed from Git.",
+        "code": "apiVersion: argoproj.io/v1alpha1\nkind: Application\nmetadata:\n  name: api-orders\n  namespace: argocd\nspec:\n  project: default\n  source:\n    repoURL: https://github.com/shop/infra-config.git\n    path: apps/api-orders/overlays/production\n    targetRevision: main\n  destination:\n    server: https://kubernetes.default.svc\n    namespace: orders\n  syncPolicy:\n    automated: { prune: true, selfHeal: true }",
+        "interviewQuestion": "What is GitOps, and what is its advantage over applying manifests from the pipeline?",
+        "references": [
+          "https://argo-cd.readthedocs.io/en/stable/",
+          "https://opengitops.dev/"
+        ]
+      },
+      "mistake": {
+        "text": "Fixing production with `kubectl edit` while `selfHeal` is on. Argo CD reverts the change within minutes, and the incident comes back. Change it in Git — even during an incident.",
+        "code": "# WRONG during an incident\nkubectl scale deploy/api-orders --replicas=10\n# a few minutes later Argo CD syncs back to 3 replicas\n\n# RIGHT: commit the change to the config repository (or pause auto-sync explicitly)"
+      }
     },
     {
+      "id": "infrastructure-as-code-with-terraform",
       "subtitle": "Infrastructure as Code with Terraform",
-      "formerSubtitle": "Infraestrutura como Código com Terraform",
       "description": "State, locking and reusable modules.",
       "category": "ferramentas",
-      "examples": [
-        {
-          "title": "Explanation",
-          "explanation": "**Problem:** two engineers run `terraform apply` at the same time, and the state file ends up corrupted.\n\n**Concept:** the state maps the code to the real resources. It must live in a remote backend (S3, GCS) with locking to prevent simultaneous applies, and it can contain secrets, so access must be restricted and encrypted. `terraform plan` shows what will change before `apply`, so infrastructure changes can be reviewed in pull requests. Modules avoid copy-paste between environments.\n\n**How it works:** run `plan` in CI on every pull request and `apply` only after approval.",
-          "code": "terraform {\n  backend \"s3\" {\n    bucket       = \"shop-terraform-state\"\n    key          = \"production/api.tfstate\"\n    region       = \"us-east-1\"\n    use_lockfile = true    # native S3 locking (Terraform 1.11+; dynamodb_table is deprecated)\n    encrypt      = true\n  }\n}\n\nmodule \"database\" {\n  source         = \"./modules/postgres\"\n  environment    = \"production\"\n  instance_class = \"db.t4g.medium\"\n}",
-          "interview_question": "Why does the Terraform state need special care?",
-          "references": [
-            "https://developer.hashicorp.com/terraform/language/state",
-            "https://developer.hashicorp.com/terraform/language/backend/s3"
-          ]
-        },
-        {
-          "title": "Common mistake",
-          "explanation": "Committing the state file to Git. It may hold database passwords and keys in plain text, and two people applying from their own copies overwrite each other's changes.",
-          "code": "# WRONG\ngit add terraform.tfstate\n\n# RIGHT: a remote backend with locking and encryption; ignore local state\n# .gitignore\n*.tfstate\n*.tfstate.*\n.terraform/"
-        }
-      ]
+      "explanation": {
+        "text": "**Problem:** two engineers run `terraform apply` at the same time, and the state file ends up corrupted.\n\n**Concept:** the state maps the code to the real resources. It must live in a remote backend (S3, GCS) with locking to prevent simultaneous applies, and it can contain secrets, so access must be restricted and encrypted. `terraform plan` shows what will change before `apply`, so infrastructure changes can be reviewed in pull requests. Modules avoid copy-paste between environments.\n\n**How it works:** run `plan` in CI on every pull request and `apply` only after approval.",
+        "code": "terraform {\n  backend \"s3\" {\n    bucket       = \"shop-terraform-state\"\n    key          = \"production/api.tfstate\"\n    region       = \"us-east-1\"\n    use_lockfile = true    # native S3 locking (Terraform 1.11+; dynamodb_table is deprecated)\n    encrypt      = true\n  }\n}\n\nmodule \"database\" {\n  source         = \"./modules/postgres\"\n  environment    = \"production\"\n  instance_class = \"db.t4g.medium\"\n}",
+        "interviewQuestion": "Why does the Terraform state need special care?",
+        "references": [
+          "https://developer.hashicorp.com/terraform/language/state",
+          "https://developer.hashicorp.com/terraform/language/backend/s3"
+        ]
+      },
+      "mistake": {
+        "text": "Committing the state file to Git. It may hold database passwords and keys in plain text, and two people applying from their own copies overwrite each other's changes.",
+        "code": "# WRONG\ngit add terraform.tfstate\n\n# RIGHT: a remote backend with locking and encryption; ignore local state\n# .gitignore\n*.tfstate\n*.tfstate.*\n.terraform/"
+      }
     },
     {
+      "id": "secrets-management",
       "subtitle": "Secrets Management",
-      "formerSubtitle": "Gestão de Segredos",
       "description": "Credentials outside the code and the images.",
       "category": "boas-praticas",
-      "examples": [
-        {
-          "title": "Explanation",
-          "explanation": "**Problem:** database passwords are in Kubernetes Secrets created by hand, nobody knows when they were last rotated, and anyone who can read the namespace can read them.\n\n**Concept:** Kubernetes Secrets are only Base64-encoded and, by default, stored unencrypted in etcd; they must not be versioned in plain text either. In production, use a vault (HashiCorp Vault, AWS Secrets Manager) integrated with the cluster through the External Secrets Operator, enable encryption at rest, restrict access with RBAC and rotate credentials regularly.\n\n**How it works:** the operator copies values from the vault into a regular Secret and refreshes it on a schedule; the application keeps reading environment variables.",
-          "code": "apiVersion: external-secrets.io/v1\nkind: ExternalSecret\nmetadata:\n  name: api-secrets\nspec:\n  refreshInterval: 1h\n  secretStoreRef: { name: aws-secrets-manager, kind: ClusterSecretStore }\n  target: { name: api-secrets }\n  data:\n    - secretKey: SPRING_DATASOURCE_PASSWORD\n      remoteRef: { key: production/api, property: db_password }",
-          "interview_question": "Why are Kubernetes Secrets alone not enough?",
-          "references": [
-            "https://kubernetes.io/docs/concepts/configuration/secret/",
-            "https://external-secrets.io/latest/"
-          ]
-        },
-        {
-          "title": "Common mistake",
-          "explanation": "Rotating the password in the vault and expecting the pods to pick it up. Environment variables are read at startup, so the pods keep the old password until they restart — and fail when the old one is revoked. Restart after the refresh (or mount the secret as a file the application rereads).",
-          "code": "# The vault now has the new password; the Secret was refreshed...\nkubectl exec api-orders-7d9f8 -- env | grep DATASOURCE_PASSWORD   # still the old value\n\n# RIGHT: roll the pods after the Secret changes\nkubectl rollout restart deploy/api-orders"
-        }
-      ]
+      "explanation": {
+        "text": "**Problem:** database passwords are in Kubernetes Secrets created by hand, nobody knows when they were last rotated, and anyone who can read the namespace can read them.\n\n**Concept:** Kubernetes Secrets are only Base64-encoded and, by default, stored unencrypted in etcd; they must not be versioned in plain text either. In production, use a vault (HashiCorp Vault, AWS Secrets Manager) integrated with the cluster through the External Secrets Operator, enable encryption at rest, restrict access with RBAC and rotate credentials regularly.\n\n**How it works:** the operator copies values from the vault into a regular Secret and refreshes it on a schedule; the application keeps reading environment variables.",
+        "code": "apiVersion: external-secrets.io/v1\nkind: ExternalSecret\nmetadata:\n  name: api-secrets\nspec:\n  refreshInterval: 1h\n  secretStoreRef: { name: aws-secrets-manager, kind: ClusterSecretStore }\n  target: { name: api-secrets }\n  data:\n    - secretKey: SPRING_DATASOURCE_PASSWORD\n      remoteRef: { key: production/api, property: db_password }",
+        "interviewQuestion": "Why are Kubernetes Secrets alone not enough?",
+        "references": [
+          "https://kubernetes.io/docs/concepts/configuration/secret/",
+          "https://external-secrets.io/latest/"
+        ]
+      },
+      "mistake": {
+        "text": "Rotating the password in the vault and expecting the pods to pick it up. Environment variables are read at startup, so the pods keep the old password until they restart — and fail when the old one is revoked. Restart after the refresh (or mount the secret as a file the application rereads).",
+        "code": "# The vault now has the new password; the Secret was refreshed...\nkubectl exec api-orders-7d9f8 -- env | grep DATASOURCE_PASSWORD   # still the old value\n\n# RIGHT: roll the pods after the Secret changes\nkubectl rollout restart deploy/api-orders"
+      }
     }
   ]
 }

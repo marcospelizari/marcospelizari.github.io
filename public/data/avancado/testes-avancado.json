@@ -11,141 +11,117 @@
   ],
   "subsections": [
     {
+      "id": "advanced-karate-configuration-reuse-and-data",
       "subtitle": "Advanced Karate: Configuration, Reuse and Data",
-      "formerSubtitle": "Karate Avançado: Configuração, Reuso e Dados",
       "description": "Environments, reusable features, data-driven scenarios and parallel runs.",
       "category": "pratica",
-      "examples": [
-        {
-          "title": "Explanation",
-          "explanation": "**Problem:** every feature file logs in by itself, the base URL is hard-coded, and the suite takes 20 minutes because it runs one scenario at a time.\n\n**Concept:** in bigger projects, `karate-config.js` sets the URL and credentials for each environment, chosen with `-Dkarate.env`. Repeated steps, such as getting a token, live in their own `.feature` file and are called with `call` or `callonce` (once per feature file). `Scenario Outline` with `Examples` runs one scenario for many inputs. The Runner executes scenarios in parallel and writes reports to `target/karate-reports`.\n\n**How it works:** each scenario creates its own data instead of relying on execution order — required for running in parallel.",
-          "code": "// src/test/java/karate-config.js\nfunction fn() {\n  var env = karate.env || 'dev';\n  var config = { baseUrl: 'http://localhost:8080' };\n  if (env == 'qa') config.baseUrl = 'https://qa.example.com';\n  config.qaPassword = java.lang.System.getenv('QA_PASSWORD');   // from the environment, never the repo\n  return config;\n}\n\n# auth/token.feature (reusable)\nFeature: get a token\n  Scenario:\n    Given url baseUrl\n    And path 'auth', 'token'\n    And request { user: '#(user)', password: '#(password)' }\n    When method post\n    Then status 200\n    * def token = response.access_token\n\n# customers/validations.feature\nFeature: customer validations\n  Background:\n    * def auth = callonce read('classpath:auth/token.feature') { user: 'qa', password: '#(qaPassword)' }\n    * header Authorization = 'Bearer ' + auth.token\n    * url baseUrl\n\n  Scenario Outline: email <email> returns <status>\n    Given path 'customers'\n    And request { name: 'Ana', email: '<email>' }\n    When method post\n    Then status <status>\n\n    Examples:\n      | email           | status |\n      | ana@example.com | 201    |\n      | invalid         | 400    |\n      |                 | 400    |\n\n// Parallel run with JUnit 5\n@Test\nvoid parallel() {\n    Results r = Runner.path(\"classpath:customers\").parallel(4);\n    assertEquals(0, r.getFailCount(), r.getErrorMessages());\n}\n\n# Against the QA environment\nmvn test -Dkarate.env=qa",
-          "interview_question": "How do you organize Karate tests to run against several environments without logging in for every scenario?",
-          "references": [
-            "https://github.com/karatelabs/karate#karate-configjs",
-            "https://github.com/karatelabs/karate#calling-other-feature-files",
-            "https://github.com/karatelabs/karate#parallel-execution"
-          ]
-        },
-        {
-          "title": "Common mistake",
-          "explanation": "Using `call` in the `Background` for the login. The Background runs before every scenario, so each scenario logs in again — slow, and it can hit the auth server's rate limit. `callonce` runs it once per feature file.",
-          "code": "# WRONG: logs in before every scenario\nBackground:\n  * def auth = call read('classpath:auth/token.feature')\n\n# RIGHT\nBackground:\n  * def auth = callonce read('classpath:auth/token.feature')"
-        }
-      ]
+      "explanation": {
+        "text": "**Problem:** every feature file logs in by itself, the base URL is hard-coded, and the suite takes 20 minutes because it runs one scenario at a time.\n\n**Concept:** in bigger projects, `karate-config.js` sets the URL and credentials for each environment, chosen with `-Dkarate.env`. Repeated steps, such as getting a token, live in their own `.feature` file and are called with `call` or `callonce` (once per feature file). `Scenario Outline` with `Examples` runs one scenario for many inputs. The Runner executes scenarios in parallel and writes reports to `target/karate-reports`.\n\n**How it works:** each scenario creates its own data instead of relying on execution order — required for running in parallel.",
+        "code": "// src/test/java/karate-config.js\nfunction fn() {\n  var env = karate.env || 'dev';\n  var config = { baseUrl: 'http://localhost:8080' };\n  if (env == 'qa') config.baseUrl = 'https://qa.example.com';\n  config.qaPassword = java.lang.System.getenv('QA_PASSWORD');   // from the environment, never the repo\n  return config;\n}\n\n# auth/token.feature (reusable)\nFeature: get a token\n  Scenario:\n    Given url baseUrl\n    And path 'auth', 'token'\n    And request { user: '#(user)', password: '#(password)' }\n    When method post\n    Then status 200\n    * def token = response.access_token\n\n# customers/validations.feature\nFeature: customer validations\n  Background:\n    * def auth = callonce read('classpath:auth/token.feature') { user: 'qa', password: '#(qaPassword)' }\n    * header Authorization = 'Bearer ' + auth.token\n    * url baseUrl\n\n  Scenario Outline: email <email> returns <status>\n    Given path 'customers'\n    And request { name: 'Ana', email: '<email>' }\n    When method post\n    Then status <status>\n\n    Examples:\n      | email           | status |\n      | ana@example.com | 201    |\n      | invalid         | 400    |\n      |                 | 400    |\n\n// Parallel run with JUnit 5\n@Test\nvoid parallel() {\n    Results r = Runner.path(\"classpath:customers\").parallel(4);\n    assertEquals(0, r.getFailCount(), r.getErrorMessages());\n}\n\n# Against the QA environment\nmvn test -Dkarate.env=qa",
+        "interviewQuestion": "How do you organize Karate tests to run against several environments without logging in for every scenario?",
+        "references": [
+          "https://github.com/karatelabs/karate#karate-configjs",
+          "https://github.com/karatelabs/karate#calling-other-feature-files",
+          "https://github.com/karatelabs/karate#parallel-execution"
+        ]
+      },
+      "mistake": {
+        "text": "Using `call` in the `Background` for the login. The Background runs before every scenario, so each scenario logs in again — slow, and it can hit the auth server's rate limit. `callonce` runs it once per feature file.",
+        "code": "# WRONG: logs in before every scenario\nBackground:\n  * def auth = call read('classpath:auth/token.feature')\n\n# RIGHT\nBackground:\n  * def auth = callonce read('classpath:auth/token.feature')"
+      }
     },
     {
+      "id": "mutation-testing",
       "subtitle": "Mutation Testing",
-      "formerSubtitle": "Testes de Mutação",
       "description": "Do your tests actually catch bugs?",
       "category": "ferramentas",
-      "examples": [
-        {
-          "title": "Explanation",
-          "explanation": "**Problem:** coverage is 90%, and a bug that flips a `>` into `>=` still reaches production.\n\n**Concept:** coverage shows a line ran, not that its result was checked — a test with no assertions covers everything. Mutation tools such as PIT change the code (swap `>` for `>=`, remove calls, invert conditions) and run the tests: if no test fails, the mutant \"survived\" and reveals a missing check. The mutation score is a much more honest measure of a suite.\n\n**How it works:** with JUnit 5, PIT needs the `pitest-junit5-plugin` dependency to find the tests.",
-          "code": "<!-- pom.xml -->\n<plugin>\n  <groupId>org.pitest</groupId>\n  <artifactId>pitest-maven</artifactId>\n  <version>1.16.1</version>\n  <configuration>\n    <targetClasses><param>com.shop.orders.*</param></targetClasses>\n    <mutationThreshold>80</mutationThreshold>\n  </configuration>\n  <dependencies>\n    <dependency>\n      <groupId>org.pitest</groupId>\n      <artifactId>pitest-junit5-plugin</artifactId>\n      <version>1.2.1</version>\n    </dependency>\n  </dependencies>\n</plugin>\n<!-- mvn org.pitest:pitest-maven:mutationCoverage -->",
-          "interview_question": "Why doesn't 100% coverage guarantee good tests?",
-          "references": [
-            "https://pitest.org/",
-            "https://pitest.org/quickstart/maven/"
-          ]
-        },
-        {
-          "title": "Common mistake",
-          "explanation": "Running PIT over the whole codebase on every pull request. Mutation testing runs the suite many times, and a full run can take hours. Target the business-rule packages, and use incremental analysis (`withHistory`) in CI.",
-          "code": "# WRONG: every class, every PR\nmvn org.pitest:pitest-maven:mutationCoverage\n\n# RIGHT: the domain packages, incremental\nmvn org.pitest:pitest-maven:mutationCoverage -DwithHistory -DtargetClasses=com.shop.orders.domain.*"
-        }
-      ]
+      "explanation": {
+        "text": "**Problem:** coverage is 90%, and a bug that flips a `>` into `>=` still reaches production.\n\n**Concept:** coverage shows a line ran, not that its result was checked — a test with no assertions covers everything. Mutation tools such as PIT change the code (swap `>` for `>=`, remove calls, invert conditions) and run the tests: if no test fails, the mutant \"survived\" and reveals a missing check. The mutation score is a much more honest measure of a suite.\n\n**How it works:** with JUnit 5, PIT needs the `pitest-junit5-plugin` dependency to find the tests.",
+        "code": "<!-- pom.xml -->\n<plugin>\n  <groupId>org.pitest</groupId>\n  <artifactId>pitest-maven</artifactId>\n  <version>1.16.1</version>\n  <configuration>\n    <targetClasses><param>com.shop.orders.*</param></targetClasses>\n    <mutationThreshold>80</mutationThreshold>\n  </configuration>\n  <dependencies>\n    <dependency>\n      <groupId>org.pitest</groupId>\n      <artifactId>pitest-junit5-plugin</artifactId>\n      <version>1.2.1</version>\n    </dependency>\n  </dependencies>\n</plugin>\n<!-- mvn org.pitest:pitest-maven:mutationCoverage -->",
+        "interviewQuestion": "Why doesn't 100% coverage guarantee good tests?",
+        "references": [
+          "https://pitest.org/",
+          "https://pitest.org/quickstart/maven/"
+        ]
+      },
+      "mistake": {
+        "text": "Running PIT over the whole codebase on every pull request. Mutation testing runs the suite many times, and a full run can take hours. Target the business-rule packages, and use incremental analysis (`withHistory`) in CI.",
+        "code": "# WRONG: every class, every PR\nmvn org.pitest:pitest-maven:mutationCoverage\n\n# RIGHT: the domain packages, incremental\nmvn org.pitest:pitest-maven:mutationCoverage -DwithHistory -DtargetClasses=com.shop.orders.domain.*"
+      }
     },
     {
+      "id": "architecture-tests",
       "subtitle": "Architecture Tests",
-      "formerSubtitle": "Testes de Arquitetura",
       "description": "Dependency rules checked by the build.",
       "category": "boas-praticas",
-      "examples": [
-        {
-          "title": "Explanation",
-          "explanation": "**Problem:** the team agreed controllers never touch repositories, and six months later a dozen do.\n\n**Concept:** ArchUnit expresses architecture rules as JUnit tests: controllers do not access repositories, the domain does not depend on Spring, there are no cycles between packages. When someone breaks a rule, CI fails — the architecture no longer depends only on memory and code review.\n\n**How it works:** start with a few rules that matter, and add more as the team agrees on them.",
-          "code": "@AnalyzeClasses(packages = \"com.shop\")\nclass ArchitectureTest {\n\n    @ArchTest\n    static final ArchRule layers = layeredArchitecture().consideringAllDependencies()\n        .layer(\"Controller\").definedBy(\"..controller..\")\n        .layer(\"Service\").definedBy(\"..service..\")\n        .layer(\"Repository\").definedBy(\"..repository..\")\n        .whereLayer(\"Controller\").mayNotBeAccessedByAnyLayer()\n        .whereLayer(\"Repository\").mayOnlyBeAccessedByLayers(\"Service\");\n\n    @ArchTest\n    static final ArchRule domainWithoutSpring = noClasses().that().resideInAPackage(\"..domain..\")\n        .should().dependOnClassesThat().resideInAPackage(\"org.springframework..\");\n}",
-          "interview_question": "How do you stop a layered architecture from degrading over time?",
-          "references": [
-            "https://www.archunit.org/userguide/html/000_Index.html"
-          ]
-        },
-        {
-          "title": "Common mistake",
-          "explanation": "Adding a strict rule to a legacy codebase in one go. It fails with hundreds of existing violations, so the rule is disabled and forgotten. Freeze the current violations, and fail only on new ones.",
-          "code": "// WRONG: 300 existing violations -> the rule gets @Disabled\n\n// RIGHT: record today's violations; only new ones fail the build\n@ArchTest\nstatic final ArchRule layers = FreezingArchRule.freeze(\n    layeredArchitecture().consideringAllDependencies() /* ...same rule... */);"
-        }
-      ]
+      "explanation": {
+        "text": "**Problem:** the team agreed controllers never touch repositories, and six months later a dozen do.\n\n**Concept:** ArchUnit expresses architecture rules as JUnit tests: controllers do not access repositories, the domain does not depend on Spring, there are no cycles between packages. When someone breaks a rule, CI fails — the architecture no longer depends only on memory and code review.\n\n**How it works:** start with a few rules that matter, and add more as the team agrees on them.",
+        "code": "@AnalyzeClasses(packages = \"com.shop\")\nclass ArchitectureTest {\n\n    @ArchTest\n    static final ArchRule layers = layeredArchitecture().consideringAllDependencies()\n        .layer(\"Controller\").definedBy(\"..controller..\")\n        .layer(\"Service\").definedBy(\"..service..\")\n        .layer(\"Repository\").definedBy(\"..repository..\")\n        .whereLayer(\"Controller\").mayNotBeAccessedByAnyLayer()\n        .whereLayer(\"Repository\").mayOnlyBeAccessedByLayers(\"Service\");\n\n    @ArchTest\n    static final ArchRule domainWithoutSpring = noClasses().that().resideInAPackage(\"..domain..\")\n        .should().dependOnClassesThat().resideInAPackage(\"org.springframework..\");\n}",
+        "interviewQuestion": "How do you stop a layered architecture from degrading over time?",
+        "references": [
+          "https://www.archunit.org/userguide/html/000_Index.html"
+        ]
+      },
+      "mistake": {
+        "text": "Adding a strict rule to a legacy codebase in one go. It fails with hundreds of existing violations, so the rule is disabled and forgotten. Freeze the current violations, and fail only on new ones.",
+        "code": "// WRONG: 300 existing violations -> the rule gets @Disabled\n\n// RIGHT: record today's violations; only new ones fail the build\n@ArchTest\nstatic final ArchRule layers = FreezingArchRule.freeze(\n    layeredArchitecture().consideringAllDependencies() /* ...same rule... */);"
+      }
     },
     {
+      "id": "load-and-performance-tests",
       "subtitle": "Load and Performance Tests",
-      "formerSubtitle": "Testes de Carga e Performance",
       "description": "Validating capacity and SLOs before production.",
       "category": "pratica",
-      "examples": [
-        {
-          "title": "Explanation",
-          "explanation": "**Problem:** Black Friday is the first time the system sees 20 times its normal traffic.\n\n**Concept:** track latency percentiles (p95, p99), throughput, error rate and resource use (CPU, memory, pool connections). A load test simulates the expected traffic; a stress test increases load until something breaks, to find the limit; a soak test holds the load for hours to reveal leaks. Run in an environment close to production, with pass criteria (thresholds), so the test can run in the pipeline.\n\n**How it works:** k6 thresholds make the run fail when the SLO is not met, exactly like a failing unit test.",
-          "code": "// k6: ramp up to 200 virtual users with pass criteria\nimport http from 'k6/http';\nimport { check } from 'k6';\n\nexport const options = {\n  stages: [\n    { duration: '2m', target: 200 },\n    { duration: '5m', target: 200 },\n    { duration: '1m', target: 0 },\n  ],\n  thresholds: {\n    http_req_duration: ['p(95)<300'],\n    http_req_failed: ['rate<0.01'],\n  },\n};\n\nexport default function () {\n  const res = http.get('https://staging.shop.com/products?page=0');\n  check(res, { 'status 200': (r) => r.status === 200 });\n}",
-          "interview_question": "Which metrics do you track in load tests?",
-          "references": [
-            "https://grafana.com/docs/k6/latest/",
-            "https://gatling.io/docs/"
-          ]
-        },
-        {
-          "title": "Common mistake",
-          "explanation": "Generating the load from a laptop on Wi-Fi. The laptop's CPU or network saturates first, and the test measures the load generator, not the system. Run the generator close to the system, and watch its own CPU.",
-          "code": "WRONG: k6 on a laptop over Wi-Fi -> \"the API maxes out at 300 req/s\"\n       (the laptop was at 100% CPU)\n\nRIGHT: k6 on a machine in the same network/region, its CPU monitored —\n       or distributed k6 for higher loads"
-        }
-      ]
+      "explanation": {
+        "text": "**Problem:** Black Friday is the first time the system sees 20 times its normal traffic.\n\n**Concept:** track latency percentiles (p95, p99), throughput, error rate and resource use (CPU, memory, pool connections). A load test simulates the expected traffic; a stress test increases load until something breaks, to find the limit; a soak test holds the load for hours to reveal leaks. Run in an environment close to production, with pass criteria (thresholds), so the test can run in the pipeline.\n\n**How it works:** k6 thresholds make the run fail when the SLO is not met, exactly like a failing unit test.",
+        "code": "// k6: ramp up to 200 virtual users with pass criteria\nimport http from 'k6/http';\nimport { check } from 'k6';\n\nexport const options = {\n  stages: [\n    { duration: '2m', target: 200 },\n    { duration: '5m', target: 200 },\n    { duration: '1m', target: 0 },\n  ],\n  thresholds: {\n    http_req_duration: ['p(95)<300'],\n    http_req_failed: ['rate<0.01'],\n  },\n};\n\nexport default function () {\n  const res = http.get('https://staging.shop.com/products?page=0');\n  check(res, { 'status 200': (r) => r.status === 200 });\n}",
+        "interviewQuestion": "Which metrics do you track in load tests?",
+        "references": [
+          "https://grafana.com/docs/k6/latest/",
+          "https://gatling.io/docs/"
+        ]
+      },
+      "mistake": {
+        "text": "Generating the load from a laptop on Wi-Fi. The laptop's CPU or network saturates first, and the test measures the load generator, not the system. Run the generator close to the system, and watch its own CPU.",
+        "code": "WRONG: k6 on a laptop over Wi-Fi -> \"the API maxes out at 300 req/s\"\n       (the laptop was at 100% CPU)\n\nRIGHT: k6 on a machine in the same network/region, its CPU monitored —\n       or distributed k6 for higher loads"
+      }
     },
     {
+      "id": "property-based-testing",
       "subtitle": "Property-Based Testing",
-      "formerSubtitle": "Testes Baseados em Propriedades",
       "description": "Generating hundreds of inputs automatically.",
       "category": "conceitos",
-      "examples": [
-        {
-          "title": "Explanation",
-          "explanation": "**Problem:** the tests check five hand-picked examples, and the bug appears with an input nobody thought of — zero, a negative number, an empty string.\n\n**Concept:** instead of choosing examples, you describe a property that must hold for any input, and the library (jqwik) generates hundreds of cases, including edge cases such as zero, negatives and empty strings. When it finds a failure, it shrinks the input to the smallest counterexample.\n\n**How it works:** good properties: invariants (\"a discount never makes the price negative\"), round trips (\"parse(format(x)) == x\"), and comparisons with a simpler implementation.",
-          "code": "class DiscountProperties {\n    @Property\n    void discountNeverMakesPriceNegative(@ForAll @BigRange(min = \"0\", max = \"100000\") BigDecimal price,\n                                         @ForAll @IntRange(min = 0, max = 100) int percent) {\n        BigDecimal result = Discount.apply(price, percent);\n        assertThat(result).isBetween(BigDecimal.ZERO, price);\n    }\n}",
-          "interview_question": "What is property-based testing?",
-          "references": [
-            "https://jqwik.net/docs/current/user-guide.html"
-          ]
-        },
-        {
-          "title": "Common mistake",
-          "explanation": "A property that recomputes the expected value with the same formula as the code. If the formula is wrong, the test is wrong in the same way and always passes. Test invariants, not a copy of the implementation.",
-          "code": "// WRONG: the same formula on both sides\nassertThat(Discount.apply(price, p)).isEqualTo(price.multiply(BigDecimal.valueOf(100 - p)).divide(HUNDRED));\n\n// RIGHT: an invariant the implementation must respect\nassertThat(Discount.apply(price, p)).isBetween(BigDecimal.ZERO, price);"
-        }
-      ]
+      "explanation": {
+        "text": "**Problem:** the tests check five hand-picked examples, and the bug appears with an input nobody thought of — zero, a negative number, an empty string.\n\n**Concept:** instead of choosing examples, you describe a property that must hold for any input, and the library (jqwik) generates hundreds of cases, including edge cases such as zero, negatives and empty strings. When it finds a failure, it shrinks the input to the smallest counterexample.\n\n**How it works:** good properties: invariants (\"a discount never makes the price negative\"), round trips (\"parse(format(x)) == x\"), and comparisons with a simpler implementation.",
+        "code": "class DiscountProperties {\n    @Property\n    void discountNeverMakesPriceNegative(@ForAll @BigRange(min = \"0\", max = \"100000\") BigDecimal price,\n                                         @ForAll @IntRange(min = 0, max = 100) int percent) {\n        BigDecimal result = Discount.apply(price, percent);\n        assertThat(result).isBetween(BigDecimal.ZERO, price);\n    }\n}",
+        "interviewQuestion": "What is property-based testing?",
+        "references": [
+          "https://jqwik.net/docs/current/user-guide.html"
+        ]
+      },
+      "mistake": {
+        "text": "A property that recomputes the expected value with the same formula as the code. If the formula is wrong, the test is wrong in the same way and always passes. Test invariants, not a copy of the implementation.",
+        "code": "// WRONG: the same formula on both sides\nassertThat(Discount.apply(price, p)).isEqualTo(price.multiply(BigDecimal.valueOf(100 - p)).divide(HUNDRED));\n\n// RIGHT: an invariant the implementation must respect\nassertThat(Discount.apply(price, p)).isBetween(BigDecimal.ZERO, price);"
+      }
     },
     {
+      "id": "test-strategy-in-the-pipeline",
       "subtitle": "Test Strategy in the Pipeline",
-      "formerSubtitle": "Estratégia de Testes no Pipeline",
       "description": "Fast feedback without losing coverage.",
       "category": "boas-praticas",
-      "examples": [
-        {
-          "title": "Explanation",
-          "explanation": "**Problem:** every push runs the whole suite — unit, integration, end-to-end, load — and feedback takes 40 minutes.\n\n**Concept:** split by speed: unit tests run first, on every push (fail fast); integration tests with Testcontainers run next, through Maven's Failsafe plugin (`*IT` classes); contracts are verified before merging; load and end-to-end tests run in staging before promotion to production. Run in parallel, publish reports, and treat a broken main as the first priority.\n\n**How it works:** `mvn test` runs only Surefire (`*Test`); `mvn verify` also runs Failsafe (`*IT`).",
-          "code": "mvn test      # Surefire: *Test.java (unit, seconds)\nmvn verify    # Failsafe: *IT.java (integration with Testcontainers, minutes)\n\nPipeline:\n  push      -> unit tests + static analysis\n  PR        -> + integration + contract verification\n  main      -> build the image -> deploy to staging -> E2E + load\n  approval  -> production",
-          "interview_question": "How do you organize test execution in a CI pipeline?",
-          "references": [
-            "https://maven.apache.org/surefire/maven-failsafe-plugin/",
-            "https://maven.apache.org/surefire/maven-surefire-plugin/"
-          ]
-        },
-        {
-          "title": "Common mistake",
-          "explanation": "Naming integration tests `*IT` without configuring Failsafe. Surefire does not run `*IT` classes, and Failsafe is not active by default in a plain Maven project, so those tests silently never run — the build is green either way. Add the plugin, and check the test count in the report.",
-          "code": "<!-- RIGHT: without this, *IT classes are never executed -->\n<plugin>\n  <groupId>org.apache.maven.plugins</groupId>\n  <artifactId>maven-failsafe-plugin</artifactId>\n  <executions>\n    <execution>\n      <goals><goal>integration-test</goal><goal>verify</goal></goals>\n    </execution>\n  </executions>\n</plugin>"
-        }
-      ]
+      "explanation": {
+        "text": "**Problem:** every push runs the whole suite — unit, integration, end-to-end, load — and feedback takes 40 minutes.\n\n**Concept:** split by speed: unit tests run first, on every push (fail fast); integration tests with Testcontainers run next, through Maven's Failsafe plugin (`*IT` classes); contracts are verified before merging; load and end-to-end tests run in staging before promotion to production. Run in parallel, publish reports, and treat a broken main as the first priority.\n\n**How it works:** `mvn test` runs only Surefire (`*Test`); `mvn verify` also runs Failsafe (`*IT`).",
+        "code": "mvn test      # Surefire: *Test.java (unit, seconds)\nmvn verify    # Failsafe: *IT.java (integration with Testcontainers, minutes)\n\nPipeline:\n  push      -> unit tests + static analysis\n  PR        -> + integration + contract verification\n  main      -> build the image -> deploy to staging -> E2E + load\n  approval  -> production",
+        "interviewQuestion": "How do you organize test execution in a CI pipeline?",
+        "references": [
+          "https://maven.apache.org/surefire/maven-failsafe-plugin/",
+          "https://maven.apache.org/surefire/maven-surefire-plugin/"
+        ]
+      },
+      "mistake": {
+        "text": "Naming integration tests `*IT` without configuring Failsafe. Surefire does not run `*IT` classes, and Failsafe is not active by default in a plain Maven project, so those tests silently never run — the build is green either way. Add the plugin, and check the test count in the report.",
+        "code": "<!-- RIGHT: without this, *IT classes are never executed -->\n<plugin>\n  <groupId>org.apache.maven.plugins</groupId>\n  <artifactId>maven-failsafe-plugin</artifactId>\n  <executions>\n    <execution>\n      <goals><goal>integration-test</goal><goal>verify</goal></goals>\n    </execution>\n  </executions>\n</plugin>"
+      }
     }
   ],
   "version": "JUnit 5, Spring Boot 3.4+"

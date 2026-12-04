@@ -11,7 +11,11 @@ export function matchesQuery(subsection: Subsection, query: string): boolean {
   const haystack = [
     subsection.subtitle,
     subsection.description,
-    ...subsection.examples.flatMap((e) => [e.explanation, e.interview_question ?? '', e.code ?? '']),
+    subsection.explanation.text,
+    subsection.explanation.interviewQuestion ?? '',
+    subsection.explanation.code ?? '',
+    subsection.mistake?.text ?? '',
+    subsection.mistake?.code ?? '',
   ].join('\n');
   return normalize(haystack).includes(term);
 }
@@ -46,9 +50,9 @@ function isShell(code: string): boolean {
   return !!first && SHELL_START.test(first);
 }
 
-/** Stable id of a section for progress tracking: survives reordering, not renaming. */
-export function sectionKey(slug: string, level: string, subtitle: string): string {
-  return `${slug}/${level}#${subtitle}`;
+/** Progress key of a section: `<topic slug>/<section id>`; survives renaming and level moves. */
+export function sectionKey(slug: string, id: string): string {
+  return `${slug}/${id}`;
 }
 
 export type Segment = { kind: 'text' | 'code' | 'bold'; value: string };

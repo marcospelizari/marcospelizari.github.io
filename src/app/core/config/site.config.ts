@@ -5,5 +5,7 @@ export const SITE_CONFIG = {
   /** localStorage key for the theme; src/index.html reads the same key before first paint. */
   themeStorageKey: 'theme',
   /** localStorage key for sections marked as studied. */
-  progressStorageKey: 'progress',
+  progressStorageKey: 'progress-v2',
+  /** Earlier progress keys (subtitle-based); deleted on load. */
+  legacyProgressStorageKeys: ['progress'],
 } as const;

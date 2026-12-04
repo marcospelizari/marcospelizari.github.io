@@ -170,29 +170,30 @@ The topic then appears automatically in the sidebar, on the home page and in the
   "resumo": ["Summary paragraph 1.", "Summary paragraph 2."],
   "subsections": [
     {
+      "id": "section-title",
       "subtitle": "Section title",
       "description": "Short section description.",
       "category": "conceitos",
-      "examples": [
-        {
-          "title": "Explanation",
-          "interview_question": "An interview question about this section?",
-          "explanation": "**Problem:** ...\n\n**Concept:** ...\n\n**How it works:** ...",
-          "code": "git init",
-          "references": ["https://git-scm.com/doc"]
-        }
-      ]
+      "explanation": {
+        "text": "**Problem:** ...\n\n**Concept:** ...\n\n**How it works:** ...",
+        "code": "git init",
+        "interviewQuestion": "An interview question about this section?",
+        "references": ["https://git-scm.com/doc"]
+      },
+      "mistake": {
+        "text": "What people get wrong and why.",
+        "code": "git add .   # also stages secrets"
+      }
     }
   ]
 }
 ```
 
-- `version`, `resumo`, `code`, `interview_question` and `references` are optional.
+- `version`, `resumo`, `mistake`, and inside `explanation` the `code`, `interviewQuestion` and `references` fields are optional. A `mistake` always has `code`.
+- `id` is the Section id: short kebab-case English, unique within the topic across all levels, and never changed after creation. Saved progress is keyed by topic and `id`, so renaming a section or moving it to another level keeps its progress. Terms are defined in `CONTEXT.md`.
 - `category` drives the filters. Allowed values: `conceitos`, `pratica`, `boas-praticas`, `ferramentas`.
 - The language of `code` is detected automatically. Code is shown as plain text, so `<tag>` appears literally.
-- In `explanation` and `resumo`, a blank line starts a new paragraph, `` `code` `` renders as inline code and `**bold**` as bold. No HTML is interpreted.
-- An example titled `Explanation` shows no heading; any other title (such as `Common mistake`) is shown above its card.
-- Saved progress is keyed by topic, level and `subtitle`. Reordering sections keeps progress. When you rename a section or move it to another level, add `formerSubtitle` and/or `formerLevel` with the old values, and existing marks move to the new key.
+- In `text` and `resumo`, a blank line starts a new paragraph, `` `code` `` renders as inline code and `**bold**` as bold. No HTML is interpreted.
 
 The goal is to keep each JSON focused on one major subject rather than creating a separate file for every small concept.
 

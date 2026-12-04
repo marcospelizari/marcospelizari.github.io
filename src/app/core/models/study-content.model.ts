@@ -11,20 +11,24 @@ export interface StudyContent {
 export type Category = 'conceitos' | 'pratica' | 'boas-praticas' | 'ferramentas';
 
 export interface Subsection {
+  /** Section id: kebab-case, unique within the Topic across Levels, never changed (see CONTEXT.md). */
+  id: string;
   subtitle: string;
-  /** Previous subtitle; progress saved under it moves to the current one. */
-  formerSubtitle?: string;
-  /** Previous level (e.g. 'essencial') of a section that moved to another level. */
-  formerLevel?: string;
   description: string;
   category?: Category;
-  examples: Example[];
+  explanation: ExplanationCard;
+  mistake?: MistakeCard;
 }
 
-export interface Example {
-  title: string;
-  explanation: string;
+export interface ExplanationCard {
+  text: string;
   code?: string;
-  interview_question?: string;
+  interviewQuestion?: string;
   references?: string[];
+}
+
+/** Always has code, so it can be shown code-first with the answer hidden. */
+export interface MistakeCard {
+  text: string;
+  code: string;
 }

@@ -122,10 +122,10 @@
                 </div>
                 <div class="flex items-center gap-space-sm">
                   <span class="text-outline text-label-ui">{{ item.subsection.description }}</span>
-                  @let studied = progress.isStudied(key(item.subsection.subtitle));
+                  @let studied = progress.isStudied(key(item.subsection.id));
                   <button
                     type="button"
-                    (click)="progress.toggle(key(item.subsection.subtitle))"
+                    (click)="progress.toggle(key(item.subsection.id))"
                     [attr.aria-pressed]="studied"
                     class="flex items-center gap-1 px-space-sm py-1 rounded-lg text-label-ui transition-colors"
                     [class]="studied
@@ -138,41 +138,44 @@
                 </div>
               </div>
 
-              @for (example of item.subsection.examples; track $index) {
+              @let explanation = item.subsection.explanation;
+              <article class="p-space-lg rounded-xl bg-surface-container-low flex flex-col gap-space-md shadow-md">
+                <app-rich-text [text]="explanation.text" paragraphClass="text-body-md sm:text-body-lg text-on-surface-variant" />
+                @if (explanation.code) {
+                  <app-code-block [code]="explanation.code" />
+                }
+                @if (explanation.interviewQuestion) {
+                  <div class="flex items-start gap-space-md pt-space-md border-t border-surface-container-highest">
+                    <div class="w-10 h-10 rounded-lg bg-surface-container-high flex items-center justify-center text-primary flex-shrink-0">
+                      <span class="material-symbols-outlined text-[22px]" aria-hidden="true">quiz</span>
+                    </div>
+                    <div class="flex flex-col gap-1">
+                      <span class="text-label-kbd font-mono uppercase text-secondary">Interview question</span>
+                      <h3 class="text-headline-sm sm:text-headline-md text-on-surface">{{ explanation.interviewQuestion }}</h3>
+                    </div>
+                  </div>
+                }
+                @if (explanation.references?.length) {
+                  <div class="flex flex-col gap-space-xs">
+                    <span class="text-label-ui text-outline">References</span>
+                    <ul class="flex flex-wrap gap-space-xs">
+                      @for (ref of explanation.references; track ref) {
+                        <li>
+                          <a [href]="ref" target="_blank" rel="noopener noreferrer"
+                             class="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-surface-container text-primary font-mono text-code-inline hover:bg-surface-container-high break-all">
+                            <span class="material-symbols-outlined text-[14px]" aria-hidden="true">link</span>{{ ref }}
+                          </a>
+                        </li>
+                      }
+                    </ul>
+                  </div>
+                }
+              </article>
+              @if (item.subsection.mistake; as mistake) {
                 <article class="p-space-lg rounded-xl bg-surface-container-low flex flex-col gap-space-md shadow-md">
-                  @if (example.title !== 'Explanation') {
-                    <h3 class="text-headline-sm sm:text-headline-md text-on-surface">{{ example.title }}</h3>
-                  }
-                  <app-rich-text [text]="example.explanation" paragraphClass="text-body-md sm:text-body-lg text-on-surface-variant" />
-                  @if (example.code) {
-                    <app-code-block [code]="example.code" />
-                  }
-                  @if (example.interview_question) {
-                    <div class="flex items-start gap-space-md pt-space-md border-t border-surface-container-highest">
-                      <div class="w-10 h-10 rounded-lg bg-surface-container-high flex items-center justify-center text-primary flex-shrink-0">
-                        <span class="material-symbols-outlined text-[22px]" aria-hidden="true">quiz</span>
-                      </div>
-                      <div class="flex flex-col gap-1">
-                        <span class="text-label-kbd font-mono uppercase text-secondary">Interview question</span>
-                        <h3 class="text-headline-sm sm:text-headline-md text-on-surface">{{ example.interview_question }}</h3>
-                      </div>
-                    </div>
-                  }
-                  @if (example.references?.length) {
-                    <div class="flex flex-col gap-space-xs">
-                      <span class="text-label-ui text-outline">References</span>
-                      <ul class="flex flex-wrap gap-space-xs">
-                        @for (ref of example.references; track ref) {
-                          <li>
-                            <a [href]="ref" target="_blank" rel="noopener noreferrer"
-                               class="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-surface-container text-primary font-mono text-code-inline hover:bg-surface-container-high break-all">
-                              <span class="material-symbols-outlined text-[14px]" aria-hidden="true">link</span>{{ ref }}
-                            </a>
-                          </li>
-                        }
-                      </ul>
-                    </div>
-                  }
+                  <h3 class="text-headline-sm sm:text-headline-md text-on-surface">Common mistake</h3>
+                  <app-rich-text [text]="mistake.text" paragraphClass="text-body-md sm:text-body-lg text-on-surface-variant" />
+                  <app-code-block [code]="mistake.code" />
                 </article>
               }
             </section>
@@ -203,7 +206,7 @@
               @for (item of sections(); track item.index) {
                 <button type="button" (click)="scrollTo(sectionId(item.index))" class="text-left px-space-sm py-1.5 rounded-lg text-on-surface-variant hover:text-on-surface hover:bg-surface-container transition-colors">
                   <span class="font-mono text-outline mr-1">{{ sectionNumber(item.index) }}</span>{{ item.subsection.subtitle }}
-                  @if (progress.isStudied(key(item.subsection.subtitle))) {
+                  @if (progress.isStudied(key(item.subsection.id))) {
                     <span class="material-symbols-outlined text-[14px] text-secondary align-middle ml-1" aria-label="studied">check_circle</span>
                   }
                 </button>

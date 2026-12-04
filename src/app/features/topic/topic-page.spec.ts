@@ -14,27 +14,24 @@ const content: StudyContent = {
   resumo: ['Git é um diário do código.'],
   subsections: [
     {
+      id: 'what-is-git',
       subtitle: 'O que é Git?',
       description: 'Definição.',
       category: 'conceitos',
-      examples: [
-        {
-          title: 'Explanation',
-          explanation: "Use 'git rm --cached <arquivo>' para parar de rastrear.",
-          code: 'git init',
-          interview_question: 'Por que o Git é essencial?',
-          references: ['https://git-scm.com/doc'],
-        },
-      ],
+      explanation: {
+        text: "Use 'git rm --cached <arquivo>' para parar de rastrear.",
+        code: 'git init',
+        interviewQuestion: 'Por que o Git é essencial?',
+        references: ['https://git-scm.com/doc'],
+      },
     },
     {
+      id: 'branch-and-merge',
       subtitle: 'Branch e Merge',
       description: 'Trabalho paralelo.',
       category: 'pratica',
-      examples: [
-        { title: 'Explanation', explanation: 'Resolva conflitos.\n\nDepois rode `git add`.' },
-        { title: 'Common mistake', explanation: 'Commitar os marcadores de conflito.' },
-      ],
+      explanation: { text: 'Resolva conflitos.\n\nDepois rode `git add`.' },
+      mistake: { text: 'Commitar os marcadores de conflito.', code: 'git commit -am "<<<<<<< HEAD"' },
     },
   ],
 };
@@ -72,7 +69,7 @@ describe('TopicPage', () => {
     http.verify();
   });
 
-  it('renders paragraphs, inline code and example titles other than Explanation', async () => {
+  it('renders paragraphs, inline code and the Common mistake card', async () => {
     const { fixture, http } = render('controle-versao', 'essencial');
     http.expectOne('data/essencial/controle-versao.json').flush(content);
     await fixture.whenStable();
@@ -82,19 +79,6 @@ describe('TopicPage', () => {
     expect(section.querySelector('code')?.textContent).toBe('git add');
     const titles = Array.from(section.querySelectorAll('article h3')).map((h) => h.textContent!.trim());
     expect(titles).toEqual(['Common mistake']);
-  });
-
-  it('moves a progress mark from a former subtitle to the current one', async () => {
-    const { fixture, http } = render('controle-versao', 'essencial');
-    const progress = TestBed.inject(ProgressService);
-    progress.toggle('controle-versao/essencial#Ramificação');
-    const renamed = structuredClone(content);
-    renamed.subsections[1].formerSubtitle = 'Ramificação';
-    http.expectOne('data/essencial/controle-versao.json').flush(renamed);
-    await fixture.whenStable();
-
-    expect(progress.isStudied('controle-versao/essencial#Branch e Merge')).toBe(true);
-    expect(progress.isStudied('controle-versao/essencial#Ramificação')).toBe(false);
   });
 
   it('filters sections with the search query', async () => {
@@ -191,6 +175,6 @@ describe('TopicPage', () => {
     expect(button.getAttribute('aria-pressed')).toBe('true');
     expect(button.textContent).toContain('Studied');
     expect(el.querySelectorAll('nav[aria-label="On this page"] [aria-label="studied"]').length).toBe(1);
-    expect(TestBed.inject(ProgressService).isStudied('controle-versao/essencial#O que é Git?')).toBe(true);
+    expect(TestBed.inject(ProgressService).isStudied('controle-versao/what-is-git')).toBe(true);
   });
 });

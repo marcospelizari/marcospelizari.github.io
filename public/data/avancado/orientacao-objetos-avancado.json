@@ -10,73 +10,61 @@
   ],
   "subsections": [
     {
+      "id": "adapter-and-decorator",
       "subtitle": "Adapter and Decorator",
-      "formerSubtitle": "Adapter e Decorator",
       "description": "Integrating third parties and adding behavior without changing a class.",
       "category": "pratica",
-      "examples": [
-        {
-          "title": "Explanation",
-          "explanation": "**Problem:** a payment SDK's classes are spread across the domain, and switching providers means touching dozens of files. You also want logging and retry around a client without editing it.\n\n**Concept:** an Adapter converts one interface into the one the client expects — ideal for keeping a third-party SDK behind your own domain interface. A Decorator keeps the same interface and wraps the object to add behavior (logging, caching, retry) without changing it. Spring's proxies for `@Transactional` and `@Cacheable` follow the same idea.\n\n**How it works:** adapters live at the edge of the system; decorators can be stacked, each adding one concern.",
-          "code": "// Adapter: the external SDK behind a domain interface\nclass StripeGatewayAdapter implements PaymentGateway {\n    private final StripeClient stripe;\n    public Receipt charge(Order o) {\n        var charge = stripe.charges().create(o.totalInCents(), \"brl\");\n        return new Receipt(charge.getId());            // translate to a domain type\n    }\n}\n\n// Decorator: adds logging, keeps the interface\nclass LoggingGateway implements PaymentGateway {\n    private final PaymentGateway delegate;\n    public Receipt charge(Order o) {\n        log.info(\"Charging order {}\", o.id());\n        return delegate.charge(o);\n    }\n}",
-          "interview_question": "What is the difference between Adapter and Decorator?",
-          "references": [
-            "https://refactoring.guru/design-patterns/adapter",
-            "https://refactoring.guru/design-patterns/decorator"
-          ]
-        },
-        {
-          "title": "Common mistake",
-          "explanation": "An adapter that leaks the SDK's types. If it returns the provider's `Charge` object, the domain depends on the SDK again and the adapter protects nothing. Return and accept domain types only.",
-          "code": "// WRONG: the SDK type crosses the boundary\npublic com.stripe.model.Charge charge(Order o) { ... }\n\n// RIGHT: a domain type\npublic Receipt charge(Order o) { ... }"
-        }
-      ]
+      "explanation": {
+        "text": "**Problem:** a payment SDK's classes are spread across the domain, and switching providers means touching dozens of files. You also want logging and retry around a client without editing it.\n\n**Concept:** an Adapter converts one interface into the one the client expects — ideal for keeping a third-party SDK behind your own domain interface. A Decorator keeps the same interface and wraps the object to add behavior (logging, caching, retry) without changing it. Spring's proxies for `@Transactional` and `@Cacheable` follow the same idea.\n\n**How it works:** adapters live at the edge of the system; decorators can be stacked, each adding one concern.",
+        "code": "// Adapter: the external SDK behind a domain interface\nclass StripeGatewayAdapter implements PaymentGateway {\n    private final StripeClient stripe;\n    public Receipt charge(Order o) {\n        var charge = stripe.charges().create(o.totalInCents(), \"brl\");\n        return new Receipt(charge.getId());            // translate to a domain type\n    }\n}\n\n// Decorator: adds logging, keeps the interface\nclass LoggingGateway implements PaymentGateway {\n    private final PaymentGateway delegate;\n    public Receipt charge(Order o) {\n        log.info(\"Charging order {}\", o.id());\n        return delegate.charge(o);\n    }\n}",
+        "interviewQuestion": "What is the difference between Adapter and Decorator?",
+        "references": [
+          "https://refactoring.guru/design-patterns/adapter",
+          "https://refactoring.guru/design-patterns/decorator"
+        ]
+      },
+      "mistake": {
+        "text": "An adapter that leaks the SDK's types. If it returns the provider's `Charge` object, the domain depends on the SDK again and the adapter protects nothing. Return and accept domain types only.",
+        "code": "// WRONG: the SDK type crosses the boundary\npublic com.stripe.model.Charge charge(Order o) { ... }\n\n// RIGHT: a domain type\npublic Receipt charge(Order o) { ... }"
+      }
     },
     {
+      "id": "observer-and-domain-events",
       "subtitle": "Observer and Domain Events",
-      "formerSubtitle": "Observer e Eventos de Domínio",
       "description": "Reacting to what happened without coupling.",
       "category": "pratica",
-      "examples": [
-        {
-          "title": "Explanation",
-          "explanation": "**Problem:** confirming a payment must also send an email, issue an invoice and update loyalty points. Calling each one from `PaymentService` ties it to every new reaction.\n\n**Concept:** in the Observer pattern, whoever raises an event does not know who reacts to it. In Spring, `ApplicationEventPublisher` publishes an event and `@EventListener` methods react. `@TransactionalEventListener` runs the reaction only after the transaction commits, so you never email about a payment that was rolled back.\n\n**How it works:** new behavior comes in as new listeners; the publisher does not change. For reactions in other services, the same idea crosses the network as messages (with an outbox).",
-          "code": "public record OrderPaid(Long orderId) {}\n\n@Service\nclass PaymentService {\n    private final ApplicationEventPublisher events;\n\n    @Transactional\n    void confirm(Order o) {\n        o.markAsPaid();\n        events.publishEvent(new OrderPaid(o.id()));\n    }\n}\n\n@Component\nclass EmailListener {\n    @TransactionalEventListener          // runs after the commit\n    void onPaid(OrderPaid event) { /* send the email */ }\n}",
-          "interview_question": "How do domain events reduce coupling between modules?",
-          "references": [
-            "https://docs.spring.io/spring-framework/reference/core/beans/context-introduction.html#context-functionality-events",
-            "https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html"
-          ]
-        },
-        {
-          "title": "Common mistake",
-          "explanation": "A plain `@EventListener` for side effects that must follow a commit. It runs inside the transaction, before the commit: if the transaction then rolls back, the customer already got an email for a payment that does not exist.",
-          "code": "// WRONG: runs before the commit\n@EventListener\nvoid onPaid(OrderPaid event) { emailSender.paymentConfirmed(event.orderId()); }\n\n// RIGHT\n@TransactionalEventListener\nvoid onPaid(OrderPaid event) { emailSender.paymentConfirmed(event.orderId()); }"
-        }
-      ]
+      "explanation": {
+        "text": "**Problem:** confirming a payment must also send an email, issue an invoice and update loyalty points. Calling each one from `PaymentService` ties it to every new reaction.\n\n**Concept:** in the Observer pattern, whoever raises an event does not know who reacts to it. In Spring, `ApplicationEventPublisher` publishes an event and `@EventListener` methods react. `@TransactionalEventListener` runs the reaction only after the transaction commits, so you never email about a payment that was rolled back.\n\n**How it works:** new behavior comes in as new listeners; the publisher does not change. For reactions in other services, the same idea crosses the network as messages (with an outbox).",
+        "code": "public record OrderPaid(Long orderId) {}\n\n@Service\nclass PaymentService {\n    private final ApplicationEventPublisher events;\n\n    @Transactional\n    void confirm(Order o) {\n        o.markAsPaid();\n        events.publishEvent(new OrderPaid(o.id()));\n    }\n}\n\n@Component\nclass EmailListener {\n    @TransactionalEventListener          // runs after the commit\n    void onPaid(OrderPaid event) { /* send the email */ }\n}",
+        "interviewQuestion": "How do domain events reduce coupling between modules?",
+        "references": [
+          "https://docs.spring.io/spring-framework/reference/core/beans/context-introduction.html#context-functionality-events",
+          "https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html"
+        ]
+      },
+      "mistake": {
+        "text": "A plain `@EventListener` for side effects that must follow a commit. It runs inside the transaction, before the commit: if the transaction then rolls back, the customer already got an email for a payment that does not exist.",
+        "code": "// WRONG: runs before the commit\n@EventListener\nvoid onPaid(OrderPaid event) { emailSender.paymentConfirmed(event.orderId()); }\n\n// RIGHT\n@TransactionalEventListener\nvoid onPaid(OrderPaid event) { emailSender.paymentConfirmed(event.orderId()); }"
+      }
     },
     {
+      "id": "value-objects-and-a-rich-domain-model",
       "subtitle": "Value Objects and a Rich Domain Model",
-      "formerSubtitle": "Objetos de Valor e Modelo Rico",
       "description": "Protected invariants and behavior inside the domain.",
       "category": "boas-praticas",
-      "examples": [
-        {
-          "title": "Explanation",
-          "explanation": "**Problem:** entities with only getters and setters, and every rule spread across services. Nothing stops an order with a negative total, or a cancelled order from being shipped.\n\n**Concept:** an anemic model has entities that are just data, with the rules elsewhere. In a rich model, the entity protects its invariants and exposes behavior (`order.cancel()`). Value objects such as `Email` or `Money` are immutable, validated when created and compared by value — records are a natural fit.\n\n**How it works:** once an `Email` exists, it is valid; code that receives one never needs to check it again.",
-          "code": "public record Email(String value) {\n    public Email {\n        if (value == null || !value.matches(\"[^@\\\\s]+@[^@\\\\s]+\\\\.[^@\\\\s]+\")) {\n            throw new IllegalArgumentException(\"Invalid email: \" + value);\n        }\n    }\n}\n\npublic class Order {\n    private OrderStatus status;\n\n    public void cancel() {\n        if (status == OrderStatus.SHIPPED) {\n            throw new IllegalStateException(\"A shipped order cannot be cancelled\");\n        }\n        status = OrderStatus.CANCELLED;\n    }\n}",
-          "interview_question": "What is an anemic domain model, and why avoid it?",
-          "references": [
-            "https://martinfowler.com/bliki/AnemicDomainModel.html",
-            "https://martinfowler.com/bliki/ValueObject.html"
-          ]
-        },
-        {
-          "title": "Common mistake",
-          "explanation": "Primitive obsession: plain `String`s for emails, names and ids everywhere. Two arguments swapped by mistake still compile, and every method re-validates (or forgets to). Value objects let the compiler catch it.",
-          "code": "// WRONG: swapped arguments compile\nUser createUser(String name, String email)\ncreateUser(email, name);\n\n// RIGHT\nUser createUser(Name name, Email email)\ncreateUser(email, name);     // compile error"
-        }
-      ]
+      "explanation": {
+        "text": "**Problem:** entities with only getters and setters, and every rule spread across services. Nothing stops an order with a negative total, or a cancelled order from being shipped.\n\n**Concept:** an anemic model has entities that are just data, with the rules elsewhere. In a rich model, the entity protects its invariants and exposes behavior (`order.cancel()`). Value objects such as `Email` or `Money` are immutable, validated when created and compared by value — records are a natural fit.\n\n**How it works:** once an `Email` exists, it is valid; code that receives one never needs to check it again.",
+        "code": "public record Email(String value) {\n    public Email {\n        if (value == null || !value.matches(\"[^@\\\\s]+@[^@\\\\s]+\\\\.[^@\\\\s]+\")) {\n            throw new IllegalArgumentException(\"Invalid email: \" + value);\n        }\n    }\n}\n\npublic class Order {\n    private OrderStatus status;\n\n    public void cancel() {\n        if (status == OrderStatus.SHIPPED) {\n            throw new IllegalStateException(\"A shipped order cannot be cancelled\");\n        }\n        status = OrderStatus.CANCELLED;\n    }\n}",
+        "interviewQuestion": "What is an anemic domain model, and why avoid it?",
+        "references": [
+          "https://martinfowler.com/bliki/AnemicDomainModel.html",
+          "https://martinfowler.com/bliki/ValueObject.html"
+        ]
+      },
+      "mistake": {
+        "text": "Primitive obsession: plain `String`s for emails, names and ids everywhere. Two arguments swapped by mistake still compile, and every method re-validates (or forgets to). Value objects let the compiler catch it.",
+        "code": "// WRONG: swapped arguments compile\nUser createUser(String name, String email)\ncreateUser(email, name);\n\n// RIGHT\nUser createUser(Name name, Email email)\ncreateUser(email, name);     // compile error"
+      }
     }
   ],
   "version": "Java 21"

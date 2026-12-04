@@ -12,116 +12,97 @@
   ],
   "subsections": [
     {
+      "id": "projections-and-efficient-queries",
       "subtitle": "Projections and Efficient Queries",
-      "formerSubtitle": "Projeções e Consultas Eficientes",
       "description": "Fetching only what the screen needs.",
       "category": "boas-praticas",
-      "examples": [
-        {
-          "title": "Explanation",
-          "explanation": "**Problem:** a list screen loads full entities with every column and relationship, and keeps them all in the persistence context — memory and time for data nobody shows.\n\n**Concept:** projections based on interfaces or records select only the columns used, are not managed by Hibernate, and reduce memory and traffic. Combine them with pagination for large lists.\n\n**How it works:** use entities when you are going to change data; use projections for listings and reports.",
-          "code": "public record OrderSummary(Long id, String customer, BigDecimal total) {}\n\npublic interface OrderRepository extends JpaRepository<Order, Long> {\n    @Query(\"\"\"\n        select new com.shop.OrderSummary(o.id, c.name, o.total)\n        from Order o join o.customer c\n        where o.status = :status\n        \"\"\")\n    Page<OrderSummary> summaries(@Param(\"status\") OrderStatus status, Pageable pageable);\n}",
-          "interview_question": "When should you use projections instead of loading full entities?",
-          "references": [
-            "https://docs.spring.io/spring-data/jpa/reference/repositories/projections.html"
-          ]
-        },
-        {
-          "title": "Common mistake",
-          "explanation": "An \"open\" projection with a SpEL expression. To evaluate it, Spring must load the whole entities, so the projection saves nothing. Use closed projections (plain getters) or a DTO query.",
-          "code": "// WRONG: open projection — full entities are loaded behind it\ninterface OrderSummary {\n    @Value(\"#{target.customer.name}\") String getCustomer();\n}\n\n// RIGHT: closed projection — only these columns are selected\ninterface OrderSummary {\n    Long getId();\n    BigDecimal getTotal();\n}"
-        }
-      ]
+      "explanation": {
+        "text": "**Problem:** a list screen loads full entities with every column and relationship, and keeps them all in the persistence context — memory and time for data nobody shows.\n\n**Concept:** projections based on interfaces or records select only the columns used, are not managed by Hibernate, and reduce memory and traffic. Combine them with pagination for large lists.\n\n**How it works:** use entities when you are going to change data; use projections for listings and reports.",
+        "code": "public record OrderSummary(Long id, String customer, BigDecimal total) {}\n\npublic interface OrderRepository extends JpaRepository<Order, Long> {\n    @Query(\"\"\"\n        select new com.shop.OrderSummary(o.id, c.name, o.total)\n        from Order o join o.customer c\n        where o.status = :status\n        \"\"\")\n    Page<OrderSummary> summaries(@Param(\"status\") OrderStatus status, Pageable pageable);\n}",
+        "interviewQuestion": "When should you use projections instead of loading full entities?",
+        "references": [
+          "https://docs.spring.io/spring-data/jpa/reference/repositories/projections.html"
+        ]
+      },
+      "mistake": {
+        "text": "An \"open\" projection with a SpEL expression. To evaluate it, Spring must load the whole entities, so the projection saves nothing. Use closed projections (plain getters) or a DTO query.",
+        "code": "// WRONG: open projection — full entities are loaded behind it\ninterface OrderSummary {\n    @Value(\"#{target.customer.name}\") String getCustomer();\n}\n\n// RIGHT: closed projection — only these columns are selected\ninterface OrderSummary {\n    Long getId();\n    BigDecimal getTotal();\n}"
+      }
     },
     {
+      "id": "spring-security-with-jwt-resource-server",
       "subtitle": "Spring Security with JWT (Resource Server)",
-      "formerSubtitle": "Spring Security com JWT (Resource Server)",
       "description": "Validating tokens issued by an OAuth2 provider.",
       "category": "pratica",
-      "examples": [
-        {
-          "title": "Explanation",
-          "explanation": "**Problem:** the API must accept tokens issued by the company's identity provider, reject forged or expired ones, and authorize by scope.\n\n**Concept:** as an OAuth2 Resource Server, Spring Security validates each JWT: signature (with the provider's public keys), issuer, expiry and, if configured, audience. The risks: long-lived tokens that leak, accepting unexpected algorithms, not checking issuer and audience, and putting sensitive data in the payload (only Base64, not encrypted). Mitigations: short-lived access tokens with refresh tokens, validation by the Resource Server, authorization by scope, and a ready-made provider (Keycloak, Auth0, Cognito) instead of issuing tokens by hand.\n\n**How it works:** set the issuer URI and Spring downloads the keys and checks signature, issuer and expiry. Scopes become authorities prefixed with `SCOPE_`.",
-          "code": "# application.yml\nspring.security.oauth2.resourceserver.jwt.issuer-uri: https://auth.example.com/realms/shop\n\n// Java configuration\n@Bean\nSecurityFilterChain api(HttpSecurity http) throws Exception {\n    return http\n        .csrf(csrf -> csrf.disable())          // stateless API with bearer tokens\n        .authorizeHttpRequests(auth -> auth\n            .requestMatchers(HttpMethod.GET, \"/products/**\").permitAll()\n            .requestMatchers(\"/admin/**\").hasAuthority(\"SCOPE_admin\")\n            .anyRequest().authenticated())\n        .oauth2ResourceServer(oauth -> oauth.jwt(Customizer.withDefaults()))\n        .build();\n}",
-          "interview_question": "What are the common risks of using JWT, and how do you mitigate them?",
-          "references": [
-            "https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html"
-          ]
-        },
-        {
-          "title": "Common mistake",
-          "explanation": "Disabling CSRF in an application that authenticates with session cookies. The browser sends the cookie automatically, so another site can make requests on the user's behalf. Turning CSRF off is only safe for stateless APIs authenticated with bearer tokens.",
-          "code": "// WRONG: a cookie-session web app with CSRF off\nhttp.formLogin(Customizer.withDefaults())\n    .csrf(csrf -> csrf.disable());\n\n// RIGHT: keep CSRF protection on for cookie-based sessions;\n// disable it only for stateless APIs that use Authorization: Bearer"
-        }
-      ]
+      "explanation": {
+        "text": "**Problem:** the API must accept tokens issued by the company's identity provider, reject forged or expired ones, and authorize by scope.\n\n**Concept:** as an OAuth2 Resource Server, Spring Security validates each JWT: signature (with the provider's public keys), issuer, expiry and, if configured, audience. The risks: long-lived tokens that leak, accepting unexpected algorithms, not checking issuer and audience, and putting sensitive data in the payload (only Base64, not encrypted). Mitigations: short-lived access tokens with refresh tokens, validation by the Resource Server, authorization by scope, and a ready-made provider (Keycloak, Auth0, Cognito) instead of issuing tokens by hand.\n\n**How it works:** set the issuer URI and Spring downloads the keys and checks signature, issuer and expiry. Scopes become authorities prefixed with `SCOPE_`.",
+        "code": "# application.yml\nspring.security.oauth2.resourceserver.jwt.issuer-uri: https://auth.example.com/realms/shop\n\n// Java configuration\n@Bean\nSecurityFilterChain api(HttpSecurity http) throws Exception {\n    return http\n        .csrf(csrf -> csrf.disable())          // stateless API with bearer tokens\n        .authorizeHttpRequests(auth -> auth\n            .requestMatchers(HttpMethod.GET, \"/products/**\").permitAll()\n            .requestMatchers(\"/admin/**\").hasAuthority(\"SCOPE_admin\")\n            .anyRequest().authenticated())\n        .oauth2ResourceServer(oauth -> oauth.jwt(Customizer.withDefaults()))\n        .build();\n}",
+        "interviewQuestion": "What are the common risks of using JWT, and how do you mitigate them?",
+        "references": [
+          "https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html"
+        ]
+      },
+      "mistake": {
+        "text": "Disabling CSRF in an application that authenticates with session cookies. The browser sends the cookie automatically, so another site can make requests on the user's behalf. Turning CSRF off is only safe for stateless APIs authenticated with bearer tokens.",
+        "code": "// WRONG: a cookie-session web app with CSRF off\nhttp.formLogin(Customizer.withDefaults())\n    .csrf(csrf -> csrf.disable());\n\n// RIGHT: keep CSRF protection on for cookie-based sessions;\n// disable it only for stateless APIs that use Authorization: Bearer"
+      }
     },
     {
+      "id": "resilience-with-resilience4j",
       "subtitle": "Resilience with Resilience4j",
-      "formerSubtitle": "Resiliência com Resilience4j",
       "description": "Timeout, retry and circuit breaker around remote calls.",
       "category": "ferramentas",
-      "examples": [
-        {
-          "title": "Explanation",
-          "explanation": "**Problem:** the shipping service gets slow, and every checkout thread waits on it until the whole application stops answering.\n\n**Concept:** retry helps with transient failures (an occasional timeout, a 503): always with backoff, a limit on attempts, and only for idempotent operations. A circuit breaker protects against persistent failure: past an error rate it \"opens\" and fails fast, saving threads and giving the remote service time to recover, with a fallback when possible. Neither works without a timeout — always set one on the HTTP client.\n\n**How it works:** by default the Retry aspect wraps the CircuitBreaker, so put the fallback on `@Retry`. If it sits on `@CircuitBreaker`, the Retry receives the fallback's value and never tries again.",
-          "code": "@Service\npublic class ShippingClient {\n    // Default order: Retry( CircuitBreaker( calculate ) ) — fallback on the outermost\n    @Retry(name = \"shipping\", fallbackMethod = \"flatRate\")\n    @CircuitBreaker(name = \"shipping\")\n    public BigDecimal calculate(String zip) {\n        return restClient.get().uri(\"/shipping/{zip}\", zip).retrieve().body(BigDecimal.class);\n    }\n\n    private BigDecimal flatRate(String zip, Throwable error) {\n        return new BigDecimal(\"19.90\");\n    }\n}\n\n# application.yml\nresilience4j:\n  retry.instances.shipping:\n    max-attempts: 3\n    wait-duration: 200ms\n  circuitbreaker.instances.shipping:\n    failure-rate-threshold: 50\n    wait-duration-in-open-state: 30s",
-          "interview_question": "When do you apply a circuit breaker, and when a retry?",
-          "references": [
-            "https://resilience4j.readme.io/docs/getting-started-3",
-            "https://resilience4j.readme.io/docs/retry"
-          ]
-        },
-        {
-          "title": "Common mistake",
-          "explanation": "Retrying a non-idempotent call, such as charging a card. A timeout does not mean the charge failed — it may have gone through — and the retry charges the customer again. Retry only idempotent operations, or send an idempotency key.",
-          "code": "// WRONG\n@Retry(name = \"payments\")\npublic Receipt charge(Order order) { return gateway.charge(order); }   // may charge twice\n\n// RIGHT: idempotency key, so a repeated request returns the first result\npublic Receipt charge(Order order) {\n    return gateway.charge(order, \"charge-\" + order.id());\n}"
-        }
-      ]
+      "explanation": {
+        "text": "**Problem:** the shipping service gets slow, and every checkout thread waits on it until the whole application stops answering.\n\n**Concept:** retry helps with transient failures (an occasional timeout, a 503): always with backoff, a limit on attempts, and only for idempotent operations. A circuit breaker protects against persistent failure: past an error rate it \"opens\" and fails fast, saving threads and giving the remote service time to recover, with a fallback when possible. Neither works without a timeout — always set one on the HTTP client.\n\n**How it works:** by default the Retry aspect wraps the CircuitBreaker, so put the fallback on `@Retry`. If it sits on `@CircuitBreaker`, the Retry receives the fallback's value and never tries again.",
+        "code": "@Service\npublic class ShippingClient {\n    // Default order: Retry( CircuitBreaker( calculate ) ) — fallback on the outermost\n    @Retry(name = \"shipping\", fallbackMethod = \"flatRate\")\n    @CircuitBreaker(name = \"shipping\")\n    public BigDecimal calculate(String zip) {\n        return restClient.get().uri(\"/shipping/{zip}\", zip).retrieve().body(BigDecimal.class);\n    }\n\n    private BigDecimal flatRate(String zip, Throwable error) {\n        return new BigDecimal(\"19.90\");\n    }\n}\n\n# application.yml\nresilience4j:\n  retry.instances.shipping:\n    max-attempts: 3\n    wait-duration: 200ms\n  circuitbreaker.instances.shipping:\n    failure-rate-threshold: 50\n    wait-duration-in-open-state: 30s",
+        "interviewQuestion": "When do you apply a circuit breaker, and when a retry?",
+        "references": [
+          "https://resilience4j.readme.io/docs/getting-started-3",
+          "https://resilience4j.readme.io/docs/retry"
+        ]
+      },
+      "mistake": {
+        "text": "Retrying a non-idempotent call, such as charging a card. A timeout does not mean the charge failed — it may have gone through — and the retry charges the customer again. Retry only idempotent operations, or send an idempotency key.",
+        "code": "// WRONG\n@Retry(name = \"payments\")\npublic Receipt charge(Order order) { return gateway.charge(order); }   // may charge twice\n\n// RIGHT: idempotency key, so a repeated request returns the first result\npublic Receipt charge(Order order) {\n    return gateway.charge(order, \"charge-\" + order.id());\n}"
+      }
     },
     {
+      "id": "asynchronous-and-scheduled-work",
       "subtitle": "Asynchronous and Scheduled Work",
-      "formerSubtitle": "Processamento Assíncrono e Agendado",
       "description": "@Async, @Scheduled and virtual threads.",
       "category": "pratica",
-      "examples": [
-        {
-          "title": "Explanation",
-          "explanation": "**Problem:** sending an email makes the user wait two seconds, and a nightly cleanup job should run once — not once per instance.\n\n**Concept:** `@Async` runs a method on another thread and needs `@EnableAsync`; configure your own executor, and remember that exceptions from `void` methods never reach the caller (by default they are only logged — add an `AsyncUncaughtExceptionHandler` to handle them). `@Scheduled` runs periodic tasks and needs `@EnableScheduling`. With virtual threads enabled, blocking tasks become cheap.\n\n**How it works:** for work that must not be lost, prefer a durable queue to `@Async`: an in-memory task disappears if the instance restarts.",
-          "code": "@EnableAsync\n@EnableScheduling\n@SpringBootApplication\npublic class Application {}\n\n@Service\nclass ReportService {\n    @Async\n    public CompletableFuture<Report> generate(Long id) {\n        return CompletableFuture.completedFuture(build(id));\n    }\n\n    @Scheduled(cron = \"0 0 3 * * *\")   // every day at 3 a.m.\n    public void cleanAbandonedCarts() { /* ... */ }\n}\n\n# application.yml\nspring.threads.virtual.enabled: true",
-          "interview_question": "What should you watch out for with @Async and @Scheduled?",
-          "references": [
-            "https://docs.spring.io/spring-framework/reference/integration/scheduling.html",
-            "https://github.com/lukas-krecan/ShedLock"
-          ]
-        },
-        {
-          "title": "Common mistake",
-          "explanation": "A `@Scheduled` job with several instances running. Each instance runs it, so the nightly job runs three times — duplicated emails, duplicated charges. Use a distributed lock such as ShedLock.",
-          "code": "// WRONG with 3 replicas: runs 3 times\n@Scheduled(cron = \"0 0 3 * * *\")\npublic void sendInvoices() { ... }\n\n// RIGHT: only the instance that takes the lock runs it\n@Scheduled(cron = \"0 0 3 * * *\")\n@SchedulerLock(name = \"sendInvoices\", lockAtMostFor = \"PT30M\")\npublic void sendInvoices() { ... }"
-        }
-      ]
+      "explanation": {
+        "text": "**Problem:** sending an email makes the user wait two seconds, and a nightly cleanup job should run once — not once per instance.\n\n**Concept:** `@Async` runs a method on another thread and needs `@EnableAsync`; configure your own executor, and remember that exceptions from `void` methods never reach the caller (by default they are only logged — add an `AsyncUncaughtExceptionHandler` to handle them). `@Scheduled` runs periodic tasks and needs `@EnableScheduling`. With virtual threads enabled, blocking tasks become cheap.\n\n**How it works:** for work that must not be lost, prefer a durable queue to `@Async`: an in-memory task disappears if the instance restarts.",
+        "code": "@EnableAsync\n@EnableScheduling\n@SpringBootApplication\npublic class Application {}\n\n@Service\nclass ReportService {\n    @Async\n    public CompletableFuture<Report> generate(Long id) {\n        return CompletableFuture.completedFuture(build(id));\n    }\n\n    @Scheduled(cron = \"0 0 3 * * *\")   // every day at 3 a.m.\n    public void cleanAbandonedCarts() { /* ... */ }\n}\n\n# application.yml\nspring.threads.virtual.enabled: true",
+        "interviewQuestion": "What should you watch out for with @Async and @Scheduled?",
+        "references": [
+          "https://docs.spring.io/spring-framework/reference/integration/scheduling.html",
+          "https://github.com/lukas-krecan/ShedLock"
+        ]
+      },
+      "mistake": {
+        "text": "A `@Scheduled` job with several instances running. Each instance runs it, so the nightly job runs three times — duplicated emails, duplicated charges. Use a distributed lock such as ShedLock.",
+        "code": "// WRONG with 3 replicas: runs 3 times\n@Scheduled(cron = \"0 0 3 * * *\")\npublic void sendInvoices() { ... }\n\n// RIGHT: only the instance that takes the lock runs it\n@Scheduled(cron = \"0 0 3 * * *\")\n@SchedulerLock(name = \"sendInvoices\", lockAtMostFor = \"PT30M\")\npublic void sendInvoices() { ... }"
+      }
     },
     {
+      "id": "spring-cloud-patterns",
       "subtitle": "Spring Cloud Patterns",
       "description": "Central configuration, discovery and gateways.",
       "category": "ferramentas",
-      "examples": [
-        {
-          "title": "Explanation",
-          "explanation": "**Problem:** twenty services each need configuration per environment, a way to find each other, and HTTP clients to call each other.\n\n**Concept:** Spring Cloud Config centralizes configuration per environment; Service Discovery (Eureka, or Kubernetes DNS) finds instances dynamically; Spring Cloud Gateway handles routing, authentication and rate limiting. For declarative HTTP clients, OpenFeign is in maintenance mode; for new projects Spring recommends `RestClient` with HTTP Interfaces (`@HttpExchange`).\n\n**How it works:** on Kubernetes, the platform already provides part of this (Services for discovery, ConfigMaps for configuration), so check before adding components.",
-          "code": "// Recommended: a Spring HTTP Interface (RestClient underneath)\n@HttpExchange(\"/stock\")\npublic interface StockClient {\n    @GetExchange(\"/{sku}\")\n    StockResponse find(@PathVariable String sku);\n}\n\n// Legacy: OpenFeign (maintenance mode)\n@FeignClient(name = \"stock\", url = \"${stock.url}\")\npublic interface StockFeignClient {\n    @GetMapping(\"/stock/{sku}\")\n    StockResponse find(@PathVariable String sku);\n}",
-          "interview_question": "Which problems does Spring Cloud solve in microservices?",
-          "references": [
-            "https://spring.io/projects/spring-cloud",
-            "https://docs.spring.io/spring-framework/reference/integration/rest-clients.html#rest-http-interface"
-          ]
-        },
-        {
-          "title": "Common mistake",
-          "explanation": "Adding Eureka and a Config Server on Kubernetes out of habit. The cluster already does discovery and configuration, so you now run, secure and upgrade two extra systems that duplicate it.",
-          "code": "WRONG on Kubernetes: Eureka + Config Server + Kubernetes Services + ConfigMaps\n                     (two discovery systems, two configuration systems)\n\nRIGHT: call services by their Kubernetes Service name (http://stock),\n       configuration from ConfigMaps and Secrets"
-        }
-      ]
+      "explanation": {
+        "text": "**Problem:** twenty services each need configuration per environment, a way to find each other, and HTTP clients to call each other.\n\n**Concept:** Spring Cloud Config centralizes configuration per environment; Service Discovery (Eureka, or Kubernetes DNS) finds instances dynamically; Spring Cloud Gateway handles routing, authentication and rate limiting. For declarative HTTP clients, OpenFeign is in maintenance mode; for new projects Spring recommends `RestClient` with HTTP Interfaces (`@HttpExchange`).\n\n**How it works:** on Kubernetes, the platform already provides part of this (Services for discovery, ConfigMaps for configuration), so check before adding components.",
+        "code": "// Recommended: a Spring HTTP Interface (RestClient underneath)\n@HttpExchange(\"/stock\")\npublic interface StockClient {\n    @GetExchange(\"/{sku}\")\n    StockResponse find(@PathVariable String sku);\n}\n\n// Legacy: OpenFeign (maintenance mode)\n@FeignClient(name = \"stock\", url = \"${stock.url}\")\npublic interface StockFeignClient {\n    @GetMapping(\"/stock/{sku}\")\n    StockResponse find(@PathVariable String sku);\n}",
+        "interviewQuestion": "Which problems does Spring Cloud solve in microservices?",
+        "references": [
+          "https://spring.io/projects/spring-cloud",
+          "https://docs.spring.io/spring-framework/reference/integration/rest-clients.html#rest-http-interface"
+        ]
+      },
+      "mistake": {
+        "text": "Adding Eureka and a Config Server on Kubernetes out of habit. The cluster already does discovery and configuration, so you now run, secure and upgrade two extra systems that duplicate it.",
+        "code": "WRONG on Kubernetes: Eureka + Config Server + Kubernetes Services + ConfigMaps\n                     (two discovery systems, two configuration systems)\n\nRIGHT: call services by their Kubernetes Service name (http://stock),\n       configuration from ConfigMaps and Secrets"
+      }
     }
   ]
 }
