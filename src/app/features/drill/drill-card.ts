@@ -5,6 +5,7 @@ import { BOX_DAYS, RATINGS, Rating, StudyRecord, schedule } from '../../core/ser
 import { DrillItem } from '../../core/utils/drills';
 import { detectLanguage } from '../../core/utils/content.utils';
 import { highlight } from '../../core/utils/highlight';
+import { MAX_FINDINGS_PER_DRILL } from '../../core/utils/content.validation';
 
 const RATING_STYLE: Record<Rating, { label: string; class: string }> = {
   forgot: { label: 'Forgot', class: 'text-error' },
@@ -34,7 +35,13 @@ const LINE_STYLE: Record<LineResult, string> = {
       <div class="flex flex-wrap items-baseline justify-between gap-space-sm">
         <h2 class="text-headline-sm sm:text-headline-md text-on-surface">What is wrong with this code?</h2>
         @if (!revealed()) {
-          <span class="text-label-ui text-outline">Click the lines you suspect (optional), then show the answer.</span>
+          <span class="text-label-ui text-outline" aria-live="polite">
+            @if (marked().size) {
+              {{ marked().size }} of {{ maxMarks }} lines marked{{ full() ? ': unmark one to pick another' : '' }}
+            } @else {
+              Click the lines you suspect (up to {{ maxMarks }}, optional), then show the answer.
+            }
+          </span>
         } @else {
           <span role="status" class="text-label-ui text-on-surface-variant">{{ score() }}</span>
         }
@@ -45,7 +52,7 @@ const LINE_STYLE: Record<LineResult, string> = {
           @for (line of lines(); track line.number) {
             <button
               type="button"
-              [disabled]="revealed()"
+              [disabled]="revealed() || (full() && !marked().has(line.number))"
               [attr.aria-pressed]="marked().has(line.number)"
               (click)="toggle(line.number)"
               class="flex w-full items-stretch text-left enabled:hover:bg-white/5 enabled:cursor-pointer disabled:cursor-default"
@@ -87,7 +94,7 @@ const LINE_STYLE: Record<LineResult, string> = {
                     <span class="font-mono text-outline">{{ finding.where }}</span>
                     <span [class]="finding.found ? 'text-secondary' : 'text-error'">{{ finding.found ? 'Found' : 'Missed' }}</span>
                     @if (finding.section; as s) {
-                      <a [routerLink]="s.link" class="text-primary hover:underline">{{ s.label }}</a>
+                      <a [routerLink]="s.link" [queryParams]="s.query" class="text-primary hover:underline">{{ s.label }}</a>
                     }
                   </div>
                   <app-rich-text [text]="finding.answer" paragraphClass="text-body-md text-on-surface-variant" />
@@ -141,6 +148,9 @@ export class DrillCard {
   /** Reset whenever the card shows another drill. */
   protected readonly revealed = linkedSignal(() => (this.drill(), false));
   protected readonly marked = linkedSignal(() => (this.drill(), new Set<number>()));
+
+  protected readonly maxMarks = MAX_FINDINGS_PER_DRILL;
+  protected readonly full = computed(() => this.marked().size >= this.maxMarks);
 
   /** Finding number (1-based) of each line that has one. */
   private readonly findingOfLine = computed(() => {

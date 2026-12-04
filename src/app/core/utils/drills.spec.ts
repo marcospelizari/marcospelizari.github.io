@@ -24,7 +24,7 @@ describe('collectDrills', () => {
     expect(drill.key).toBe(drillKey('fundamentos-java', 'd1'));
     expect(drill.level).toBe('avancado');
     expect(drill.label).toBe('Java Fundamentals · Advanced');
-    expect(drill.findings[0].section).toEqual({ label: 'Optional', link: ['/', 'fundamentos-java', 'essencial'] });
+    expect(drill.findings[0].section).toEqual({ label: 'Optional', link: ['/', 'fundamentos-java', 'essencial'], query: { section: 'optional' } });
   });
 });
 

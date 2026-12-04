@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { TOPIC_FILES, TOPIC_GROUPS } from '../data/topics';
-import { TopicFile, validateTopic } from './content.validation';
+import { MAX_FINDINGS_PER_DRILL, TopicFile, validateTopic } from './content.validation';
 
 const DATA = 'public/data';
 
@@ -90,6 +90,13 @@ describe('validateTopic: traps and drills', () => {
   it('requires each trap in at least three drills', () => {
     const errors = validateTopic([withDrills('a.json', { traps: [trap], drills: [drill('d1'), drill('d2')] })]);
     expect(errors).toEqual(['a.json: trap "blind-get": appears in 2 drills; needs at least 3']);
+  });
+
+  it('limits findings per drill to the number of lines a learner may mark', () => {
+    const finding = { lines: [2], trap: 'blind-get', answer: 'May be empty.' };
+    const big = drill('big', Array.from({ length: MAX_FINDINGS_PER_DRILL + 1 }, () => finding));
+    const errors = validateTopic([withDrills('a.json', { traps: [trap], drills: [drill('d1'), drill('d2'), big] })]);
+    expect(errors).toEqual([`a.json: drills[2] (big): has ${MAX_FINDINGS_PER_DRILL + 1} findings; at most ${MAX_FINDINGS_PER_DRILL}`]);
   });
 
   it('rejects an unknown trap, an unknown section and lines outside the code', () => {

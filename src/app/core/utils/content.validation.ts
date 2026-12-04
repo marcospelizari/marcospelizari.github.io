@@ -19,6 +19,11 @@ const FINDING_KEYS = ['lines', 'trap', 'answer'];
 
 /** A Trap must appear in at least this many Drills, so no single code example becomes the cue. */
 export const MIN_DRILLS_PER_TRAP = 3;
+/**
+ * Most Findings a Drill may have. It is also how many lines a learner may mark in any Drill: one limit for all,
+ * so the limit never tells how many problems a given Drill has.
+ */
+export const MAX_FINDINGS_PER_DRILL = 6;
 
 /** Every rule the content must follow, for all Level files of one Topic. Empty list = valid. */
 export function validateTopic(files: TopicFile[]): string[] {
@@ -134,6 +139,9 @@ function checkDrills(files: TopicFile[], sectionIds: Set<string>, errors: string
       if (!Array.isArray(drill['findings'])) {
         report(at, 'findings must be a list (empty for a control)');
         return;
+      }
+      if (drill['findings'].length > MAX_FINDINGS_PER_DRILL) {
+        report(at, `has ${drill['findings'].length} findings; at most ${MAX_FINDINGS_PER_DRILL}`);
       }
       eachObject(drill['findings'], `${at} findings`, report, (finding, place) => {
         checkKeys(finding, FINDING_KEYS, place, report);

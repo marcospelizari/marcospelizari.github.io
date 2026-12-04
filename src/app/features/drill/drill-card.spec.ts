@@ -3,6 +3,7 @@ import { provideRouter } from '@angular/router';
 import { StudyRecord } from '../../core/services/study-record.service';
 import { DrillItem } from '../../core/utils/drills';
 import { DrillCard } from './drill-card';
+import { MAX_FINDINGS_PER_DRILL } from '../../core/utils/content.validation';
 
 const drill: DrillItem = {
   key: 'fundamentos-java/drills/d1',
@@ -11,10 +12,13 @@ const drill: DrillItem = {
   label: 'Java Fundamentals · Essentials',
   code: 'Long a = 1000L;\nLong b = 1000L;\nreturn a == b;\nString s = null;\nreturn s.length();',
   findings: [
-    { lines: [3], answer: 'Compares references.', section: { label: 'Primitive Types and Wrappers', link: ['/', 'fundamentos-java', 'essencial'] } },
+    { lines: [3], answer: 'Compares references.', section: { label: 'Primitive Types and Wrappers', link: ['/', 'fundamentos-java', 'essencial'], query: { section: 'primitive-types-and-wrappers' } } },
     { lines: [4, 5], answer: 'Throws on null.' },
   ],
 };
+
+/** More lines than may be marked; one finding, so the limit is not the finding count. */
+const longDrill: DrillItem = { ...drill, code: Array.from({ length: 10 }, (_, i) => `int x${i} = ${i};`).join('\n'), findings: [{ lines: [2], answer: 'x' }] };
 
 describe('DrillCard', () => {
   beforeEach(() => {
@@ -22,9 +26,9 @@ describe('DrillCard', () => {
     TestBed.configureTestingModule({ providers: [provideRouter([])] });
   });
 
-  async function render() {
+  async function render(item = drill) {
     const fixture = TestBed.createComponent(DrillCard);
-    fixture.componentRef.setInput('drill', drill);
+    fixture.componentRef.setInput('drill', item);
     const done: string[] = [];
     fixture.componentInstance.done.subscribe((r) => done.push(r));
     await fixture.whenStable();
@@ -38,6 +42,19 @@ describe('DrillCard', () => {
     const { el } = await render();
     expect(el.textContent).not.toContain('Compares references.');
     expect(el.querySelectorAll('[aria-label="Code lines"] button').length).toBe(5);
+  });
+
+  it('lets the learner mark at most the same number of lines in every drill', async () => {
+    const { fixture, el, line } = await render(longDrill);
+    for (let n = 1; n <= MAX_FINDINGS_PER_DRILL; n++) line(n).click();
+    await fixture.whenStable();
+    expect(el.textContent).toContain(`${MAX_FINDINGS_PER_DRILL} of ${MAX_FINDINGS_PER_DRILL} lines marked`);
+    expect(line(MAX_FINDINGS_PER_DRILL + 1).disabled).toBe(true);
+    expect(line(1).disabled).toBe(false);
+
+    line(1).click();
+    await fixture.whenStable();
+    expect(line(MAX_FINDINGS_PER_DRILL + 1).disabled).toBe(false);
   });
 
   it('scores marked lines against the findings after the reveal', async () => {

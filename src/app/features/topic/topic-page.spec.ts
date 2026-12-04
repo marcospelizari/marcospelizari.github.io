@@ -92,6 +92,22 @@ describe('TopicPage', () => {
     expect(sections[0].id).toBe('secao-2');
   });
 
+  it('scrolls to the section named in the section query param, clearing the search', async () => {
+    const { fixture, http } = render('controle-versao', 'essencial');
+    fixture.componentRef.setInput('section', 'branch-and-merge');
+    TestBed.inject(SearchService).query.set('nada');
+    const scroll = vi.fn();
+    const original = Element.prototype.scrollIntoView; // jsdom has none
+    Element.prototype.scrollIntoView = scroll;
+    onTestFinished(() => void (Element.prototype.scrollIntoView = original));
+    http.expectOne('data/essencial/controle-versao.json').flush(content);
+    await fixture.whenStable();
+
+    expect(TestBed.inject(SearchService).query()).toBe('');
+    expect(scroll).toHaveBeenCalledTimes(1);
+    expect(scroll.mock.contexts[0]).toBe(fixture.nativeElement.querySelector('#secao-2'));
+  });
+
   it('shows not found for an unknown topic', async () => {
     const { fixture, http } = render('nao-existe', 'essencial');
     expect(fixture.nativeElement.textContent).toContain('Topic not found');

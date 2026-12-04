@@ -1,4 +1,4 @@
-import { Component, computed, effect, inject, input, linkedSignal } from '@angular/core';
+import { Component, Injector, afterNextRender, computed, effect, inject, input, linkedSignal, untracked } from '@angular/core';
 import { Title } from '@angular/platform-browser';
 import { RouterLink } from '@angular/router';
 import { CodeBlock } from './code-block/code-block';
@@ -23,6 +23,8 @@ export class TopicPage {
   /** Route params, bound via withComponentInputBinding. */
   readonly slug = input.required<string>();
   readonly level = input.required<string>();
+  /** Section id from the `section` query param (links from Drill findings): scrolled to once loaded. */
+  readonly section = input<string>();
 
   protected readonly search = inject(SearchService);
   private readonly record = inject(StudyRecord);
@@ -85,6 +87,14 @@ export class TopicPage {
     effect(() => {
       const data = this.content.hasValue() ? this.content.value() : undefined;
       title.setTitle(data ? `${data.title} · ${SITE_CONFIG.name}` : SITE_CONFIG.name);
+    });
+
+    const injector = inject(Injector);
+    effect(() => {
+      const index = this.subsections().findIndex((s) => s.id === this.section());
+      if (index < 0) return;
+      untracked(() => this.clearFilters()); // a filter could hide the target
+      afterNextRender(() => this.scrollTo(this.sectionId(index)), { injector });
     });
   }
 

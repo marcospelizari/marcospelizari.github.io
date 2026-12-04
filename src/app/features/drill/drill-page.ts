@@ -22,7 +22,7 @@ import { DrillSession } from './drill-session';
             {{ entry.topic.label }} · {{ levelLabel() }}
           </a>
           <h1 class="text-headline-lg sm:text-headline-xl tracking-tight text-on-surface">Drill</h1>
-          <p class="text-body-lg text-on-surface-variant">Read the code as if it were in a code review or an interview. Find every problem before you show the answer.</p>
+          <p class="text-body-lg text-on-surface-variant">Read the code as if it were in a code review or an interview. Find every problem before you show the answer. Walk the <a routerLink="/checklist" class="text-primary hover:underline">review checklist</a> in order.</p>
         </div>
 
         @if (levels.isLoading()) {

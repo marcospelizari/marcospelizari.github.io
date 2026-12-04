@@ -19,7 +19,14 @@ export interface DrillItem {
 export interface DrillFinding {
   lines: number[];
   answer: string;
-  section?: { label: string; link: string[] };
+  /** Where the Trap is taught: the topic page link plus the Section id it scrolls to. */
+  section?: SectionLink;
+}
+
+export interface SectionLink {
+  label: string;
+  link: string[];
+  query: { section: string };
 }
 
 export function drillKey(slug: string, id: string): string {
@@ -28,10 +35,10 @@ export function drillKey(slug: string, id: string): string {
 
 /** Every Drill of the given levels. A Trap may point at a Section of any Level, so pass whole Topics. */
 export function collectDrills(levels: TopicLevel[]): DrillItem[] {
-  const sections = new Map<string, { label: string; link: string[] }>();
+  const sections = new Map<string, SectionLink>();
   const traps = new Map<string, string>();
   for (const { topic, level, content } of levels) {
-    for (const s of content.subsections) sections.set(`${topic.slug}/${s.id}`, { label: s.subtitle, link: ['/', topic.slug, level] });
+    for (const s of content.subsections) sections.set(`${topic.slug}/${s.id}`, { label: s.subtitle, link: ['/', topic.slug, level], query: { section: s.id } });
     for (const t of content.traps ?? []) traps.set(`${topic.slug}/${t.id}`, t.section);
   }
   return levels.flatMap(({ topic, level, content }) =>
