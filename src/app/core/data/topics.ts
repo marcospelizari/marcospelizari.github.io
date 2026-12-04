@@ -85,6 +85,11 @@ export const TOPIC_GROUPS: TopicGroup[] = [
         files: { essencial: 'essencial/kubernetes.json', intermediario: 'intermediario/kubernetes-intermediario.json', avancado: 'avancado/kubernetes-avancado.json' },
       },
       {
+        slug: 'cloud',
+        label: 'Cloud Fundamentals (AWS)',
+        files: { essencial: 'essencial/cloud.json' },
+      },
+      {
         slug: 'ci-cd',
         label: 'CI/CD',
         files: { essencial: 'essencial/ci-cd.json', intermediario: 'intermediario/ci-cd-intermediario.json', avancado: 'avancado/ci-cd-avancado.json' },
