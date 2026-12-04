@@ -1,12 +1,6 @@
 import { Component, computed, input, signal } from '@angular/core';
-import Prism from 'prismjs';
-import 'prismjs/components/prism-java';
-import 'prismjs/components/prism-yaml';
-import 'prismjs/components/prism-bash';
-import 'prismjs/components/prism-sql';
-import 'prismjs/components/prism-docker';
-import 'prismjs/components/prism-json';
 import { detectLanguage } from '../../../core/utils/content.utils';
+import { highlight } from '../../../core/utils/highlight';
 
 @Component({
   selector: 'app-code-block',
@@ -40,11 +34,7 @@ export class CodeBlock {
   protected readonly language = computed(() => detectLanguage(this.code()));
   protected readonly copied = signal(false);
 
-  /** Prism escapes the source, so snippets like `<plugin>` render as text. */
-  protected readonly highlighted = computed(() => {
-    const grammar = Prism.languages[this.language()];
-    return grammar ? Prism.highlight(this.code(), grammar, this.language()) : escapeHtml(this.code());
-  });
+  protected readonly highlighted = computed(() => highlight(this.code(), this.language()));
 
   protected async copy(): Promise<void> {
     try {
@@ -55,8 +45,4 @@ export class CodeBlock {
     this.copied.set(true);
     setTimeout(() => this.copied.set(false), 2000);
   }
-}
-
-function escapeHtml(text: string): string {
-  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }

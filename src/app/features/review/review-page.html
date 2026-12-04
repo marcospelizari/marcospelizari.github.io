@@ -1,0 +1,25 @@
+<div class="w-full max-w-5xl mx-auto px-margin-mobile lg:px-margin py-space-lg flex flex-col gap-space-lg">
+  <div class="flex flex-col gap-space-xs pb-space-md border-b border-outline-variant/30">
+    <div class="inline-flex items-center gap-space-xs text-primary font-mono text-code-inline">
+      <span class="material-symbols-outlined text-[16px]" aria-hidden="true">schedule</span>
+      review / session
+    </div>
+    <h1 class="text-headline-lg sm:text-headline-xl tracking-tight text-on-surface">Review</h1>
+    <p class="text-body-lg text-on-surface-variant">Drills due today from every topic, then up to {{ newPerSession }} new ones.</p>
+  </div>
+
+  @if (levels.isLoading()) {
+    <div class="flex items-center gap-space-sm text-on-surface-variant" role="status">
+      <span class="material-symbols-outlined animate-spin text-primary" aria-hidden="true">progress_activity</span>
+      Loading drills...
+    </div>
+  } @else if (levels.error()) {
+    <div class="p-space-lg rounded-xl bg-surface-container-low flex flex-col sm:flex-row sm:items-center gap-space-md" role="alert">
+      <span class="material-symbols-outlined text-error" aria-hidden="true">error</span>
+      <p class="flex-1">Could not load the drills.</p>
+      <button type="button" (click)="levels.reload()" class="h-9 px-space-md rounded-xl bg-primary text-on-primary text-headline-sm">Try again</button>
+    </div>
+  } @else {
+    <app-drill-session [drills]="drills()" [newLimit]="newPerSession" />
+  }
+</div>

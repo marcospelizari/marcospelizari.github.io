@@ -64,6 +64,54 @@ describe('validateTopic', () => {
   });
 });
 
+describe('validateTopic: traps and drills', () => {
+  const trap = { id: 'blind-get', section: 'optional' };
+  const drill = (id: string, findings: unknown[] = [{ lines: [2], trap: 'blind-get', answer: 'May be empty.' }]) => ({
+    id,
+    code: 'Optional<User> user = find();\nuser.get();',
+    findings,
+  });
+  const withDrills = (file: string, extra: Record<string, unknown>) => ({
+    file,
+    content: { title: 'Java', description: 'Basics.', subsections: [section()], ...extra },
+  });
+
+  it('accepts a trap used in three drills, plus a control', () => {
+    const file = withDrills('a.json', { traps: [trap], drills: [drill('d1'), drill('d2'), drill('d3'), drill('clean', [])] });
+    expect(validateTopic([file])).toEqual([]);
+  });
+
+  it('counts drills of every level of the topic', () => {
+    const essentials = withDrills('a.json', { traps: [trap], drills: [drill('d1'), drill('d2')] });
+    const advanced = { file: 'b.json', content: { title: 'J', description: 'D', subsections: [section({ id: 'other' })], drills: [drill('d3')] } };
+    expect(validateTopic([essentials, advanced])).toEqual([]);
+  });
+
+  it('requires each trap in at least three drills', () => {
+    const errors = validateTopic([withDrills('a.json', { traps: [trap], drills: [drill('d1'), drill('d2')] })]);
+    expect(errors).toEqual(['a.json: trap "blind-get": appears in 2 drills; needs at least 3']);
+  });
+
+  it('rejects an unknown trap, an unknown section and lines outside the code', () => {
+    const file = withDrills('a.json', {
+      traps: [trap, { id: 'lost', section: 'missing' }],
+      drills: [drill('d1'), drill('d2'), drill('d3', [{ lines: [3], trap: 'nope', answer: 'x' }])],
+    });
+    expect(validateTopic([file])).toEqual([
+      'a.json: traps[1]: section "missing" is not a Section id of this topic',
+      'a.json: drills[2] (d3) findings[0]: lines must be a non-empty list of line numbers from 1 to 2',
+      'a.json: drills[2] (d3) findings[0]: trap "nope" is not defined in this topic',
+      'a.json: trap "blind-get": appears in 2 drills; needs at least 3',
+      'a.json: trap "lost": appears in 0 drills; needs at least 3',
+    ]);
+  });
+
+  it('rejects a drill id used twice in the topic', () => {
+    const errors = validateTopic([withDrills('a.json', { traps: [trap], drills: [drill('d1'), drill('d2'), drill('d3'), drill('d1', [])] })]);
+    expect(errors).toEqual(['a.json: drills[3] (d1): drill id is already used in a.json; ids are unique within the topic across levels']);
+  });
+});
+
 describe('content in public/data', () => {
   it('registers every JSON file on disk in topics.ts', () => {
     const onDisk = readdirSync(DATA).flatMap((level) => readdirSync(join(DATA, level)).map((name) => `${level}/${name}`));

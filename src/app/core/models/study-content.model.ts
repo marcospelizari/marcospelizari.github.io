@@ -5,6 +5,9 @@ export interface StudyContent {
   version?: string;
   resumo?: string[];
   subsections: Subsection[];
+  /** Mistakes the Drills of this file test for (see CONTEXT.md). */
+  traps?: Trap[];
+  drills?: Drill[];
 }
 
 /** Section tag, used to filter sections by kind. */
@@ -27,8 +30,30 @@ export interface ExplanationCard {
   references?: string[];
 }
 
-/** Always has code, so it can be shown code-first with the answer hidden. */
 export interface MistakeCard {
   text: string;
   code: string;
+}
+
+/** A mistake a Drill can contain; `section` is the id of the Section that teaches it, in any Level of the Topic. */
+export interface Trap {
+  id: string;
+  section: string;
+}
+
+/** Unlabeled code to find problems in. No findings = a control: the code is correct. */
+export interface Drill {
+  /** Kebab-case, unique within the Topic across Levels, never changed: it keys the Study record. */
+  id: string;
+  code: string;
+  findings: Finding[];
+  /** Shown after the reveal; for a control, why the code is right. */
+  note?: string;
+}
+
+/** One problem in a Drill: where it is (1-based code lines), which Trap, and the explanation. */
+export interface Finding {
+  lines: number[];
+  trap: string;
+  answer: string;
 }

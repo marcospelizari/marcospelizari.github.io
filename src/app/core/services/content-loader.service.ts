@@ -1,12 +1,11 @@
 import { Injectable, inject } from '@angular/core';
 import { HttpClient, HttpResourceRef, httpResource } from '@angular/common/http';
-import { Observable, forkJoin, map } from 'rxjs';
+import { Observable, forkJoin, map, of } from 'rxjs';
 import { TOPIC_FILES } from '../data/topics';
 import { StudyContent } from '../models/study-content.model';
-import { sectionKey } from '../utils/content.utils';
 
-/** One Topic Level file with its content and the progress key of each Section, in content order. */
-export type TopicLevel = (typeof TOPIC_FILES)[number] & { content: StudyContent; keys: string[] };
+/** One Topic Level file with its content. */
+export type TopicLevel = (typeof TOPIC_FILES)[number] & { content: StudyContent };
 
 /** Owns where content lives (public/data) and how a Topic Level maps to its file. */
 @Injectable({ providedIn: 'root' })
@@ -25,14 +24,12 @@ export class ContentLoader {
     });
   }
 
-  /** Every Topic Level at once (the files are small), in sidebar order. */
-  all(): Observable<TopicLevel[]> {
+  /** Every Topic Level at once (the files are small), in sidebar order; only one Topic's when `slug` is given. */
+  all(slug?: string): Observable<TopicLevel[]> {
+    const entries = TOPIC_FILES.filter((entry) => !slug || entry.topic.slug === slug);
+    if (!entries.length) return of([]); // forkJoin of nothing would never emit
     return forkJoin(
-      TOPIC_FILES.map((entry) =>
-        this.http.get<StudyContent>(url(entry.file)).pipe(
-          map((content) => ({ ...entry, content, keys: content.subsections.map((s) => sectionKey(entry.topic.slug, s.id)) })),
-        ),
-      ),
+      entries.map((entry) => this.http.get<StudyContent>(url(entry.file)).pipe(map((content) => ({ ...entry, content })))),
     );
   }
 }

@@ -38,14 +38,28 @@ describe('ContentLoader', () => {
     TestBed.inject(HttpTestingController).verify();
   });
 
-  it('loads every topic level with the progress key of each section', async () => {
+  it('loads every topic level', async () => {
     const all = firstValueFrom(TestBed.inject(ContentLoader).all());
     const http = TestBed.inject(HttpTestingController);
     for (const entry of TOPIC_FILES) http.expectOne(`data/${entry.file}`).flush(content('optional'));
 
     const levels = await all;
     expect(levels.length).toBe(TOPIC_FILES.length);
-    expect(levels[0].keys).toEqual([`${TOPIC_FILES[0].topic.slug}/optional`]);
     expect(levels[0].content.title).toBe('T');
+  });
+
+  it('loads only the levels of one topic when asked', async () => {
+    const levels = firstValueFrom(TestBed.inject(ContentLoader).all('fundamentos-java'));
+    const http = TestBed.inject(HttpTestingController);
+    const requests = http.match((req) => req.url.startsWith('data/'));
+    expect(requests.map((req) => req.request.url)).toEqual(
+      TOPIC_FILES.filter((e) => e.topic.slug === 'fundamentos-java').map((e) => `data/${e.file}`),
+    );
+    requests.forEach((req) => req.flush(content('optional')));
+    expect((await levels).length).toBe(3);
+  });
+
+  it('returns no levels for an unknown topic', async () => {
+    expect(await firstValueFrom(TestBed.inject(ContentLoader).all('nope'))).toEqual([]);
   });
 });

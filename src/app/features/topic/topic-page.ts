@@ -7,8 +7,9 @@ import { SearchService } from '../../core/services/search.service';
 import { Category } from '../../core/models/study-content.model';
 import { CATEGORIES } from '../../core/data/categories';
 import { Level } from '../../core/models/topic.model';
-import { matchesQuery, sectionKey } from '../../core/utils/content.utils';
-import { ProgressService } from '../../core/services/progress.service';
+import { matchesQuery } from '../../core/utils/content.utils';
+import { drillKey } from '../../core/utils/drills';
+import { StudyRecord } from '../../core/services/study-record.service';
 import { ContentLoader } from '../../core/services/content-loader.service';
 import { SITE_CONFIG } from '../../core/config/site.config';
 import { LEVEL_LABELS, findTopic } from '../../core/data/topics';
@@ -24,7 +25,7 @@ export class TopicPage {
   readonly level = input.required<string>();
 
   protected readonly search = inject(SearchService);
-  protected readonly progress = inject(ProgressService);
+  private readonly record = inject(StudyRecord);
   protected readonly levels = Object.entries(LEVEL_LABELS) as [Level, string][];
 
   protected readonly levelLabel = computed(() => LEVEL_LABELS[this.level() as Level]);
@@ -62,6 +63,14 @@ export class TopicPage {
       .filter(({ subsection }) => matchesQuery(subsection, query));
   });
 
+  /** Drills of this level not retired, and how many are due; undefined when the level has none. */
+  protected readonly drills = computed(() => {
+    const drills = this.content.hasValue() ? (this.content.value().drills ?? []) : [];
+    if (!drills.length) return undefined;
+    const statuses = drills.map((d) => this.record.status(drillKey(this.slug(), d.id)));
+    return { available: statuses.filter((s) => s !== 'retired').length, due: statuses.filter((s) => s === 'due').length };
+  });
+
   /** The resumo is an overview; hide it while the reader narrows the page down. */
   protected readonly showResumo = computed(
     () =>
@@ -82,10 +91,6 @@ export class TopicPage {
   protected clearFilters(): void {
     this.category.set(null);
     this.search.query.set('');
-  }
-
-  protected key(id: string): string {
-    return sectionKey(this.slug(), id);
   }
 
   protected sectionId(index: number): string {

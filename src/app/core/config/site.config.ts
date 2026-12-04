@@ -4,8 +4,8 @@ export const SITE_CONFIG = {
   repoUrl: 'https://github.com/marcospelizari/marcospelizari.github.io',
   /** localStorage key for the theme; src/index.html reads the same key before first paint. */
   themeStorageKey: 'theme',
-  /** localStorage key for sections marked as studied. */
-  progressStorageKey: 'progress-v2',
-  /** Earlier progress keys (subtitle-based); deleted on load. */
-  legacyProgressStorageKeys: ['progress'],
+  /** localStorage key for the Study record (review boxes and dates). */
+  studyRecordStorageKey: 'study-record',
+  /** Earlier progress keys (sections marked as studied); deleted on load. */
+  legacyProgressStorageKeys: ['progress', 'progress-v2'],
 } as const;
