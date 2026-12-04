@@ -314,5 +314,509 @@
         "code": "// WRONG: no zone — 10:00 where?\nLocalDateTime createdAt = LocalDateTime.now();\n\n// RIGHT: store the moment, convert only to display\nInstant created = Instant.now();\nZonedDateTime forUser = created.atZone(ZoneId.of(\"America/Sao_Paulo\"));"
       }
     }
+  ],
+  "traps": [
+    {
+      "id": "wrapper-equality",
+      "section": "primitive-types-and-wrappers"
+    },
+    {
+      "id": "null-unboxing",
+      "section": "primitive-types-and-wrappers"
+    },
+    {
+      "id": "string-identity",
+      "section": "strings-and-immutability"
+    },
+    {
+      "id": "null-receiver",
+      "section": "strings-and-immutability"
+    },
+    {
+      "id": "null-return",
+      "section": "optional"
+    },
+    {
+      "id": "optional-misuse",
+      "section": "optional"
+    },
+    {
+      "id": "map-get-null",
+      "section": "basic-collections"
+    },
+    {
+      "id": "exposed-collection",
+      "section": "basic-collections"
+    },
+    {
+      "id": "remove-while-iterating",
+      "section": "basic-collections"
+    },
+    {
+      "id": "swallowed-exception",
+      "section": "exception-handling"
+    },
+    {
+      "id": "unclosed-resource",
+      "section": "exception-handling"
+    },
+    {
+      "id": "catch-all",
+      "section": "checked-vs-unchecked-exceptions"
+    },
+    {
+      "id": "money-arithmetic",
+      "section": "operators-and-expressions"
+    },
+    {
+      "id": "equals-without-hashcode",
+      "section": "equals-and-hashcode"
+    },
+    {
+      "id": "mutable-static",
+      "section": "the-static-keyword"
+    },
+    {
+      "id": "switch-fallthrough",
+      "section": "control-flow"
+    }
+  ],
+  "drills": [
+    {
+      "id": "employee-service",
+      "code": "public class EmployeeService {\n\n    private List<Employee> employees;\n\n    public EmployeeService(List<Employee> employees) {\n        this.employees = employees;\n    }\n\n    public Employee findEmployee(Long id) {\n        for (Employee employee : employees) {\n            if (employee.getId() == id) {\n                return employee;\n            }\n        }\n        return null;\n    }\n\n    public List<Employee> findByDepartment(String department) {\n        List<Employee> result = new ArrayList<>();\n        for (Employee employee : employees) {\n            if (employee.getDepartment().equals(department)) {\n                result.add(employee);\n            }\n        }\n        return result;\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            3,
+            6
+          ],
+          "trap": "exposed-collection",
+          "answer": "The service keeps the caller's list. Whoever passed it can still add or remove employees and the service changes under its feet; a `null` list fails only later, in another method. Copy it and make the field `final`: `this.employees = List.copyOf(employees);` (which also rejects null)."
+        },
+        {
+          "lines": [
+            11
+          ],
+          "trap": "wrapper-equality",
+          "answer": "`id` is a `Long`; if `getId()` returns `Long` too, `==` compares references. It works for ids from -128 to 127 (cached) and silently fails above that. Use `id.equals(employee.getId())` or `Objects.equals(...)`."
+        },
+        {
+          "lines": [
+            15
+          ],
+          "trap": "null-return",
+          "answer": "Returning `null` when nothing is found makes every caller remember a null check; one forgets and gets a `NullPointerException` far from here. Return `Optional<Employee>`, or throw a not-found exception if absence is an error."
+        },
+        {
+          "lines": [
+            21
+          ],
+          "trap": "null-receiver",
+          "answer": "An employee without a department has `getDepartment() == null`, and calling `.equals` on it throws. Call `equals` on a value that cannot be null, or use `Objects.equals(employee.getDepartment(), department)`."
+        }
+      ]
+    },
+    {
+      "id": "order-service",
+      "code": "public class OrderService {\n\n    private final Map<String, List<Order>> ordersByCustomer = new HashMap<>();\n\n    public void addOrder(Order order) {\n        List<Order> orders = ordersByCustomer.get(order.getCustomerId());\n        orders.add(order);\n    }\n\n    public List<Order> getOrders(String customerId) {\n        return ordersByCustomer.get(customerId);\n    }\n\n    public boolean isPaid(Order order) {\n        return order.getStatus() == \"PAID\";\n    }\n\n    public boolean sameCustomer(Order a, Order b) {\n        Long first = a.getCustomerNumber();\n        Long second = b.getCustomerNumber();\n        return first == second;\n    }\n\n    public Optional<Order> findBiggest(String customerId) {\n        Order biggest = null;\n        for (Order order : getOrders(customerId)) {\n            if (biggest == null || order.getItemCount() > biggest.getItemCount()) {\n                biggest = order;\n            }\n        }\n        return Optional.of(biggest);\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            6,
+            7
+          ],
+          "trap": "map-get-null",
+          "answer": "`get` returns `null` for a customer with no orders yet, so the first order of every customer throws `NullPointerException`. Use `ordersByCustomer.computeIfAbsent(order.getCustomerId(), id -> new ArrayList<>()).add(order);`."
+        },
+        {
+          "lines": [
+            11
+          ],
+          "trap": "exposed-collection",
+          "answer": "Two problems in one line: an unknown customer gets `null` (and `findBiggest` then throws in its loop), and a known one gets the internal list, which any caller can change. Return `List.copyOf(ordersByCustomer.getOrDefault(customerId, List.of()))`."
+        },
+        {
+          "lines": [
+            15
+          ],
+          "trap": "string-identity",
+          "answer": "`==` compares references. A status read from the database or a request is a different object from the literal, so this is false even when the text is `PAID`. Use `\"PAID\".equals(order.getStatus())`, which is also null-safe (an enum would be better still)."
+        },
+        {
+          "lines": [
+            21
+          ],
+          "trap": "wrapper-equality",
+          "answer": "`Long == Long` compares references: true for numbers from -128 to 127, which are cached, and false above that even when the values match. Use `Objects.equals(first, second)`."
+        },
+        {
+          "lines": [
+            31
+          ],
+          "trap": "optional-misuse",
+          "answer": "For a customer with no orders, `biggest` stays `null` and `Optional.of(null)` throws: the method meant to say \"maybe absent\" crashes instead. Use `Optional.ofNullable(biggest)`, or `stream().max(Comparator.comparingInt(Order::getItemCount))`."
+        }
+      ]
+    },
+    {
+      "id": "invoice-calculator",
+      "code": "public class InvoiceCalculator {\n\n    private static List<Invoice> issued = new ArrayList<>();\n\n    public double total(List<InvoiceLine> lines, int discountPercent) {\n        double sum = 0;\n        for (InvoiceLine line : lines) {\n            sum += line.getPrice() * line.getQuantity();\n        }\n        return sum - sum * (discountPercent / 100);\n    }\n\n    public int quantityInStock(Map<String, Integer> stock, String sku) {\n        int quantity = stock.get(sku);\n        return quantity;\n    }\n\n    public int taxPercent(Category category) {\n        int percent = 20;\n        switch (category) {\n            case FOOD:\n                percent = 5;\n            case BOOKS:\n                percent = 0;\n                break;\n            default:\n                percent = 20;\n        }\n        return percent;\n    }\n\n    public void issue(Invoice invoice) throws IOException {\n        issued.add(invoice);\n        FileWriter writer = new FileWriter(\"invoices.csv\", true);\n        writer.write(invoice.toCsvLine());\n        writer.close();\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            3,
+            33
+          ],
+          "trap": "mutable-static",
+          "answer": "A `static` list is shared by every request, thread and test: invoices pile up for the life of the application (a memory leak), `ArrayList` is not thread-safe, and tests see each other's invoices. Keep state in an instance field, or better in a repository."
+        },
+        {
+          "lines": [
+            5,
+            6
+          ],
+          "trap": "money-arithmetic",
+          "answer": "`double` cannot represent values such as 0.10 exactly, so totals drift by fractions of a cent. Use `BigDecimal` for money: `line.getPrice().multiply(BigDecimal.valueOf(line.getQuantity()))`."
+        },
+        {
+          "lines": [
+            10
+          ],
+          "trap": "money-arithmetic",
+          "answer": "`discountPercent / 100` is integer division: 10 / 100 is 0, so no discount below 100 % is ever applied. Divide as decimals, e.g. `BigDecimal.valueOf(discountPercent).movePointLeft(2)`."
+        },
+        {
+          "lines": [
+            14
+          ],
+          "trap": "null-unboxing",
+          "answer": "`stock.get(sku)` returns `null` for an unknown SKU, and assigning it to an `int` unboxes it: `NullPointerException` on a line with no visible dereference. Use `stock.getOrDefault(sku, 0)`."
+        },
+        {
+          "lines": [
+            22
+          ],
+          "trap": "switch-fallthrough",
+          "answer": "`FOOD` has no `break`, so it falls through into `BOOKS` and food is taxed at 0 %. Use a switch expression, which never falls through: `return switch (category) { case FOOD -> 5; case BOOKS -> 0; default -> 20; };`."
+        },
+        {
+          "lines": [
+            34,
+            35,
+            36
+          ],
+          "trap": "unclosed-resource",
+          "answer": "If `write` throws, `close` never runs and the file handle leaks. Use try-with-resources: `try (var writer = new FileWriter(\"invoices.csv\", true)) { writer.write(...); }`."
+        }
+      ]
+    },
+    {
+      "id": "user-registry",
+      "code": "public class UserRegistry {\n\n    private static User currentUser;\n\n    private final Set<User> users = new HashSet<>();\n\n    public void register(User user) {\n        try {\n            validate(user);\n            users.add(user);\n        } catch (Exception e) {\n            System.out.println(\"Invalid user\");\n        }\n    }\n\n    public void login(User user) {\n        currentUser = user;\n    }\n\n    public boolean isRegistered(User user) {\n        return users.contains(user);\n    }\n\n    public User findByEmail(String email) {\n        for (User user : users) {\n            if (user.hasEmail(email)) {\n                return user;\n            }\n        }\n        return null;\n    }\n\n    public void removeInactive() {\n        for (User user : users) {\n            if (!user.isActive()) {\n                users.remove(user);\n            }\n        }\n    }\n\n    public static class User {\n        private final String email;\n        private boolean active = true;\n\n        public User(String email) {\n            this.email = email;\n        }\n\n        public boolean hasEmail(String other) {\n            return email.equals(other);\n        }\n\n        public boolean isActive() {\n            return active;\n        }\n\n        public void deactivate() {\n            active = false;\n        }\n\n        @Override\n        public boolean equals(Object o) {\n            return o instanceof User other && email.equals(other.email);\n        }\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            3,
+            17
+          ],
+          "trap": "mutable-static",
+          "answer": "`currentUser` is static: one logged-in user for the whole application. Two people logging in at the same time overwrite each other, and tests leak state into each other. Keep it per session or request (an instance field, or the security context)."
+        },
+        {
+          "lines": [
+            11,
+            12
+          ],
+          "trap": "catch-all",
+          "answer": "`catch (Exception e)` also catches bugs, such as a `NullPointerException` inside `validate`. It prints a vague message, drops the stack trace, and the caller believes the user was registered. Catch only the exception `validate` throws (e.g. `InvalidUserException`), or let it propagate."
+        },
+        {
+          "lines": [
+            30
+          ],
+          "trap": "null-return",
+          "answer": "Returning `null` for an unknown email pushes a null check onto every caller. Return `Optional<User>`: `users.stream().filter(u -> u.hasEmail(email)).findFirst()`."
+        },
+        {
+          "lines": [
+            36
+          ],
+          "trap": "remove-while-iterating",
+          "answer": "Removing from the set while a for-each loop walks it throws `ConcurrentModificationException`. Use `users.removeIf(user -> !user.isActive());`."
+        },
+        {
+          "lines": [
+            62
+          ],
+          "trap": "equals-without-hashcode",
+          "answer": "`User` overrides `equals` but not `hashCode`. Two users with the same email get different hash codes, so the `HashSet` keeps duplicates and `isRegistered(new User(email))` is false. Override `hashCode` with the same field (`email.hashCode()`), or make `User` a record."
+        }
+      ]
+    },
+    {
+      "id": "config-loader",
+      "code": "public class ConfigLoader {\n\n    private final Map<String, String> values = new HashMap<>();\n\n    public void load(String path) {\n        try {\n            BufferedReader reader = new BufferedReader(new FileReader(path));\n            String line;\n            while ((line = reader.readLine()) != null) {\n                String[] parts = line.split(\"=\", 2);\n                if (parts.length == 2) {\n                    values.put(parts[0].trim(), parts[1].trim());\n                }\n            }\n        } catch (IOException e) {\n        }\n    }\n\n    public boolean isProduction() {\n        return values.get(\"env\") == \"prod\";\n    }\n\n    public int timeoutSeconds(Map<String, Integer> overrides) {\n        int timeout = overrides.get(\"timeout\");\n        return timeout;\n    }\n\n    public List<String> hosts() {\n        String hosts = values.get(\"hosts\");\n        return Arrays.asList(hosts.split(\",\"));\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            7
+          ],
+          "trap": "unclosed-resource",
+          "answer": "The reader is never closed: every call leaks a file handle, and a long-running process ends with \"Too many open files\". Use try-with-resources: `try (var reader = Files.newBufferedReader(Path.of(path))) { ... }`."
+        },
+        {
+          "lines": [
+            15,
+            16
+          ],
+          "trap": "swallowed-exception",
+          "answer": "An empty `catch` hides the failure: a missing or unreadable file leaves the configuration empty, and the application starts with values nobody chose. Fail loudly and keep the cause: `throw new UncheckedIOException(\"Cannot read \" + path, e);`."
+        },
+        {
+          "lines": [
+            20
+          ],
+          "trap": "string-identity",
+          "answer": "Text read from a file is a new `String` object, so `==` with the literal is false even when the value is `prod`. Use `\"prod\".equals(values.get(\"env\"))`, which is also safe when `env` is missing."
+        },
+        {
+          "lines": [
+            24
+          ],
+          "trap": "null-unboxing",
+          "answer": "`overrides.get(\"timeout\")` returns `null` when there is no override, and unboxing it into an `int` throws `NullPointerException`. Use `overrides.getOrDefault(\"timeout\", DEFAULT_TIMEOUT)`."
+        },
+        {
+          "lines": [
+            30
+          ],
+          "trap": "map-get-null",
+          "answer": "If the file has no `hosts` entry, `get` returns `null` and `split` throws `NullPointerException`. Check for absence and fail with a clear message, or use `getOrDefault(\"hosts\", \"\")` if no hosts is valid."
+        }
+      ]
+    },
+    {
+      "id": "shopping-cart",
+      "code": "public class Cart {\n\n    private final List<Item> items = new ArrayList<>();\n\n    public List<Item> getItems() {\n        return items;\n    }\n\n    public void add(Item item) {\n        items.add(item);\n    }\n\n    public void removeProduct(Integer productId) {\n        for (Item item : items) {\n            if (item.getProductId() == productId) {\n                items.remove(item);\n            }\n        }\n    }\n\n    public double total() {\n        double total = 0;\n        for (Item item : items) {\n            total += item.getPrice() * item.getQuantity();\n        }\n        return total;\n    }\n\n    public int quantityOf(Integer productId) {\n        Optional<Item> item = items.stream()\n                .filter(i -> i.getProductId().equals(productId))\n                .findFirst();\n        return item.get().getQuantity();\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            6
+          ],
+          "trap": "exposed-collection",
+          "answer": "The getter returns the internal list, so any caller can add, remove or clear items without going through the cart's rules. Return `List.copyOf(items)` (or `Collections.unmodifiableList(items)` for a read-only view)."
+        },
+        {
+          "lines": [
+            15
+          ],
+          "trap": "wrapper-equality",
+          "answer": "`getProductId()` returns `Integer` (see `.equals` below), and `Integer == Integer` compares references: it works for ids up to 127 and fails above. Use `productId.equals(item.getProductId())`."
+        },
+        {
+          "lines": [
+            16
+          ],
+          "trap": "remove-while-iterating",
+          "answer": "Removing from the list inside a for-each loop throws `ConcurrentModificationException` (or skips the next item). Use `items.removeIf(item -> productId.equals(item.getProductId()));`."
+        },
+        {
+          "lines": [
+            21,
+            22
+          ],
+          "trap": "money-arithmetic",
+          "answer": "Prices as `double` accumulate rounding errors (0.1 + 0.2 is not 0.3). Use `BigDecimal` for money, or `long` cents."
+        },
+        {
+          "lines": [
+            33
+          ],
+          "trap": "optional-misuse",
+          "answer": "`get()` on an empty Optional throws `NoSuchElementException` when the product is not in the cart: the same crash as null under another name. Use `item.map(Item::getQuantity).orElse(0)`."
+        }
+      ]
+    },
+    {
+      "id": "report-job",
+      "code": "public class ReportJob {\n\n    private static int reportsWritten = 0;\n\n    public void run(List<Sale> sales, Format format) {\n        try {\n            FileWriter writer = new FileWriter(\"report.\" + extension(format));\n            for (Sale sale : sales) {\n                writer.write(sale.toString() + \"\\n\");\n            }\n            writer.close();\n            reportsWritten++;\n        } catch (Exception e) {\n            throw new RuntimeException(\"Report failed\");\n        }\n    }\n\n    private String extension(Format format) {\n        String extension = \"txt\";\n        switch (format) {\n            case CSV:\n                extension = \"csv\";\n                break;\n            case JSON:\n                extension = \"json\";\n            case XML:\n                extension = \"xml\";\n        }\n        return extension;\n    }\n\n    public static int reportsWritten() {\n        return reportsWritten;\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            3,
+            12
+          ],
+          "trap": "mutable-static",
+          "answer": "A static counter shared by every job and thread: `reportsWritten++` is not atomic, so concurrent runs lose counts, and tests see each other's numbers. Keep it per instance, or use an `AtomicInteger` (or a metrics library) if it must be global."
+        },
+        {
+          "lines": [
+            7,
+            11
+          ],
+          "trap": "unclosed-resource",
+          "answer": "If a `write` fails, `close` is skipped and the file stays open and half written. Use try-with-resources around the writer."
+        },
+        {
+          "lines": [
+            13
+          ],
+          "trap": "catch-all",
+          "answer": "`catch (Exception e)` turns every problem, including bugs such as a null sale, into the same \"Report failed\". Catch `IOException`, the failure you expect here, and let bugs surface."
+        },
+        {
+          "lines": [
+            14
+          ],
+          "trap": "swallowed-exception",
+          "answer": "The new exception has no cause, so the original error and its stack trace are lost: the log says \"Report failed\" and nothing else. Pass it on: `throw new UncheckedIOException(\"Report failed\", e);`."
+        },
+        {
+          "lines": [
+            25
+          ],
+          "trap": "switch-fallthrough",
+          "answer": "`JSON` has no `break`, so it falls through into `XML` and JSON reports get the `.xml` extension. A switch expression avoids it and forces every case: `return switch (format) { case CSV -> \"csv\"; case JSON -> \"json\"; case XML -> \"xml\"; };`."
+        }
+      ]
+    },
+    {
+      "id": "login-service",
+      "code": "public class LoginService {\n\n    private final UserRepository repository;\n    private final PasswordEncoder encoder;\n\n    public LoginService(UserRepository repository, PasswordEncoder encoder) {\n        this.repository = repository;\n        this.encoder = encoder;\n    }\n\n    public boolean login(String email, String password) {\n        try {\n            User user = repository.findByEmail(email).get();\n            if (user.getStatus() == \"BLOCKED\") {\n                return false;\n            }\n            if (encoder.matches(password, user.getPasswordHash())) {\n                user.setFailedAttempts(0);\n                repository.save(user);\n                return true;\n            }\n            int attempts = user.getFailedAttempts();\n            user.setFailedAttempts(attempts + 1);\n            repository.save(user);\n            return false;\n        } catch (Exception e) {\n            return false;\n        }\n    }\n\n    public boolean isAdmin(User user) {\n        return user.getRole().equals(\"ADMIN\");\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            13
+          ],
+          "trap": "optional-misuse",
+          "answer": "`findByEmail` returns an `Optional`, and `get()` throws `NoSuchElementException` for an unknown email; here the catch below hides it. Handle absence explicitly: `Optional<User> found = repository.findByEmail(email); if (found.isEmpty()) return false;`."
+        },
+        {
+          "lines": [
+            14
+          ],
+          "trap": "string-identity",
+          "answer": "The status comes from the database, a different `String` object than the literal, so `==` is false and blocked users can log in. Use `\"BLOCKED\".equals(user.getStatus())`, or an enum."
+        },
+        {
+          "lines": [
+            22
+          ],
+          "trap": "null-unboxing",
+          "answer": "If `getFailedAttempts()` returns `Integer` and is null for users who never failed, unboxing into `int` throws. The `catch` then hides it: the first failure returns `false` but is never counted, so the lockout never starts. Default it (`Objects.requireNonNullElse(user.getFailedAttempts(), 0)`) or make the column `NOT NULL DEFAULT 0`."
+        },
+        {
+          "lines": [
+            26,
+            27
+          ],
+          "trap": "catch-all",
+          "answer": "`catch (Exception e) { return false; }` turns every bug and outage (database down, null field) into \"wrong password\", with nothing logged. Catch only what you can handle here, and let infrastructure failures propagate."
+        },
+        {
+          "lines": [
+            32
+          ],
+          "trap": "null-receiver",
+          "answer": "A user without a role has `getRole() == null`, and `.equals` on it throws. Write `\"ADMIN\".equals(user.getRole())`."
+        }
+      ]
+    },
+    {
+      "id": "tag-index",
+      "code": "public class TagIndex {\n\n    private final Map<Tag, List<Article>> articlesByTag = new HashMap<>();\n\n    public void index(Article article) {\n        for (Tag tag : article.getTags()) {\n            articlesByTag.get(tag).add(article);\n        }\n    }\n\n    public List<Article> find(Tag tag) {\n        if (!articlesByTag.containsKey(tag)) {\n            return null;\n        }\n        return List.copyOf(articlesByTag.get(tag));\n    }\n\n    public void removeDrafts(List<Article> articles) {\n        for (Article article : articles) {\n            if (article.isDraft()) {\n                articles.remove(article);\n            }\n        }\n    }\n\n    public int weight(Tag tag) {\n        int weight = 1;\n        switch (tag.getKind()) {\n            case TOPIC:\n                weight = 3;\n                break;\n            case AUTHOR:\n                weight = 2;\n            case FORMAT:\n                weight = 1;\n        }\n        return weight;\n    }\n\n    public static final class Tag {\n        private final String name;\n        private final Kind kind;\n\n        public Tag(String name, Kind kind) {\n            this.name = name;\n            this.kind = kind;\n        }\n\n        public Kind getKind() {\n            return kind;\n        }\n\n        @Override\n        public boolean equals(Object o) {\n            return o instanceof Tag t && name.equals(t.name) && kind == t.kind;\n        }\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            7
+          ],
+          "trap": "map-get-null",
+          "answer": "The first article with a new tag throws `NullPointerException`: `get` returns `null` because no list exists yet. Use `articlesByTag.computeIfAbsent(tag, t -> new ArrayList<>()).add(article);`."
+        },
+        {
+          "lines": [
+            13
+          ],
+          "trap": "null-return",
+          "answer": "A missing tag returns `null` where an empty list means the same thing and needs no check. Return `List.of()`."
+        },
+        {
+          "lines": [
+            21
+          ],
+          "trap": "remove-while-iterating",
+          "answer": "Removing from the list while a for-each loop walks it throws `ConcurrentModificationException`, and it also changes the caller's list without saying so. Use `articles.removeIf(Article::isDraft)` on a copy, or return a filtered list."
+        },
+        {
+          "lines": [
+            33
+          ],
+          "trap": "switch-fallthrough",
+          "answer": "`AUTHOR` has no `break`, so it falls through to `FORMAT` and author tags weigh 1 instead of 2. Use a switch expression: `return switch (tag.getKind()) { case TOPIC -> 3; case AUTHOR -> 2; case FORMAT -> 1; };`."
+        },
+        {
+          "lines": [
+            54
+          ],
+          "trap": "equals-without-hashcode",
+          "answer": "`Tag` is a `HashMap` key with `equals` but no `hashCode`: an equal `Tag` created elsewhere lands in another bucket, so `find(new Tag(\"java\", TOPIC))` finds nothing. Override `hashCode` with the same fields (`Objects.hash(name, kind)`), or make `Tag` a record."
+        }
+      ]
+    },
+    {
+      "id": "payment-batch",
+      "code": "public class PaymentBatch {\n\n    private final PaymentGateway gateway;\n    private final Map<String, Integer> retriesByTier;\n\n    public PaymentBatch(PaymentGateway gateway, Map<String, Integer> retriesByTier) {\n        this.gateway = gateway;\n        this.retriesByTier = Map.copyOf(retriesByTier);\n    }\n\n    public void payAll(List<Payment> payments) {\n        Set<PaymentId> processed = new HashSet<>();\n        for (Payment payment : payments) {\n            if (processed.add(payment.getId())) {\n                pay(payment.getId(), payment.getAmount(), payment.getCustomer());\n            }\n        }\n    }\n\n    private void pay(PaymentId id, double amount, Customer customer) {\n        int maxRetries = retriesByTier.get(customer.getTier());\n        for (int attempt = 1; attempt <= maxRetries; attempt++) {\n            if (gateway.charge(id, amount)) {\n                return;\n            }\n            try {\n                Thread.sleep(1000L * attempt);\n            } catch (InterruptedException e) {\n            }\n        }\n        throw new PaymentFailedException(id);\n    }\n\n    public boolean isVip(Customer customer) {\n        return customer.getTier().equals(\"VIP\");\n    }\n\n    public static final class PaymentId {\n        private final String value;\n\n        public PaymentId(String value) {\n            this.value = value;\n        }\n\n        @Override\n        public boolean equals(Object o) {\n            return o instanceof PaymentId other && value.equals(other.value);\n        }\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            20
+          ],
+          "trap": "money-arithmetic",
+          "answer": "The amount is a `double`: values such as 19.99 are not exact, and the gateway may charge a cent more or less. Use `BigDecimal` (or `long` cents) for money."
+        },
+        {
+          "lines": [
+            21
+          ],
+          "trap": "null-unboxing",
+          "answer": "A tier missing from the map (or a customer with no tier) gives `null`, and unboxing it into `int` throws `NullPointerException`. Use `retriesByTier.getOrDefault(customer.getTier(), DEFAULT_RETRIES)`."
+        },
+        {
+          "lines": [
+            28,
+            29
+          ],
+          "trap": "swallowed-exception",
+          "answer": "Swallowing `InterruptedException` clears the thread's interrupt flag: a shutdown asks the thread to stop and it keeps retrying payments. Restore the flag and stop: `Thread.currentThread().interrupt(); throw new PaymentFailedException(id, e);`."
+        },
+        {
+          "lines": [
+            35
+          ],
+          "trap": "null-receiver",
+          "answer": "A customer without a tier has `getTier() == null`, and `.equals` on it throws. Write `\"VIP\".equals(customer.getTier())`."
+        },
+        {
+          "lines": [
+            46
+          ],
+          "trap": "equals-without-hashcode",
+          "answer": "`PaymentId` has `equals` but no `hashCode`, so the `HashSet` in `payAll` never sees two equal ids as duplicates: a payment listed twice is charged twice. Override `hashCode` (`value.hashCode()`), or make `PaymentId` a record."
+        }
+      ]
+    },
+    {
+      "id": "product-catalog",
+      "code": "public class ProductCatalog {\n\n    private final Map<String, Product> productsBySku;\n\n    public ProductCatalog(List<Product> products) {\n        Map<String, Product> bySku = new HashMap<>();\n        for (Product product : products) {\n            bySku.put(product.sku(), product);\n        }\n        this.productsBySku = Map.copyOf(bySku);\n    }\n\n    public Optional<Product> find(String sku) {\n        return Optional.ofNullable(productsBySku.get(sku));\n    }\n\n    public List<Product> inCategory(String category) {\n        List<Product> result = new ArrayList<>();\n        for (Product product : productsBySku.values()) {\n            if (Objects.equals(product.category(), category)) {\n                result.add(product);\n            }\n        }\n        return List.copyOf(result);\n    }\n\n    public boolean sameSupplier(Product a, Product b) {\n        Long first = a.supplierId();\n        Long second = b.supplierId();\n        return Objects.equals(first, second);\n    }\n\n    public record Product(String sku, String category, Long supplierId, BigDecimal price) { }\n}",
+      "findings": [],
+      "note": "This is a control. The map is copied, a missing SKU is an `Optional`, the `String` and `Long` comparisons use `Objects.equals`, the returned list is a copy, and the price is a `BigDecimal`. Saying \"nothing wrong\" with confidence is part of a code review too."
+    },
+    {
+      "id": "statement-writer",
+      "code": "public class StatementWriter {\n\n    public BigDecimal total(List<Entry> entries) {\n        BigDecimal total = BigDecimal.ZERO;\n        for (Entry entry : entries) {\n            total = total.add(entry.amount());\n        }\n        return total;\n    }\n\n    public void write(Path file, List<Entry> entries) throws IOException {\n        try (BufferedWriter writer = Files.newBufferedWriter(file)) {\n            for (Entry entry : entries) {\n                writer.write(entry.description() + \";\" + entry.amount());\n                writer.newLine();\n            }\n        }\n    }\n\n    public List<Entry> withoutFees(List<Entry> entries) {\n        List<Entry> result = new ArrayList<>(entries);\n        result.removeIf(entry -> \"FEE\".equals(entry.type()));\n        return result;\n    }\n\n    public String label(Entry entry) {\n        return switch (entry.kind()) {\n            case CREDIT -> \"Credit\";\n            case DEBIT -> \"Debit\";\n        };\n    }\n\n    public record Entry(String description, String type, Kind kind, BigDecimal amount) { }\n\n    public enum Kind { CREDIT, DEBIT }\n}",
+      "findings": [],
+      "note": "This is a control. Money is `BigDecimal`, the writer is closed by try-with-resources, `removeIf` works on a copy instead of the caller's list, the literal is on the left of `equals`, the `IOException` is declared instead of swallowed, and the switch expression covers every `Kind` with no fall-through."
+    }
   ]
 }

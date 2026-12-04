@@ -28,35 +28,35 @@
     <section aria-label="Progress summary" class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-space-md">
       <div class="p-space-lg rounded-xl bg-surface-container-low shadow-md flex flex-col gap-space-sm">
         <div class="flex items-center justify-between text-label-ui text-outline">
-          Modules completed
-          <span class="material-symbols-outlined text-[20px] text-primary" aria-hidden="true">verified</span>
+          Due for review
+          <span class="material-symbols-outlined text-[20px] text-tertiary" aria-hidden="true">schedule</span>
         </div>
-        <div class="text-headline-lg text-on-surface">{{ s.modulesDone }} <span class="text-headline-sm text-outline">/ {{ s.modules }}</span></div>
-        <div class="w-full h-1.5 rounded-full bg-surface-container-high overflow-hidden" aria-hidden="true">
-          <div class="h-full bg-primary rounded-full transition-all" [style.width.%]="percent(s.modulesDone, s.modules)"></div>
-        </div>
-        <span class="text-label-ui text-outline">{{ percent(s.modulesDone, s.modules) }}% complete</span>
+        <div class="text-headline-lg text-on-surface">{{ s.due }} <span class="text-headline-sm text-outline">{{ s.due === 1 ? 'drill' : 'drills' }}</span></div>
+        <a routerLink="/review" class="self-start h-9 px-space-md rounded-xl bg-primary text-on-primary text-headline-sm inline-flex items-center gap-space-xs">
+          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">play_arrow</span>
+          Start review
+        </a>
       </div>
 
       <div class="p-space-lg rounded-xl bg-surface-container-low shadow-md flex flex-col gap-space-sm">
         <div class="flex items-center justify-between text-label-ui text-outline">
-          Sections studied
+          Known
           <span class="material-symbols-outlined text-[20px] text-secondary" aria-hidden="true">task_alt</span>
         </div>
-        <div class="text-headline-lg text-on-surface">{{ s.sectionsStudied }} <span class="text-headline-sm text-outline">/ {{ s.sections }}</span></div>
+        <div class="text-headline-lg text-on-surface">{{ s.known }} <span class="text-headline-sm text-outline">/ {{ s.drills }}</span></div>
         <div class="w-full h-1.5 rounded-full bg-surface-container-high overflow-hidden" aria-hidden="true">
-          <div class="h-full bg-secondary rounded-full transition-all" [style.width.%]="percent(s.sectionsStudied, s.sections)"></div>
+          <div class="h-full bg-secondary rounded-full transition-all" [style.width.%]="percent(s.known, s.drills)"></div>
         </div>
-        <span class="text-label-ui text-outline">{{ percent(s.sectionsStudied, s.sections) }}% of the content</span>
+        <span class="text-label-ui text-outline">drills in the top box</span>
       </div>
 
       <div class="p-space-lg rounded-xl bg-surface-container-low shadow-md flex flex-col gap-space-sm">
         <div class="flex items-center justify-between text-label-ui text-outline">
           This week
-          <span class="material-symbols-outlined text-[20px] text-tertiary" aria-hidden="true">trending_up</span>
+          <span class="material-symbols-outlined text-[20px] text-primary" aria-hidden="true">trending_up</span>
         </div>
-        <div class="text-headline-lg text-on-surface">{{ studiedLastWeek() }} <span class="text-headline-sm text-outline">sections</span></div>
-        <span class="text-label-ui text-outline">marked as studied in the last 7 days</span>
+        <div class="text-headline-lg text-on-surface">{{ reviewedLastWeek() }} <span class="text-headline-sm text-outline">{{ reviewedLastWeek() === 1 ? 'drill' : 'drills' }}</span></div>
+        <span class="text-label-ui text-outline">done in the last 7 days</span>
       </div>
 
       <div class="p-space-lg rounded-xl bg-surface-container-low shadow-md flex flex-col gap-space-sm">
@@ -86,13 +86,18 @@
                     <a [routerLink]="['/', topic.slug, lvl[0]]" class="flex flex-col gap-1 group">
                       <span class="flex items-center justify-between text-body-sm">
                         <span class="text-on-surface-variant group-hover:text-primary">{{ lvl[1] }}</span>
-                        <span class="font-mono text-label-kbd" [class]="p.studied === p.total ? 'text-secondary' : 'text-outline'">
-                          {{ p.studied }}/{{ p.total }}
+                        @if (p.total) {
+                          <span class="font-mono text-label-kbd" [class]="p.known === p.total ? 'text-secondary' : 'text-outline'"
+                                [attr.aria-label]="p.known + ' of ' + p.total + ' drills known'">
+                            {{ p.known }}/{{ p.total }}
+                          </span>
+                        }
+                      </span>
+                      @if (p.total) {
+                        <span class="w-full h-1 rounded-full bg-surface-container-high overflow-hidden" aria-hidden="true">
+                          <span class="block h-full bg-secondary rounded-full transition-all" [style.width.%]="percent(p.known, p.total)"></span>
                         </span>
-                      </span>
-                      <span class="w-full h-1 rounded-full bg-surface-container-high overflow-hidden" aria-hidden="true">
-                        <span class="block h-full bg-secondary rounded-full transition-all" [style.width.%]="percent(p.studied, p.total)"></span>
-                      </span>
+                      }
                     </a>
                   }
                 }

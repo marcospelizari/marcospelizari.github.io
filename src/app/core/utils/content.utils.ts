@@ -50,11 +50,6 @@ function isShell(code: string): boolean {
   return !!first && SHELL_START.test(first);
 }
 
-/** Progress key of a section: `<topic slug>/<section id>`; survives renaming and level moves. */
-export function sectionKey(slug: string, id: string): string {
-  return `${slug}/${id}`;
-}
-
 export type Segment = { kind: 'text' | 'code' | 'bold'; value: string };
 
 /** Splits prose into paragraphs (blank lines) of text, `code` and **bold** segments. */

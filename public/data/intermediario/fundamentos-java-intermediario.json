@@ -113,5 +113,248 @@
         "text": "These three features work together for data modeling and are taught in **Object-Oriented Programming**: Immutability and Records (Essentials), Sealed Classes and Pattern Matching (Intermediate) — with one payment example that combines all three."
       }
     }
+  ],
+  "traps": [
+    {
+      "id": "raw-type",
+      "section": "generics"
+    },
+    {
+      "id": "stream-side-effect",
+      "section": "lambdas-and-the-stream-api"
+    },
+    {
+      "id": "check-then-act",
+      "section": "concurrency-and-immutability"
+    },
+    {
+      "id": "unsafe-shared-state",
+      "section": "concurrency-and-immutability"
+    },
+    {
+      "id": "blocking-common-pool",
+      "section": "executors-and-completablefuture"
+    },
+    {
+      "id": "parallel-stream-io",
+      "section": "streams-performance-and-pitfalls"
+    }
+  ],
+  "drills": [
+    {
+      "id": "sales-report",
+      "code": "public class SalesReport {\n\n    private final OrderClient orderClient;\n\n    public SalesReport(OrderClient orderClient) {\n        this.orderClient = orderClient;\n    }\n\n    public Map<String, BigDecimal> totalsByRegion(List<String> orderIds) {\n        List<Order> orders = new ArrayList<>();\n        orderIds.parallelStream()\n                .map(orderClient::fetch)\n                .forEach(orders::add);\n\n        Map<String, BigDecimal> totals = new HashMap<>();\n        for (Order order : orders) {\n            totals.merge(order.getRegion(), order.getTotal(), BigDecimal::add);\n        }\n        return totals;\n    }\n\n    public List topRegions(Map<String, BigDecimal> totals, int limit) {\n        return totals.entrySet().stream()\n                .sorted(Map.Entry.<String, BigDecimal>comparingByValue().reversed())\n                .limit(limit)\n                .map(Map.Entry::getKey)\n                .toList();\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            10,
+            13
+          ],
+          "trap": "stream-side-effect",
+          "answer": "The stream adds to an outside `ArrayList`, and because the stream is parallel, several threads call `add` at once: orders go missing or the list throws `ArrayIndexOutOfBoundsException`. Let the stream build the result: `List<Order> orders = orderIds.stream().map(orderClient::fetch).toList();`."
+        },
+        {
+          "lines": [
+            11,
+            12
+          ],
+          "trap": "parallel-stream-io",
+          "answer": "`fetch` is a remote call. A parallel stream runs it on the common ForkJoinPool, which has about one thread per CPU and is shared by the whole application, so every other parallel stream and `supplyAsync` waits behind these calls. Keep the stream sequential, or start one `CompletableFuture.supplyAsync(..., ioExecutor)` per id and join them."
+        },
+        {
+          "lines": [
+            22
+          ],
+          "trap": "raw-type",
+          "answer": "The raw `List` throws away the type: callers get `Object`s and must cast, and a wrong cast fails at runtime instead of at compile time. Return `List<String>`."
+        }
+      ]
+    },
+    {
+      "id": "stock-service",
+      "code": "public class StockService {\n\n    private final Map<String, Integer> stock = new ConcurrentHashMap<>();\n    private final WarehouseClient warehouse;\n    private int misses;\n\n    public StockService(WarehouseClient warehouse) {\n        this.warehouse = warehouse;\n    }\n\n    public int available(String sku) {\n        if (!stock.containsKey(sku)) {\n            misses++;\n            stock.put(sku, warehouse.fetchStock(sku));\n        }\n        return stock.get(sku);\n    }\n\n    public void invalidate(String sku) {\n        stock.remove(sku);\n    }\n\n    public int misses() {\n        return misses;\n    }\n\n    public CompletableFuture<Integer> availableAsync(String sku) {\n        return CompletableFuture.supplyAsync(() -> available(sku));\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            5,
+            13
+          ],
+          "trap": "unsafe-shared-state",
+          "answer": "`misses++` is read, add, write: two threads can read the same value and one count is lost. With no synchronization, `misses()` may also never see the other threads' writes. Use a `LongAdder` (or `AtomicInteger`) and count inside the `computeIfAbsent` function."
+        },
+        {
+          "lines": [
+            12,
+            14,
+            16
+          ],
+          "trap": "check-then-act",
+          "answer": "Each map call is thread-safe, but the sequence is not. Two threads can both see the SKU missing and both call the warehouse. And if `invalidate` runs between `put` and `get`, `get` returns `null` and unboxing it to `int` throws `NullPointerException`. Use one atomic call: `return stock.computeIfAbsent(sku, warehouse::fetchStock);`."
+        },
+        {
+          "lines": [
+            28
+          ],
+          "trap": "blocking-common-pool",
+          "answer": "`available` can call the warehouse over the network. `supplyAsync` with no executor runs it on the common ForkJoinPool, so under load these blocking calls hold every common-pool thread and stall the parallel streams and other async tasks of the whole application. Pass a dedicated executor: `supplyAsync(() -> available(sku), ioExecutor)`."
+        }
+      ]
+    },
+    {
+      "id": "dashboard-service",
+      "code": "public class DashboardService {\n\n    private final Map<String, Layout> layouts = new ConcurrentHashMap<>();\n    private final ProfileClient profiles;\n    private final OrderClient orders;\n    private final LayoutRepository layoutRepository;\n\n    public DashboardService(ProfileClient profiles, OrderClient orders, LayoutRepository layoutRepository) {\n        this.profiles = profiles;\n        this.orders = orders;\n        this.layoutRepository = layoutRepository;\n    }\n\n    public Dashboard load(String userId, String locale) {\n        CompletableFuture<Profile> profile =\n                CompletableFuture.supplyAsync(() -> profiles.get(userId));\n        CompletableFuture<List<Order>> recent =\n                CompletableFuture.supplyAsync(() -> orders.recent(userId));\n        try {\n            return new Dashboard(profile.get(2, TimeUnit.SECONDS),\n                                 recent.get(2, TimeUnit.SECONDS),\n                                 layoutFor(locale));\n        } catch (Exception e) {\n            return Dashboard.empty();\n        }\n    }\n\n    private Layout layoutFor(String locale) {\n        if (!layouts.containsKey(locale)) {\n            layouts.put(locale, layoutRepository.load(locale));\n        }\n        return layouts.get(locale);\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            16,
+            18
+          ],
+          "trap": "blocking-common-pool",
+          "answer": "Both calls are blocking HTTP requests on the common ForkJoinPool (no executor given). Under load they hold all of its few threads, and every other async task and parallel stream in the application waits. Pass an executor meant for I/O: `supplyAsync(() -> profiles.get(userId), ioExecutor)`."
+        },
+        {
+          "lines": [
+            23,
+            24
+          ],
+          "trap": "catch-all",
+          "answer": "`catch (Exception e)` hides everything the same way: a timeout, a failed call (`ExecutionException`), a bug such as a `NullPointerException`, and `InterruptedException`, whose interrupt flag is lost. Nothing is logged, so the user gets an empty page and nobody knows why. Catch `TimeoutException` and `ExecutionException`, log them, restore the flag with `Thread.currentThread().interrupt()` on `InterruptedException`, and consider `exceptionally` per call so one slow service does not blank the whole dashboard."
+        },
+        {
+          "lines": [
+            29,
+            30
+          ],
+          "trap": "check-then-act",
+          "answer": "Check-then-act on a concurrent map: two requests can both find the locale missing and both load it. Use `layouts.computeIfAbsent(locale, layoutRepository::load)`."
+        }
+      ]
+    },
+    {
+      "id": "event-stats",
+      "code": "@Component\npublic class EventStats {\n\n    private final Map<String, Long> counts = new HashMap<>();\n    private volatile long processed;\n\n    public void recordAll(List<Event> events) {\n        events.parallelStream()\n              .forEach(event -> counts.merge(event.type(), 1L, Long::sum));\n        processed += events.size();\n    }\n\n    public Map<String, Long> counts() {\n        return counts;\n    }\n\n    public long processed() {\n        return processed;\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            4,
+            8,
+            9
+          ],
+          "trap": "stream-side-effect",
+          "answer": "The parallel stream changes an outside `HashMap` from several threads, and the bean is also shared by every request: counts get lost and the map can be corrupted. Let the stream build its own result, `events.stream().collect(groupingBy(Event::type, counting()))`, and merge that into a `ConcurrentHashMap` with `merge`."
+        },
+        {
+          "lines": [
+            5,
+            10
+          ],
+          "trap": "unsafe-shared-state",
+          "answer": "`volatile` gives visibility, not atomicity: `processed += n` is still read, add, write, so two requests can lose an update. Use an `AtomicLong` with `addAndGet`, or a `LongAdder`."
+        },
+        {
+          "lines": [
+            14
+          ],
+          "trap": "exposed-collection",
+          "answer": "Returns the live internal map. Callers can change it, and a caller iterating it while `recordAll` runs can get `ConcurrentModificationException`. Return a copy: `Map.copyOf(counts)`."
+        }
+      ]
+    },
+    {
+      "id": "price-importer",
+      "code": "public class PriceImporter {\n\n    private static final double VAT = 1.21;\n\n    private final SupplierClient supplierClient;\n    private final ProductRepository repository;\n\n    public PriceImporter(SupplierClient supplierClient, ProductRepository repository) {\n        this.supplierClient = supplierClient;\n        this.repository = repository;\n    }\n\n    public int importPrices(List<String> skus) {\n        List<Price> prices = skus.parallelStream()\n                .map(supplierClient::currentPrice)\n                .toList();\n\n        Map pricesBySku = new HashMap();\n        for (Price price : prices) {\n            pricesBySku.put(price.sku(), price);\n        }\n\n        List<Product> products = repository.findBySkus(skus);\n        for (Product product : products) {\n            Price price = (Price) pricesBySku.get(product.getSku());\n            product.setPrice(price.amount() * VAT);\n        }\n        repository.saveAll(products);\n        return products.size();\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            3,
+            26
+          ],
+          "trap": "money-arithmetic",
+          "answer": "Money as `double`: `1.21` has no exact binary form, so prices pick up errors such as `12.100000000000001`. Use `BigDecimal` for the amount and the rate, and round with `setScale(2, RoundingMode.HALF_EVEN)`."
+        },
+        {
+          "lines": [
+            14,
+            15
+          ],
+          "trap": "parallel-stream-io",
+          "answer": "`currentPrice` calls the supplier over the network. In a parallel stream each call holds a common-pool thread, so the rest of the application's parallel work slows down while the import runs. Use a sequential stream, or `CompletableFuture.supplyAsync(..., ioExecutor)` per SKU."
+        },
+        {
+          "lines": [
+            18,
+            25
+          ],
+          "trap": "raw-type",
+          "answer": "A raw `Map` turns off type checking: any key and value go in, and the cast on the way out can fail at runtime with `ClassCastException`. Declare `Map<String, Price>` (or build it with `Collectors.toMap(Price::sku, p -> p)`) and the cast disappears."
+        }
+      ]
+    },
+    {
+      "id": "currency-formatter",
+      "code": "public class CurrencyFormatter {\n\n    private final Map<String, CurrencyDetails> details = new ConcurrentHashMap<>();\n    private final CurrencyClient currencyClient;\n\n    public CurrencyFormatter(CurrencyClient currencyClient) {\n        this.currencyClient = currencyClient;\n    }\n\n    public CompletableFuture<List<String>> formatAll(List<Payment> payments) {\n        return CompletableFuture.supplyAsync(() -> format(payments));\n    }\n\n    private List<String> format(List<Payment> payments) {\n        return payments.stream()\n                .map(p -> detailsOf(p.currency()).format(p.amount()))\n                .toList();\n    }\n\n    private CurrencyDetails detailsOf(String currency) {\n        CurrencyDetails cached = details.get(currency);\n        if (cached == null) {\n            cached = currencyClient.fetch(currency);\n            details.put(currency, cached);\n        }\n        return cached;\n    }\n\n    public List cachedCurrencies() {\n        return new ArrayList(details.keySet());\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            11
+          ],
+          "trap": "blocking-common-pool",
+          "answer": "`format` can call `currencyClient.fetch`, a network call, and `supplyAsync` without an executor runs it on the common ForkJoinPool, shared by the whole application. Pass an I/O executor: `supplyAsync(() -> format(payments), ioExecutor)`."
+        },
+        {
+          "lines": [
+            21,
+            22,
+            24
+          ],
+          "trap": "check-then-act",
+          "answer": "`get`, then `put`: two threads can both miss and both fetch the same currency. Each call is thread-safe, the pair is not. Use `details.computeIfAbsent(currency, currencyClient::fetch)`."
+        },
+        {
+          "lines": [
+            29,
+            30
+          ],
+          "trap": "raw-type",
+          "answer": "Raw `List` and `ArrayList`: the caller gets `Object`s and must cast. Write `List<String>` and `new ArrayList<>(details.keySet())`, or simply `List.copyOf(details.keySet())`."
+        }
+      ]
+    },
+    {
+      "id": "health-report",
+      "code": "@Component\npublic class HealthReport {\n\n    private final List<ServiceEndpoint> endpoints;\n    private final HealthClient healthClient;\n    private List<String> failing = List.of();\n\n    public HealthReport(List<ServiceEndpoint> endpoints, HealthClient healthClient) {\n        this.endpoints = List.copyOf(endpoints);\n        this.healthClient = healthClient;\n    }\n\n    @Scheduled(fixedRate = 30_000)\n    public void check() {\n        List<String> found = new ArrayList<>();\n        endpoints.parallelStream()\n                .filter(endpoint -> !healthClient.isHealthy(endpoint))\n                .forEach(endpoint -> found.add(endpoint.name()));\n        failing = found;\n    }\n\n    public List<String> failing() {\n        return failing;\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            6,
+            19
+          ],
+          "trap": "unsafe-shared-state",
+          "answer": "The scheduler thread writes `failing` and request threads read it, with no synchronization: a reader may keep seeing an old list. It also publishes a mutable `ArrayList`. Make the field `volatile` and assign an unmodifiable list (`List.copyOf(found)`, or the result of `toList()`)."
+        },
+        {
+          "lines": [
+            15,
+            18
+          ],
+          "trap": "stream-side-effect",
+          "answer": "Adding to an outside `ArrayList` from a parallel stream: several threads call `add` at once, so names get lost or `add` throws. Let the stream build the list: `.map(ServiceEndpoint::name).toList()`."
+        },
+        {
+          "lines": [
+            16,
+            17
+          ],
+          "trap": "parallel-stream-io",
+          "answer": "`isHealthy` is a network call. In a parallel stream it holds common-pool threads for as long as the slowest endpoint takes to answer, and every 30 seconds the rest of the application's parallel work waits. Run the checks with `CompletableFuture.supplyAsync(..., ioExecutor)` and a timeout, or sequentially."
+        }
+      ]
+    },
+    {
+      "id": "shipping-quotes",
+      "code": "public class ShippingQuotes {\n\n    private final Map<String, Zone> zones = new ConcurrentHashMap<>();\n    private final LongAdder requests = new LongAdder();\n    private final ZoneClient zoneClient;\n    private final ExecutorService ioExecutor;\n\n    public ShippingQuotes(ZoneClient zoneClient, ExecutorService ioExecutor) {\n        this.zoneClient = zoneClient;\n        this.ioExecutor = ioExecutor;\n    }\n\n    public CompletableFuture<Quote> quote(Parcel parcel) {\n        requests.increment();\n        return CompletableFuture\n                .supplyAsync(() -> zoneFor(parcel.country()), ioExecutor)\n                .orTimeout(2, TimeUnit.SECONDS)\n                .thenApply(zone -> new Quote(parcel.id(), zone.priceFor(parcel.weightGrams())));\n    }\n\n    public List<String> countries(List<Parcel> parcels) {\n        return parcels.stream()\n                .map(Parcel::country)\n                .distinct()\n                .sorted()\n                .toList();\n    }\n\n    public long requests() {\n        return requests.sum();\n    }\n\n    private Zone zoneFor(String country) {\n        return zones.computeIfAbsent(country, zoneClient::fetch);\n    }\n}",
+      "findings": [],
+      "note": "This is a control. `computeIfAbsent` replaces check-then-act, `LongAdder` replaces a shared `count++`, the blocking call runs on an I/O executor with `orTimeout`, and the stream builds its own result. Zones are cached for good, which fits data that rarely changes; while one zone is being fetched, other requests for that same zone wait for it instead of fetching it again."
+    }
   ]
 }

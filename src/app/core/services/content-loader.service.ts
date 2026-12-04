@@ -1,0 +1,43 @@
+import { Injectable, inject } from '@angular/core';
+import { HttpClient, HttpResourceRef, httpResource } from '@angular/common/http';
+import { Observable, forkJoin, map, of } from 'rxjs';
+import { TOPIC_FILES } from '../data/topics';
+import { StudyContent } from '../models/study-content.model';
+
+/** One Topic Level file with its content. */
+export type TopicLevel = (typeof TOPIC_FILES)[number] & { content: StudyContent };
+
+/** Owns where content lives (public/data) and how a Topic Level maps to its file. */
+@Injectable({ providedIn: 'root' })
+export class ContentLoader {
+  private readonly http = inject(HttpClient);
+
+  /**
+   * Content of one Topic Level, reloaded when the reference changes; no request for an
+   * unknown topic or level. Call it in an injection context (a component field).
+   */
+  level(ref: () => { slug: string; level: string }): HttpResourceRef<StudyContent | undefined> {
+    return httpResource<StudyContent>(() => {
+      const { slug, level } = ref();
+      const file = findFile(slug, level);
+      return file ? url(file) : undefined;
+    });
+  }
+
+  /** Every Topic Level at once (the files are small), in sidebar order; only one Topic's when `slug` is given. */
+  all(slug?: string): Observable<TopicLevel[]> {
+    const entries = TOPIC_FILES.filter((entry) => !slug || entry.topic.slug === slug);
+    if (!entries.length) return of([]); // forkJoin of nothing would never emit
+    return forkJoin(
+      entries.map((entry) => this.http.get<StudyContent>(url(entry.file)).pipe(map((content) => ({ ...entry, content })))),
+    );
+  }
+}
+
+function findFile(slug: string, level: string): string | undefined {
+  return TOPIC_FILES.find((entry) => entry.topic.slug === slug && entry.level === level)?.file;
+}
+
+function url(file: string): string {
+  return `data/${file}`;
+}

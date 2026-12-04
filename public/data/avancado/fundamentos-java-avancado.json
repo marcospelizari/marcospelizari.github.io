@@ -88,5 +88,204 @@
         "code": "# WRONG: a 16 GB heap dump on the pod's small disk, at peak\njcmd <pid> GC.heap_dump /tmp/heap.hprof    # long pause; the disk fills up\n\n# RIGHT: an instance out of rotation, a volume with space\njcmd <pid> GC.heap_dump /dumps/heap.hprof"
       }
     }
+  ],
+  "traps": [
+    {
+      "id": "unbounded-cache",
+      "section": "jvm-memory-heap-stack-and-metaspace"
+    },
+    {
+      "id": "explicit-gc",
+      "section": "garbage-collection-and-tuning"
+    },
+    {
+      "id": "pooled-virtual-threads",
+      "section": "virtual-threads-java-21"
+    },
+    {
+      "id": "unlimited-resource-access",
+      "section": "virtual-threads-java-21"
+    },
+    {
+      "id": "heap-dump-in-production",
+      "section": "jvm-diagnostics"
+    }
+  ],
+  "drills": [
+    {
+      "id": "monthly-export-job",
+      "code": "public class MonthlyExportJob {\n\n    private static final Map<Long, CustomerSummary> SUMMARIES = new ConcurrentHashMap<>();\n\n    private final CustomerRepository customers;\n    private final ExportWriter writer;\n\n    public MonthlyExportJob(CustomerRepository customers, ExportWriter writer) {\n        this.customers = customers;\n        this.writer = writer;\n    }\n\n    public void run(YearMonth month) throws InterruptedException, ExecutionException {\n        try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {\n            List<Future<CustomerSummary>> summaries = new ArrayList<>();\n            for (Long id : customers.activeIds()) {\n                summaries.add(executor.submit(() -> summaryOf(id, month)));\n            }\n            for (Future<CustomerSummary> summary : summaries) {\n                writer.write(month, summary.get());\n            }\n        }\n        System.gc();\n    }\n\n    private CustomerSummary summaryOf(Long id, YearMonth month) {\n        return SUMMARIES.computeIfAbsent(id, key -> customers.summarize(key, month));\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            3,
+            27
+          ],
+          "trap": "unbounded-cache",
+          "answer": "A static map that only grows: every customer's summary stays on the heap for the life of the JVM, until `OutOfMemoryError`. It is also wrong: the key has no month, so next month's run gets last month's summaries. Each id is read once per run, so no cache is needed; call `customers.summarize(id, month)` directly."
+        },
+        {
+          "lines": [
+            17
+          ],
+          "trap": "unlimited-resource-access",
+          "answer": "One virtual thread per customer starts all queries at once. Virtual threads are cheap, but database connections are not: hundreds of thousands of tasks queue for a pool of a few dozen connections, time out, and starve the rest of the application. Limit access to the database, not the threads: a `Semaphore` sized below the connection pool around `summarize`, or one query that loads summaries in pages."
+        },
+        {
+          "lines": [
+            23
+          ],
+          "trap": "explicit-gc",
+          "answer": "`System.gc()` forces a full collection, usually a long pause, and the JVM decides better when to collect. Remove it; if memory is a concern, measure with GC logs (`-Xlog:gc*`)."
+        }
+      ]
+    },
+    {
+      "id": "invoice-sync",
+      "code": "public class InvoiceSync {\n\n    private final BillingApi billingApi;\n    private final InvoiceRepository repository;\n\n    public InvoiceSync(BillingApi billingApi, InvoiceRepository repository) {\n        this.billingApi = billingApi;\n        this.repository = repository;\n    }\n\n    public void syncAll(List<String> invoiceIds) throws InterruptedException {\n        List<Callable<Invoice>> tasks = invoiceIds.stream()\n                .map(id -> (Callable<Invoice>) () -> repository.save(billingApi.fetch(id)))\n                .toList();\n        try (ExecutorService executor = Executors.newFixedThreadPool(50, Thread.ofVirtual().factory())) {\n            executor.invokeAll(tasks);\n        }\n        System.gc();\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            15
+          ],
+          "trap": "pooled-virtual-threads",
+          "answer": "A fixed pool of virtual threads: the pool brings back the limit virtual threads were meant to remove, and 50 is not tied to anything real. The limits that matter are the billing API's rate and the database pool. Use `Executors.newVirtualThreadPerTaskExecutor()` and a `Semaphore` around `billingApi.fetch` sized to what the API allows."
+        },
+        {
+          "lines": [
+            16
+          ],
+          "trap": "swallowed-exception",
+          "answer": "`invokeAll` returns one `Future` per task, and a failed task keeps its exception there. Nobody calls `get()`, so failed invoices disappear without a trace. Read each future and log or collect the failures."
+        },
+        {
+          "lines": [
+            18
+          ],
+          "trap": "explicit-gc",
+          "answer": "`System.gc()` after the batch forces a full, usually long, pause for no measured reason. Let the collector decide; check GC logs if memory looks wrong."
+        }
+      ]
+    },
+    {
+      "id": "product-search",
+      "code": "public class ProductSearch {\n\n    private static final Map<String, List<Product>> RESULTS = new ConcurrentHashMap<>();\n\n    private final SearchIndex index;\n    private final StockApi stockApi;\n\n    public ProductSearch(SearchIndex index, StockApi stockApi) {\n        this.index = index;\n        this.stockApi = stockApi;\n    }\n\n    public List<Product> search(String query) {\n        String key = query.strip().toLowerCase(Locale.ROOT);\n        return RESULTS.computeIfAbsent(key, index::find);\n    }\n\n    public Map<String, Integer> stockFor(List<String> skus) throws InterruptedException, ExecutionException {\n        try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {\n            Map<String, Future<Integer>> pending = new HashMap<>();\n            for (String sku : skus) {\n                pending.put(sku, executor.submit(() -> stockApi.available(sku)));\n            }\n            Map<String, Integer> stock = new HashMap<>();\n            for (Map.Entry<String, Future<Integer>> entry : pending.entrySet()) {\n                stock.put(entry.getKey(), entry.getValue().get());\n            }\n            return stock;\n        }\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            3,
+            15
+          ],
+          "trap": "unbounded-cache",
+          "answer": "Keyed by whatever users type, with no size limit and no expiry: every distinct query stays on the heap forever, which is a slow leak towards `OutOfMemoryError`, and results go stale when products change. Use a bounded cache with expiry, such as Caffeine with `maximumSize` and `expireAfterWrite`."
+        },
+        {
+          "lines": [
+            22
+          ],
+          "trap": "unlimited-resource-access",
+          "answer": "One virtual thread per SKU, with no limit: a page with 500 SKUs sends 500 calls to the stock API at once, for every request. The API rate-limits or falls over. Keep the virtual threads but guard the call with a `Semaphore` (or use a batch endpoint, one call for all SKUs)."
+        }
+      ]
+    },
+    {
+      "id": "memory-watchdog",
+      "code": "@Component\npublic class MemoryWatchdog {\n\n    private final MemoryMXBean memory = ManagementFactory.getMemoryMXBean();\n    private final HotSpotDiagnosticMXBean diagnostics =\n            ManagementFactory.getPlatformMXBean(HotSpotDiagnosticMXBean.class);\n\n    @Scheduled(fixedRate = 10_000)\n    public void check() throws IOException {\n        MemoryUsage heap = memory.getHeapMemoryUsage();\n        if (heap.getUsed() > heap.getMax() * 0.9) {\n            System.gc();\n            diagnostics.dumpHeap(\"/tmp/heap-\" + System.currentTimeMillis() + \".hprof\", true);\n        }\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            12
+          ],
+          "trap": "explicit-gc",
+          "answer": "A heap that is 90% used is normal just before a collection. Forcing a full GC there adds a long pause every 10 seconds while the application is busiest. Leave collection to the JVM and watch GC metrics instead."
+        },
+        {
+          "lines": [
+            13
+          ],
+          "trap": "heap-dump-in-production",
+          "answer": "A heap dump pauses the JVM and writes a file about the size of the heap. Here it can happen every 10 seconds, at peak, into `/tmp`: the service freezes and the disk fills. Let the JVM dump once at the real failure (`-XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=` a volume with space), and use JFR for ongoing memory analysis."
+        }
+      ]
+    },
+    {
+      "id": "reminder-job",
+      "code": "public class ReminderJob {\n\n    private final ExecutorService smsSender =\n            Executors.newFixedThreadPool(10, Thread.ofVirtual().factory());\n    private final AppointmentRepository appointments;\n    private final CustomerRepository customers;\n    private final SmsGateway sms;\n\n    public ReminderJob(AppointmentRepository appointments, CustomerRepository customers, SmsGateway sms) {\n        this.appointments = appointments;\n        this.customers = customers;\n        this.sms = sms;\n    }\n\n    @Scheduled(cron = \"0 0 8 * * *\")\n    public void sendReminders() {\n        List<Appointment> today = appointments.findByDate(LocalDate.now());\n        try (ExecutorService lookups = Executors.newVirtualThreadPerTaskExecutor()) {\n            for (Appointment appointment : today) {\n                lookups.submit(() -> {\n                    Customer customer = customers.findById(appointment.customerId());\n                    smsSender.submit(() -> send(customer, appointment));\n                });\n            }\n        }\n    }\n\n    private void send(Customer customer, Appointment appointment) {\n        try {\n            sms.send(customer.phone(), \"Reminder: \" + appointment.time());\n        } catch (Exception e) {\n        }\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            4
+          ],
+          "trap": "pooled-virtual-threads",
+          "answer": "A pool of 10 virtual threads used as a rate limit for the SMS gateway. It works by accident and hides the intent; a `Semaphore(10)` around `sms.send` says what is limited, with one virtual thread per task."
+        },
+        {
+          "lines": [
+            20,
+            21
+          ],
+          "trap": "unlimited-resource-access",
+          "answer": "One virtual thread and one `findById` query per appointment, all at once: a busy day means thousands of queries fighting for a small connection pool. Here the better fix is one query, `customers.findAllById(ids)`; in general, a `Semaphore` sized to the pool. The futures from `submit` are also never read, so a failed lookup disappears."
+        },
+        {
+          "lines": [
+            31,
+            32
+          ],
+          "trap": "swallowed-exception",
+          "answer": "An empty catch: a failed SMS leaves no log and no retry, and nobody learns that customers were not reminded. Log it with the appointment id, and count failures in a metric."
+        }
+      ]
+    },
+    {
+      "id": "thumbnail-service",
+      "code": "public class ThumbnailService {\n\n    private static final Map<String, byte[]> THUMBNAILS = new ConcurrentHashMap<>();\n\n    private final ExecutorService executor =\n            Executors.newFixedThreadPool(8, Thread.ofVirtual().factory());\n    private final ImageStore store;\n\n    public ThumbnailService(ImageStore store) {\n        this.store = store;\n    }\n\n    public CompletableFuture<byte[]> thumbnail(String imageId) {\n        return CompletableFuture.supplyAsync(\n                () -> THUMBNAILS.computeIfAbsent(imageId, id -> resize(store.load(id))),\n                executor);\n    }\n\n    private byte[] resize(byte[] image) {\n        return ImageResizer.scale(image, 200, 200);\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            3,
+            15
+          ],
+          "trap": "unbounded-cache",
+          "answer": "Every thumbnail ever requested stays on the heap in a static map with no limit. With many images this is an `OutOfMemoryError` waiting to happen. Use a bounded cache (Caffeine with `maximumWeight` by byte size) or store thumbnails outside the heap, next to the images."
+        },
+        {
+          "lines": [
+            6
+          ],
+          "trap": "pooled-virtual-threads",
+          "answer": "Pooling virtual threads defeats their purpose, and here the work is mostly CPU-bound resizing, where virtual threads give no speedup. To cap CPU work, use a platform pool sized to the cores (`Executors.newFixedThreadPool(Runtime.getRuntime().availableProcessors())`); use virtual threads for the blocking `store.load`."
+        }
+      ]
+    },
+    {
+      "id": "orders-deployment",
+      "code": "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: orders\nspec:\n  replicas: 3\n  selector:\n    matchLabels:\n      app: orders\n  template:\n    metadata:\n      labels:\n        app: orders\n    spec:\n      containers:\n        - name: orders\n          image: registry.example.com/orders:1.8.2\n          env:\n            - name: JAVA_TOOL_OPTIONS\n              value: \"-XX:MaxRAMPercentage=75 -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=/tmp\"\n          resources:\n            requests:\n              cpu: \"2\"\n              memory: 4Gi\n            limits:\n              memory: 4Gi\n          volumeMounts:\n            - name: tmp\n              mountPath: /tmp\n      volumes:\n        - name: tmp\n          emptyDir:\n            sizeLimit: 512Mi",
+      "findings": [
+        {
+          "lines": [
+            20,
+            33
+          ],
+          "trap": "heap-dump-in-production",
+          "answer": "The heap can grow to 3 GiB (75% of 4 GiB), and a heap dump is about that size, but `/tmp` is an `emptyDir` limited to 512 MiB. The dump that should explain the `OutOfMemoryError` fills the volume, the kubelet evicts the pod, and the evidence is lost. Point `HeapDumpPath` at a volume with space for a full heap (a persistent volume), and copy dumps off it."
+        }
+      ],
+      "note": "Probes, CPU limits and other settings are left out to keep the drill short; the heap setting itself (`MaxRAMPercentage=75`) leaves room for Metaspace, threads and buffers."
+    },
+    {
+      "id": "high-cpu-runbook",
+      "code": "#!/usr/bin/env bash\n# Runbook: orders pod alerting on high CPU. Usage: ./high-cpu.sh <pod>\nset -euo pipefail\n\nPOD=\"$1\"\n\nkubectl exec \"$POD\" -- jcmd 1 GC.heap_dump /tmp/heap.hprof\nkubectl cp \"$POD:/tmp/heap.hprof\" \"./$POD-heap.hprof\"\nkubectl delete pod \"$POD\"",
+      "findings": [
+        {
+          "lines": [
+            7,
+            8
+          ],
+          "trap": "heap-dump-in-production",
+          "answer": "The wrong tool for the problem, at the worst moment. A heap dump shows memory, not what is using the CPU; it pauses a pod that is still serving traffic and writes a heap-sized file to the pod's disk. For high CPU take three thread dumps five seconds apart (`jcmd 1 Thread.print`) or a JFR recording (`jcmd 1 JFR.start duration=60s filename=/tmp/cpu.jfr`), both light, then restart. If a heap dump is really needed, take the pod out of the Service first and write to a volume with space."
+        }
+      ]
+    }
   ]
 }

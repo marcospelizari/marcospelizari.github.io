@@ -51,7 +51,7 @@
       </div>
     </div>
 
-    @if (!file()) {
+    @if (!hasLevel()) {
       <p class="text-on-surface-variant">This topic has no content at the selected level.</p>
     } @else if (content.isLoading()) {
       <div class="flex items-center gap-space-sm text-on-surface-variant" role="status">
@@ -61,7 +61,7 @@
     } @else if (content.error()) {
       <div class="p-space-lg rounded-xl bg-surface-container-low flex flex-col sm:flex-row sm:items-center gap-space-md" role="alert">
         <span class="material-symbols-outlined text-error" aria-hidden="true">error</span>
-        <p class="flex-1">Could not load the topic <code class="font-mono text-code-inline">data/{{ file() }}</code>.</p>
+        <p class="flex-1">Could not load {{ entry.topic.label }} ({{ levelLabel() }}).</p>
         <button type="button" (click)="content.reload()" class="h-9 px-space-md rounded-xl bg-primary text-on-primary text-headline-sm">Try again</button>
       </div>
     } @else if (content.hasValue()) {
@@ -120,22 +120,7 @@
                   <span class="px-space-xs py-0.5 rounded bg-surface-container-high text-primary font-mono text-code-inline">{{ sectionNumber(item.index) }}</span>
                   <h2 class="text-headline-md sm:text-headline-lg text-on-surface">{{ item.subsection.subtitle }}</h2>
                 </div>
-                <div class="flex items-center gap-space-sm">
-                  <span class="text-outline text-label-ui">{{ item.subsection.description }}</span>
-                  @let studied = progress.isStudied(key(item.subsection.id));
-                  <button
-                    type="button"
-                    (click)="progress.toggle(key(item.subsection.id))"
-                    [attr.aria-pressed]="studied"
-                    class="flex items-center gap-1 px-space-sm py-1 rounded-lg text-label-ui transition-colors"
-                    [class]="studied
-                      ? 'bg-secondary/15 text-secondary'
-                      : 'bg-surface-container-high text-on-surface-variant hover:text-on-surface hover:bg-surface-bright'"
-                  >
-                    <span class="material-symbols-outlined text-[16px]" aria-hidden="true">{{ studied ? 'check_circle' : 'radio_button_unchecked' }}</span>
-                    {{ studied ? 'Studied' : 'Mark as studied' }}
-                  </button>
-                </div>
+                <span class="text-outline text-label-ui">{{ item.subsection.description }}</span>
               </div>
 
               @let explanation = item.subsection.explanation;
@@ -190,6 +175,20 @@
               <button type="button" (click)="clearFilters()" class="h-9 px-space-md rounded-xl bg-surface-container-high text-on-surface text-headline-sm hover:bg-surface-bright">Clear filters</button>
             </div>
           }
+
+          @if (drills(); as d) {
+            <a [routerLink]="['/', entry.topic.slug, level(), 'drill']"
+               class="p-space-lg rounded-xl bg-surface-container-low shadow-md flex items-center gap-space-md hover:bg-surface-container transition-colors">
+              <span class="w-10 h-10 rounded-lg bg-surface-container-high flex items-center justify-center text-primary flex-shrink-0">
+                <span class="material-symbols-outlined" aria-hidden="true">bug_report</span>
+              </span>
+              <span class="flex-1 flex flex-col">
+                <span class="text-headline-sm sm:text-headline-md text-on-surface">Drill: {{ d.available }} available</span>
+                <span class="text-label-ui text-outline">Find the problems in code you have not seen{{ d.due ? ' · ' + d.due + ' due' : '' }}</span>
+              </span>
+              <span class="material-symbols-outlined text-primary" aria-hidden="true">arrow_forward</span>
+            </a>
+          }
         </div>
 
         <!-- On this page -->
@@ -206,13 +205,19 @@
               @for (item of sections(); track item.index) {
                 <button type="button" (click)="scrollTo(sectionId(item.index))" class="text-left px-space-sm py-1.5 rounded-lg text-on-surface-variant hover:text-on-surface hover:bg-surface-container transition-colors">
                   <span class="font-mono text-outline mr-1">{{ sectionNumber(item.index) }}</span>{{ item.subsection.subtitle }}
-                  @if (progress.isStudied(key(item.subsection.id))) {
-                    <span class="material-symbols-outlined text-[14px] text-secondary align-middle ml-1" aria-label="studied">check_circle</span>
-                  }
                 </button>
               }
             </nav>
           </div>
+          @if (drills(); as d) {
+            <a [routerLink]="['/', entry.topic.slug, level(), 'drill']" class="p-space-sm px-space-md rounded-lg bg-surface-container-low hover:bg-surface-container flex items-center justify-between transition-colors">
+              <span class="flex flex-col">
+                <span class="text-outline text-label-kbd font-mono uppercase">Drill</span>
+                <span class="text-headline-sm">{{ d.available }} available{{ d.due ? ' · ' + d.due + ' due' : '' }}</span>
+              </span>
+              <span class="material-symbols-outlined text-primary text-[20px]" aria-hidden="true">bug_report</span>
+            </a>
+          }
           @if (entry.next; as next) {
             <a [routerLink]="['/', next.slug]" class="p-space-sm px-space-md rounded-lg bg-surface-container-low hover:bg-surface-container flex items-center justify-between transition-colors">
               <span class="flex flex-col">

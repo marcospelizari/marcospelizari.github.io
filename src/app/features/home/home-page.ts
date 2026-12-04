@@ -1,63 +1,63 @@
 import { Component, computed, inject } from '@angular/core';
-import { HttpClient } from '@angular/common/http';
 import { rxResource } from '@angular/core/rxjs-interop';
+import { map } from 'rxjs';
 import { Title } from '@angular/platform-browser';
 import { RouterLink } from '@angular/router';
-import { forkJoin, map } from 'rxjs';
 import { SITE_CONFIG } from '../../core/config/site.config';
-import { LEVEL_LABELS, TOPIC_FILES, TOPIC_GROUPS } from '../../core/data/topics';
-import { StudyContent } from '../../core/models/study-content.model';
+import { LEVEL_LABELS, TOPIC_GROUPS } from '../../core/data/topics';
 import { Level } from '../../core/models/topic.model';
-import { ProgressService } from '../../core/services/progress.service';
-import { sectionKey } from '../../core/utils/content.utils';
+import { StudyRecord } from '../../core/services/study-record.service';
+import { ContentLoader } from '../../core/services/content-loader.service';
+import { drillKey } from '../../core/utils/drills';
 
-/** Home: real content totals, study progress and an overview of every topic. */
+/** Home: real content totals, review progress and an overview of every topic. */
 @Component({
   selector: 'app-home-page',
   imports: [RouterLink],
   templateUrl: './home-page.html',
 })
 export class HomePage {
-  private readonly http = inject(HttpClient);
-  private readonly progress = inject(ProgressService);
+  private readonly loader = inject(ContentLoader);
+  private readonly record = inject(StudyRecord);
   protected readonly groups = TOPIC_GROUPS;
   protected readonly levels = Object.entries(LEVEL_LABELS) as [Level, string][];
-  protected readonly studiedLastWeek = this.progress.studiedLastWeek;
+  protected readonly reviewedLastWeek = this.record.reviewedLastWeek;
 
-  /** All topic files at once (small JSONs), each with its section keys. */
+  /** Every topic level with the keys of its Drills and material counts. */
   protected readonly modules = rxResource({
     stream: () =>
-      forkJoin(
-        TOPIC_FILES.map((entry) =>
-          this.http.get<StudyContent>(`data/${entry.file}`).pipe(
-            map((content) => ({
-              ...entry,
-              keys: content.subsections.map((s) => sectionKey(entry.topic.slug, s.id)),
-              snippets: content.subsections.reduce((n, s) => n + (s.explanation.code ? 1 : 0) + (s.mistake ? 1 : 0), 0),
-              questions: content.subsections.filter((s) => s.explanation.interviewQuestion).length,
-            })),
-          ),
+      this.loader.all().pipe(
+        map((levels) =>
+          levels.map(({ content, ...entry }) => ({
+            ...entry,
+            keys: (content.drills ?? []).map((d) => drillKey(entry.topic.slug, d.id)),
+            snippets: content.subsections.reduce((n, s) => n + (s.explanation.code ? 1 : 0) + (s.mistake ? 1 : 0), 0),
+            questions: content.subsections.filter((s) => s.explanation.interviewQuestion).length,
+          })),
         ),
       ),
   });
 
-  /** Per module progress, recomputed whenever a section is (un)marked. */
+  /** Per module drill progress, recomputed whenever a drill is rated or retired. */
   private readonly moduleProgress = computed(() =>
-    (this.modules.hasValue() ? this.modules.value() : []).map((m) => ({
-      ...m,
-      total: m.keys.length,
-      studied: this.progress.countStudied(m.keys),
-    })),
+    (this.modules.hasValue() ? this.modules.value() : []).map((m) => {
+      const statuses = m.keys.map((key) => this.record.status(key));
+      return {
+        ...m,
+        total: statuses.filter((s) => s !== 'retired').length,
+        known: this.record.countKnown(m.keys),
+        due: statuses.filter((s) => s === 'due').length,
+      };
+    }),
   );
 
   protected readonly stats = computed(() => {
     const modules = this.moduleProgress();
     const sum = (pick: (m: (typeof modules)[number]) => number) => modules.reduce((acc, m) => acc + pick(m), 0);
     return {
-      modules: modules.length,
-      modulesDone: modules.filter((m) => m.total > 0 && m.studied === m.total).length,
-      sections: sum((m) => m.total),
-      sectionsStudied: sum((m) => m.studied),
+      drills: sum((m) => m.total),
+      known: sum((m) => m.known),
+      due: sum((m) => m.due),
       snippets: sum((m) => m.snippets),
       questions: sum((m) => m.questions),
     };
@@ -67,7 +67,7 @@ export class HomePage {
     inject(Title).setTitle(SITE_CONFIG.name);
   }
 
-  /** Progress of one topic level, e.g. { studied: 3, total: 10 }. */
+  /** Drill progress of one topic level, e.g. { known: 3, total: 10 }; total 0 when it has no drills. */
   protected levelProgress(slug: string, level: string) {
     return this.moduleProgress().find((m) => m.topic.slug === slug && m.level === level);
   }

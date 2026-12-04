@@ -4,18 +4,23 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { provideRouter } from '@angular/router';
 import { TOPIC_FILES } from '../../core/data/topics';
 import { StudyContent } from '../../core/models/study-content.model';
-import { ProgressService } from '../../core/services/progress.service';
-import { sectionKey } from '../../core/utils/content.utils';
+import { StudyRecord } from '../../core/services/study-record.service';
+import { drillKey } from '../../core/utils/drills';
 import { HomePage } from './home-page';
 
-/** Every file gets two sections: one with code + question, one without; ids are unique per file. */
+/** Every file gets two drills and three sections (two with a Common mistake); ids are unique per file. */
 function content(file: string): StudyContent {
   return {
     title: 'T',
     description: 'D',
     subsections: [
-      { id: `${file}-a`, subtitle: 'A', description: '', explanation: { text: 'x', code: 'git init', interviewQuestion: 'Q?' } },
-      { id: `${file}-b`, subtitle: 'B', description: '', explanation: { text: 'y' } },
+      { id: `${file}-a`, subtitle: 'A', description: '', explanation: { text: 'x', code: 'git init', interviewQuestion: 'Q?' }, mistake: { text: 'm', code: 'c' } },
+      { id: `${file}-b`, subtitle: 'B', description: '', explanation: { text: 'y' }, mistake: { text: 'm', code: 'c' } },
+      { id: `${file}-c`, subtitle: 'C', description: '', explanation: { text: 'z' } },
+    ],
+    drills: [
+      { id: `${file}-a`, code: 'x', findings: [] },
+      { id: `${file}-b`, code: 'y', findings: [] },
     ],
   };
 }
@@ -47,23 +52,32 @@ describe('HomePage', () => {
     expect(requests.length).toBe(files);
 
     const el: HTMLElement = fixture.nativeElement;
-    expect(card(el, 'Modules completed')).toContain(`0 / ${files}`);
-    expect(card(el, 'Sections studied')).toContain(`0 / ${files * 2}`);
-    expect(card(el, 'Study material')).toContain(`${files} snippets`);
+    expect(card(el, 'Due for review')).toContain('0 drills');
+    expect(card(el, 'Known')).toContain(`0 / ${files * 2}`);
+    expect(card(el, 'Study material')).toContain(`${files * 3} snippets`);
     expect(card(el, 'Study material')).toContain(`${files} interview questions`);
   });
 
-  it('updates progress when sections are marked as studied', async () => {
+  it('counts known, due and this week from the study record', async () => {
     const { fixture } = await render();
     const { topic, file } = TOPIC_FILES[0];
-    const progress = TestBed.inject(ProgressService);
-    progress.toggle(sectionKey(topic.slug, `${file}-a`));
-    progress.toggle(sectionKey(topic.slug, `${file}-b`));
+    const record = TestBed.inject(StudyRecord);
+    const weekAgo = new Date(Date.now() - 31 * 24 * 60 * 60 * 1000);
+    for (let i = 0; i < 4; i++) record.rate(drillKey(topic.slug, `${file}-a`), 'easy', weekAgo); // box 5, due again
+    record.rate(drillKey(topic.slug, `${file}-b`), 'hard');
     await fixture.whenStable();
 
     const el: HTMLElement = fixture.nativeElement;
-    expect(card(el, 'Modules completed')).toContain(`1 / ${TOPIC_FILES.length}`);
-    expect(card(el, 'Sections studied')).toContain('2 /');
-    expect(card(el, 'This week')).toContain('2 sections');
+    expect(card(el, 'Known')).toContain('1 /');
+    expect(card(el, 'Due for review')).toContain('1 drill');
+    expect(card(el, 'This week')).toContain('1 drill');
+  });
+
+  it('leaves retired drills out of the total', async () => {
+    const { fixture } = await render();
+    const { topic, file } = TOPIC_FILES[0];
+    TestBed.inject(StudyRecord).retire(drillKey(topic.slug, `${file}-a`));
+    await fixture.whenStable();
+    expect(card(fixture.nativeElement, 'Known')).toContain(`0 / ${TOPIC_FILES.length * 2 - 1}`);
   });
 });

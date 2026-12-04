@@ -2,7 +2,7 @@ import { TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideRouter } from '@angular/router';
-import { ProgressService } from '../../core/services/progress.service';
+import { StudyRecord } from '../../core/services/study-record.service';
 import { SearchService } from '../../core/services/search.service';
 import { StudyContent } from '../../core/models/study-content.model';
 import { TopicPage } from './topic-page';
@@ -92,6 +92,22 @@ describe('TopicPage', () => {
     expect(sections[0].id).toBe('secao-2');
   });
 
+  it('scrolls to the section named in the section query param, clearing the search', async () => {
+    const { fixture, http } = render('controle-versao', 'essencial');
+    fixture.componentRef.setInput('section', 'branch-and-merge');
+    TestBed.inject(SearchService).query.set('nada');
+    const scroll = vi.fn();
+    const original = Element.prototype.scrollIntoView; // jsdom has none
+    Element.prototype.scrollIntoView = scroll;
+    onTestFinished(() => void (Element.prototype.scrollIntoView = original));
+    http.expectOne('data/essencial/controle-versao.json').flush(content);
+    await fixture.whenStable();
+
+    expect(TestBed.inject(SearchService).query()).toBe('');
+    expect(scroll).toHaveBeenCalledTimes(1);
+    expect(scroll.mock.contexts[0]).toBe(fixture.nativeElement.querySelector('#secao-2'));
+  });
+
   it('shows not found for an unknown topic', async () => {
     const { fixture, http } = render('nao-existe', 'essencial');
     expect(fixture.nativeElement.textContent).toContain('Topic not found');
@@ -161,20 +177,34 @@ describe('TopicPage', () => {
     });
   });
 
-  it('marks a section as studied and shows it in "On This Page"', async () => {
+  it('shows the Common mistake card in full, with no review status', async () => {
     const { fixture, http } = render('controle-versao', 'essencial');
     http.expectOne('data/essencial/controle-versao.json').flush(content);
     await fixture.whenStable();
-    const el: HTMLElement = fixture.nativeElement;
 
-    const button = el.querySelector<HTMLButtonElement>('#secao-1 button[aria-pressed]')!;
-    expect(button.textContent).toContain('Mark as studied');
-    button.click();
+    const section: HTMLElement = fixture.nativeElement.querySelector('#secao-2');
+    expect(section.textContent).toContain('Commitar os marcadores de conflito.');
+    expect(section.textContent).not.toContain('Show answer');
+  });
+
+  it('links to the drills of the level, counting due and retired ones', async () => {
+    const { fixture, http } = render('controle-versao', 'essencial');
+    const record = TestBed.inject(StudyRecord);
+    record.rate('controle-versao/drills/d1', 'forgot', new Date(Date.now() - 2 * 24 * 60 * 60 * 1000));
+    record.retire('controle-versao/drills/d3');
+    const drill = (id: string) => ({ id, code: 'git push --force', findings: [] });
+    http.expectOne('data/essencial/controle-versao.json').flush({ ...content, drills: [drill('d1'), drill('d2'), drill('d3')] });
     await fixture.whenStable();
 
-    expect(button.getAttribute('aria-pressed')).toBe('true');
-    expect(button.textContent).toContain('Studied');
-    expect(el.querySelectorAll('nav[aria-label="On this page"] [aria-label="studied"]').length).toBe(1);
-    expect(TestBed.inject(ProgressService).isStudied('controle-versao/what-is-git')).toBe(true);
+    const link: HTMLAnchorElement = fixture.nativeElement.querySelector('a[href="/controle-versao/essencial/drill"]');
+    expect(link.textContent).toContain('Drill: 2 available');
+    expect(link.textContent).toContain('1 due');
+  });
+
+  it('has no drill link when the level has no drills', async () => {
+    const { fixture, http } = render('controle-versao', 'essencial');
+    http.expectOne('data/essencial/controle-versao.json').flush(content);
+    await fixture.whenStable();
+    expect(fixture.nativeElement.querySelector('a[href$="/drill"]')).toBeNull();
   });
 });

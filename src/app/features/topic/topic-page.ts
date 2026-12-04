@@ -1,15 +1,16 @@
-import { Component, computed, effect, inject, input, linkedSignal } from '@angular/core';
-import { httpResource } from '@angular/common/http';
+import { Component, Injector, afterNextRender, computed, effect, inject, input, linkedSignal, untracked } from '@angular/core';
 import { Title } from '@angular/platform-browser';
 import { RouterLink } from '@angular/router';
 import { CodeBlock } from './code-block/code-block';
 import { RichText } from './rich-text/rich-text';
 import { SearchService } from '../../core/services/search.service';
-import { Category, StudyContent } from '../../core/models/study-content.model';
+import { Category } from '../../core/models/study-content.model';
 import { CATEGORIES } from '../../core/data/categories';
 import { Level } from '../../core/models/topic.model';
-import { matchesQuery, sectionKey } from '../../core/utils/content.utils';
-import { ProgressService } from '../../core/services/progress.service';
+import { matchesQuery } from '../../core/utils/content.utils';
+import { drillKey } from '../../core/utils/drills';
+import { StudyRecord } from '../../core/services/study-record.service';
+import { ContentLoader } from '../../core/services/content-loader.service';
 import { SITE_CONFIG } from '../../core/config/site.config';
 import { LEVEL_LABELS, findTopic } from '../../core/data/topics';
 
@@ -22,19 +23,17 @@ export class TopicPage {
   /** Route params, bound via withComponentInputBinding. */
   readonly slug = input.required<string>();
   readonly level = input.required<string>();
+  /** Section id from the `section` query param (links from Drill findings): scrolled to once loaded. */
+  readonly section = input<string>();
 
   protected readonly search = inject(SearchService);
-  protected readonly progress = inject(ProgressService);
+  private readonly record = inject(StudyRecord);
   protected readonly levels = Object.entries(LEVEL_LABELS) as [Level, string][];
 
   protected readonly levelLabel = computed(() => LEVEL_LABELS[this.level() as Level]);
   protected readonly entry = computed(() => findTopic(this.slug()));
-  protected readonly file = computed(() => this.entry()?.topic.files[this.level() as Level]);
-
-  protected readonly content = httpResource<StudyContent>(() => {
-    const file = this.file();
-    return file ? `data/${file}` : undefined;
-  });
+  protected readonly hasLevel = computed(() => !!this.entry()?.topic.files[this.level() as Level]);
+  protected readonly content = inject(ContentLoader).level(() => ({ slug: this.slug(), level: this.level() }));
 
   /** Selected pill (null = all); back to "All" whenever the topic or level changes. */
   protected readonly category = linkedSignal<Category | null>(() => {
@@ -66,6 +65,14 @@ export class TopicPage {
       .filter(({ subsection }) => matchesQuery(subsection, query));
   });
 
+  /** Drills of this level not retired, and how many are due; undefined when the level has none. */
+  protected readonly drills = computed(() => {
+    const drills = this.content.hasValue() ? (this.content.value().drills ?? []) : [];
+    if (!drills.length) return undefined;
+    const statuses = drills.map((d) => this.record.status(drillKey(this.slug(), d.id)));
+    return { available: statuses.filter((s) => s !== 'retired').length, due: statuses.filter((s) => s === 'due').length };
+  });
+
   /** The resumo is an overview; hide it while the reader narrows the page down. */
   protected readonly showResumo = computed(
     () =>
@@ -81,15 +88,19 @@ export class TopicPage {
       const data = this.content.hasValue() ? this.content.value() : undefined;
       title.setTitle(data ? `${data.title} · ${SITE_CONFIG.name}` : SITE_CONFIG.name);
     });
+
+    const injector = inject(Injector);
+    effect(() => {
+      const index = this.subsections().findIndex((s) => s.id === this.section());
+      if (index < 0) return;
+      untracked(() => this.clearFilters()); // a filter could hide the target
+      afterNextRender(() => this.scrollTo(this.sectionId(index)), { injector });
+    });
   }
 
   protected clearFilters(): void {
     this.category.set(null);
     this.search.query.set('');
-  }
-
-  protected key(id: string): string {
-    return sectionKey(this.slug(), id);
   }
 
   protected sectionId(index: number): string {
