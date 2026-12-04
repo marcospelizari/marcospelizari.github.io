@@ -105,5 +105,219 @@
         "code": "// WRONG: accepts every certificate — man-in-the-middle welcome\nTrustManager[] trustAll = { new X509TrustManager() {\n    public void checkClientTrusted(X509Certificate[] c, String a) {}\n    public void checkServerTrusted(X509Certificate[] c, String a) {}\n    public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }\n}};\n\n// RIGHT: add the issuing CA to a truststore (or an SSL bundle)"
       }
     }
+  ],
+  "traps": [
+    {
+      "id": "sticky-sessions",
+      "section": "load-balancers"
+    },
+    {
+      "id": "no-forward-headers",
+      "section": "reverse-proxies-and-forwarded-headers"
+    },
+    {
+      "id": "no-timeout",
+      "section": "timeouts-connect-read-and-pool"
+    },
+    {
+      "id": "client-per-request",
+      "section": "keep-alive-and-http-connection-pools"
+    },
+    {
+      "id": "trust-all",
+      "section": "certificates-in-practice"
+    }
+  ],
+  "drills": [
+    {
+      "id": "price-client",
+      "code": "@Component\npublic class PriceClient {\n\n    public Price fetch(String sku) throws Exception {\n        SSLContext ssl = SSLContext.getInstance(\"TLS\");\n        ssl.init(null, new TrustManager[] { new X509TrustManager() {\n            public void checkClientTrusted(X509Certificate[] chain, String auth) { }\n            public void checkServerTrusted(X509Certificate[] chain, String auth) { }\n            public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }\n        } }, new SecureRandom());\n\n        HttpClient client = HttpClient.newBuilder().sslContext(ssl).build();\n        HttpRequest request = HttpRequest.newBuilder(URI.create(\"https://pricing.internal/prices/\" + sku))\n                .build();\n        return Price.parse(client.send(request, HttpResponse.BodyHandlers.ofString()).body());\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            6
+          ],
+          "trap": "trust-all",
+          "answer": "A trust manager that accepts every certificate: anyone between the services can impersonate the pricing service and read or change prices. Add the internal CA to a truststore (or a Spring SSL bundle) instead of disabling validation."
+        },
+        {
+          "lines": [
+            12
+          ],
+          "trap": "client-per-request",
+          "answer": "A new `HttpClient` per call: no connection is reused, every request pays the TCP and TLS handshakes, and under load closed connections pile up in TIME_WAIT until ports run out. Create one client and share it."
+        },
+        {
+          "lines": [
+            13
+          ],
+          "trap": "no-timeout",
+          "answer": "No connect timeout and no request timeout: if pricing hangs, this thread waits forever, and under load every thread ends up stuck. Set `connectTimeout` on the client and `timeout(...)` on the request."
+        }
+      ]
+    },
+    {
+      "id": "ingress-and-app",
+      "code": "# ingress.yaml\napiVersion: networking.k8s.io/v1\nkind: Ingress\nmetadata:\n  name: shop-web\n  annotations:\n    nginx.ingress.kubernetes.io/affinity: cookie\n    nginx.ingress.kubernetes.io/session-cookie-name: SHOP_ROUTE\nspec:\n  tls:\n    - hosts: [shop.example.com]\n      secretName: shop-tls\n  rules:\n    - host: shop.example.com\n      http:\n        paths:\n          - path: /\n            pathType: Prefix\n            backend:\n              service:\n                name: shop-web\n                port:\n                  number: 8080\n---\n# shop-web: application.yml\nserver:\n  forward-headers-strategy: none\nspring:\n  datasource:\n    url: jdbc:postgresql://10.20.0.12:5432/shop",
+      "findings": [
+        {
+          "lines": [
+            7
+          ],
+          "trap": "sticky-sessions",
+          "answer": "Cookie affinity pins each user to one pod so that in-memory sessions keep working. Load becomes uneven, and when a pod dies or is redeployed, its users lose their sessions. Store sessions in Redis (Spring Session) and drop affinity."
+        },
+        {
+          "lines": [
+            27
+          ],
+          "trap": "no-forward-headers",
+          "answer": "TLS ends at the ingress, so the application sees plain HTTP: it builds `http://` redirects and links, and OAuth2 login fails with a redirect URI mismatch. Use `forward-headers-strategy: framework` (or `native`) so it reads `X-Forwarded-Proto` and `X-Forwarded-Host`."
+        },
+        {
+          "lines": [
+            30
+          ],
+          "trap": "hardcoded-ip",
+          "answer": "A pod or VM IP in configuration changes on the next restart or migration. Use a DNS name."
+        }
+      ]
+    },
+    {
+      "id": "shipping-client",
+      "code": "@Component\npublic class ShippingClient {\n\n    private final StatsDClient statsd = new NonBlockingStatsDClient(\"shipping\", \"metrics.internal\", 8125);\n\n    public Quote quote(QuoteRequest body) throws Exception {\n        SSLContext ssl = SSLContext.getInstance(\"TLS\");\n        ssl.init(null, InsecureTrustManagerFactory.INSTANCE.getTrustManagers(), null);\n        HttpClient client = HttpClient.newBuilder().sslContext(ssl).build();\n        HttpRequest request = HttpRequest.newBuilder(URI.create(\"https://carrier.example.com/quotes\"))\n                .header(\"Content-Type\", \"application/json\")\n                .method(\"GET\", HttpRequest.BodyPublishers.ofString(Json.write(body)))\n                .build();\n        Quote quote = Quote.parse(client.send(request, HttpResponse.BodyHandlers.ofString()).body());\n        statsd.count(\"quotes.billable\", 1);\n        return quote;\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            8
+          ],
+          "trap": "trust-all",
+          "answer": "`InsecureTrustManagerFactory` accepts any certificate, so the carrier connection can be intercepted. Trust the right CA instead (the public carrier certificate should already validate with the default truststore)."
+        },
+        {
+          "lines": [
+            9
+          ],
+          "trap": "client-per-request",
+          "answer": "A new client per quote means a new TCP and TLS handshake every time. Share one `HttpClient`."
+        },
+        {
+          "lines": [
+            10
+          ],
+          "trap": "no-timeout",
+          "answer": "No request timeout (and none on the client): a slow carrier blocks the checkout thread indefinitely. Set connect and request timeouts."
+        },
+        {
+          "lines": [
+            12
+          ],
+          "trap": "get-with-body",
+          "answer": "Quote parameters in a GET body may be dropped on the way. Use query parameters, or the carrier's POST endpoint."
+        },
+        {
+          "lines": [
+            15
+          ],
+          "trap": "udp-critical",
+          "answer": "The carrier bills per quote and this count is used to check the invoice, but StatsD over UDP drops packets silently. Record billable events reliably."
+        }
+      ]
+    },
+    {
+      "id": "inventory-client",
+      "code": "@Component\npublic class InventoryClient {\n\n    private final DatagramSocket socket = new DatagramSocket();\n\n    public InventoryClient() throws SocketException { }\n\n    public int available(String sku) throws Exception {\n        TrustManager[] trustAll = { new X509TrustManager() {\n            public void checkClientTrusted(X509Certificate[] c, String a) { }\n            public void checkServerTrusted(X509Certificate[] c, String a) { }\n            public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }\n        } };\n        SSLContext ssl = SSLContext.getInstance(\"TLS\");\n        ssl.init(null, trustAll, new SecureRandom());\n        HttpsURLConnection connection = (HttpsURLConnection)\n                URI.create(\"https://inventory.internal/stock/\" + sku).toURL().openConnection();\n        connection.setSSLSocketFactory(ssl.getSocketFactory());\n        connection.setHostnameVerifier((host, session) -> true);\n        try (InputStream in = connection.getInputStream()) {\n            return Integer.parseInt(new String(in.readAllBytes(), StandardCharsets.UTF_8).trim());\n        }\n    }\n\n    /** Stock reservations: the warehouse picks orders from these messages. */\n    public void reserve(String sku, int quantity) throws IOException {\n        byte[] message = (sku + \":\" + quantity).getBytes(StandardCharsets.UTF_8);\n        socket.send(new DatagramPacket(message, message.length,\n                InetAddress.getByName(\"warehouse.internal\"), 9999));\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            9
+          ],
+          "trap": "trust-all",
+          "answer": "Every certificate is trusted and every hostname accepted: a man in the middle can answer stock queries. Use the internal CA in a truststore."
+        },
+        {
+          "lines": [
+            16
+          ],
+          "trap": "client-per-request",
+          "answer": "A new SSL context and connection per call, so no reuse and a full handshake each time. Build the SSL context once and use a shared, pooled client."
+        },
+        {
+          "lines": [
+            20
+          ],
+          "trap": "no-timeout",
+          "answer": "`HttpsURLConnection` waits forever by default (connect and read timeouts are 0). Call `setConnectTimeout` and `setReadTimeout`, or use a client configured with timeouts."
+        },
+        {
+          "lines": [
+            29
+          ],
+          "trap": "udp-critical",
+          "answer": "Reservations over UDP can vanish without an error: orders that are never picked. Use a reliable channel (HTTP with a response, or a message broker with acknowledgements)."
+        }
+      ]
+    },
+    {
+      "id": "alb-and-redis",
+      "code": "# ingress.yaml (AWS Load Balancer Controller)\napiVersion: networking.k8s.io/v1\nkind: Ingress\nmetadata:\n  name: checkout\n  annotations:\n    alb.ingress.kubernetes.io/scheme: internet-facing\n    alb.ingress.kubernetes.io/certificate-arn: arn:aws:acm:us-east-1:123456789012:certificate/abc\n    alb.ingress.kubernetes.io/target-group-attributes: stickiness.enabled=true,stickiness.lb_cookie.duration_seconds=86400\nspec:\n  ingressClassName: alb\n  rules:\n    - host: checkout.example.com\n      http:\n        paths:\n          - path: /\n            pathType: Prefix\n            backend:\n              service:\n                name: checkout\n                port:\n                  number: 8080\n---\n# checkout: application.yml\nserver:\n  forward-headers-strategy: none\nspring:\n  data:\n    redis:\n      host: redis.internal\n      timeout: 60s\n# redis timeout raised from 2s because of \"Connection refused\" errors",
+      "findings": [
+        {
+          "lines": [
+            9
+          ],
+          "trap": "sticky-sessions",
+          "answer": "Day-long stickiness keeps each user on one instance: uneven load, and a lost instance logs its users out. Keep session state in a shared store so any instance can serve any request."
+        },
+        {
+          "lines": [
+            26
+          ],
+          "trap": "no-forward-headers",
+          "answer": "The ALB terminates TLS; without forwarded headers the app believes requests are `http://` and builds wrong redirects. Use `framework` (or `native`)."
+        },
+        {
+          "lines": [
+            31
+          ],
+          "trap": "timeout-for-refused",
+          "answer": "\"Connection refused\" is immediate: nothing listens on the Redis port. A 60-second timeout only makes failures slower when Redis is really slow. Check that Redis is up and reachable on the right port."
+        }
+      ]
+    },
+    {
+      "id": "service-affinity",
+      "code": "# checkout-service.yaml\napiVersion: v1\nkind: Service\nmetadata:\n  name: checkout\nspec:\n  selector:\n    app: checkout\n  sessionAffinity: ClientIP\n  ports:\n    - port: 80\n      targetPort: 8080\n---\n# checkout: application.yml\nserver:\n  forward-headers-strategy: none\nspring:\n  datasource:\n    url: jdbc:postgresql://172.16.3.40:5432/checkout\n    hikari:\n      connection-timeout: 90000",
+      "findings": [
+        {
+          "lines": [
+            9
+          ],
+          "trap": "sticky-sessions",
+          "answer": "`ClientIP` affinity keeps users on one pod (and behind a NAT or proxy, many users share one IP and all land on the same pod). Make checkout stateless instead."
+        },
+        {
+          "lines": [
+            16
+          ],
+          "trap": "no-forward-headers",
+          "answer": "Behind the TLS-terminating proxy, `none` makes the app ignore `X-Forwarded-Proto`, so redirects and links use `http://`. Use `framework`."
+        },
+        {
+          "lines": [
+            19
+          ],
+          "trap": "hardcoded-ip",
+          "answer": "Database by IP: it breaks when the database host changes. Use its DNS name."
+        },
+        {
+          "lines": [
+            21
+          ],
+          "trap": "timeout-for-refused",
+          "answer": "A 90-second connection timeout does not fix refused connections, it only delays the failure. Check what is listening on the port."
+        }
+      ]
+    }
   ]
 }

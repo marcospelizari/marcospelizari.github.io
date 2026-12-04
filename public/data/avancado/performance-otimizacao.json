@@ -163,5 +163,190 @@
         "code": "WRONG: add an index + a cache + a bigger pool -> p99 improved... why?\n\nRIGHT: index -> measure -> cache -> measure -> pool -> measure"
       }
     }
+  ],
+  "traps": [
+    {
+      "id": "average-latency",
+      "section": "performance-fundamentals"
+    },
+    {
+      "id": "identity-batching",
+      "section": "query-optimization"
+    },
+    {
+      "id": "mutable-cached",
+      "section": "caching"
+    },
+    {
+      "id": "unbounded-async-queue",
+      "section": "asynchronous-work-and-parallel-i-o"
+    },
+    {
+      "id": "pool-total",
+      "section": "pools-threads-and-connections"
+    },
+    {
+      "id": "jmh-dead-code",
+      "section": "benchmarks-with-jmh"
+    }
+  ],
+  "drills": [
+    {
+      "id": "bulk-import",
+      "code": "/** Runs on 12 pods. PostgreSQL is configured with max_connections = 200. */\n@Configuration\npublic class ImportConfig {\n\n    @Bean\n    public DataSource dataSource(DataSourceProperties properties) {\n        HikariDataSource dataSource = properties.initializeDataSourceBuilder().type(HikariDataSource.class).build();\n        dataSource.setMaximumPoolSize(40);\n        return dataSource;\n    }\n\n    @Bean\n    public ThreadPoolTaskExecutor importExecutor() {\n        ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();\n        executor.setCorePoolSize(8);\n        executor.setMaxPoolSize(16);\n        executor.initialize();\n        return executor;\n    }\n}\n\n@Entity\npublic class PriceRow {\n\n    @Id\n    @GeneratedValue(strategy = GenerationType.IDENTITY)\n    private Long id;\n\n    private String sku;\n    private BigDecimal price;\n}\n\n@Service\npublic class PriceListService {\n\n    private final PriceRowRepository rows;\n\n    public PriceListService(PriceRowRepository rows) {\n        this.rows = rows;\n    }\n\n    @Transactional\n    public void importAll(List<PriceRow> parsed) {\n        rows.saveAll(parsed);\n    }\n\n    @Cacheable(\"price-lists\")\n    public List<PriceRow> currentList(String supplier) {\n        return new ArrayList<>(rows.findBySupplier(supplier));\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            8
+          ],
+          "trap": "pool-total",
+          "answer": "40 connections per pod on 12 pods is 480, but PostgreSQL accepts 200: when the service scales out, new connections fail with \"too many clients\". Size the pool for the total: 12 × 12 = 144 leaves room for admin tools and other services."
+        },
+        {
+          "lines": [
+            16
+          ],
+          "trap": "unbounded-async-queue",
+          "answer": "`ThreadPoolTaskExecutor` queues without limit by default (`queueCapacity` is `Integer.MAX_VALUE`), so `maxPoolSize` is never reached: under overload tasks pile up in memory, latency grows without limit and the instance can run out of memory. Set `setQueueCapacity(...)` and a rejection policy."
+        },
+        {
+          "lines": [
+            26
+          ],
+          "trap": "identity-batching",
+          "answer": "With `IDENTITY`, Hibernate must insert each row at once to learn its id, so `hibernate.jdbc.batch_size` is silently ignored and a 100,000-row import makes 100,000 round trips. Use a sequence (`GenerationType.SEQUENCE` with an `allocationSize`)."
+        },
+        {
+          "lines": [
+            49
+          ],
+          "trap": "mutable-cached",
+          "answer": "The cache stores this `ArrayList` and returns the same instance to every caller: one caller that sorts or filters it changes it for everyone. Cache an immutable list (`List.copyOf(...)` or `.toList()`)."
+        }
+      ]
+    },
+    {
+      "id": "service-config",
+      "code": "# catalog-service: application.yml\nspring:\n  datasource:\n    hikari:\n      maximum-pool-size: 50\n  task:\n    execution:\n      pool:\n        core-size: 8\n        max-size: 32\n---\n# catalog-service: deployment.yaml (excerpt)\nspec:\n  replicas: 6\n---\n# catalog database: postgresql.conf (excerpt)\nmax_connections: 100\n---\n# prometheus: alerts.yml\ngroups:\n  - name: catalog\n    rules:\n      - alert: CatalogSlow\n        expr: >\n          sum(rate(http_server_requests_seconds_sum{app=\"catalog\"}[5m]))\n          / sum(rate(http_server_requests_seconds_count{app=\"catalog\"}[5m])) > 0.5\n        for: 10m",
+      "findings": [
+        {
+          "lines": [
+            5
+          ],
+          "trap": "pool-total",
+          "answer": "50 connections × 6 replicas = 300 against `max_connections = 100`: the database refuses connections as soon as traffic spreads over the pods. Divide the database's limit across instances (for example 6 × 12 = 72)."
+        },
+        {
+          "lines": [
+            9
+          ],
+          "trap": "unbounded-async-queue",
+          "answer": "No `queue-capacity`: Spring's default queue is unbounded, so `max-size: 32` never takes effect and overload turns into an ever-growing queue in memory. Set a `queue-capacity` and decide what happens when it is full."
+        },
+        {
+          "lines": [
+            26
+          ],
+          "trap": "average-latency",
+          "answer": "The alert fires on the average: 95% fast requests hide 5% that take four seconds. Alert on a percentile (`histogram_quantile(0.99, ...)` over the `_bucket` series, with percentile histograms enabled)."
+        }
+      ]
+    },
+    {
+      "id": "load-test-report",
+      "code": "@State(Scope.Benchmark)\npublic class SlugBenchmark {\n\n    private List<String> titles;\n\n    @Setup\n    public void setup() {\n        titles = IntStream.range(0, 1_000).mapToObj(i -> \"Product title number \" + i).toList();\n    }\n\n    @Benchmark\n    public void slugify() {\n        for (String title : titles) {\n            Slugs.of(title);\n        }\n    }\n}\n\npublic class LoadTestVerdict {\n\n    /** Release gate: fails the pipeline when checkout latency is not good enough. */\n    public static boolean passes(List<Duration> samples) {\n        double meanMillis = samples.stream()\n                .mapToLong(Duration::toMillis)\n                .average()\n                .orElseThrow();\n        return meanMillis < 300;\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            12,
+            14
+          ],
+          "trap": "jmh-dead-code",
+          "answer": "The result of `Slugs.of` is never used, so the JIT may remove the call and the benchmark measures an empty loop. Return the value or pass it to a `Blackhole` (`@Benchmark public void slugify(Blackhole bh) { ... bh.consume(Slugs.of(title)); }`)."
+        },
+        {
+          "lines": [
+            25
+          ],
+          "trap": "average-latency",
+          "answer": "The release gate uses the mean: a build where 1 in 50 checkouts takes 5 seconds still passes. Gate on p95 or p99 (sort the samples and take the percentile)."
+        }
+      ]
+    },
+    {
+      "id": "catalog-search",
+      "code": "/** Runs on 10 pods. PostgreSQL max_connections = 150. */\n@Configuration\npublic class CatalogDataConfig {\n\n    @Bean\n    @ConfigurationProperties(\"spring.datasource.hikari\")\n    public HikariConfig hikariConfig() {\n        HikariConfig config = new HikariConfig();\n        config.setMaximumPoolSize(30);\n        return config;\n    }\n}\n\n@Entity\npublic class SearchHit {\n\n    @Id\n    @GeneratedValue(strategy = GenerationType.IDENTITY)\n    private Long id;\n\n    private String term;\n    private Instant searchedAt;\n}\n\n@Service\npublic class CategoryService {\n\n    private final CategoryRepository categories;\n\n    public CategoryService(CategoryRepository categories) {\n        this.categories = categories;\n    }\n\n    @Cacheable(\"category-tree\")\n    public Map<String, List<String>> tree() {\n        Map<String, List<String>> tree = new HashMap<>();\n        for (Category category : categories.findAll()) {\n            tree.computeIfAbsent(category.parent(), p -> new ArrayList<>()).add(category.name());\n        }\n        return tree;\n    }\n}\n\n@State(Scope.Benchmark)\npublic class SearchBenchmark {\n\n    private CatalogIndex index;\n\n    @Setup\n    public void setup() {\n        index = CatalogIndex.load(Path.of(\"catalog-sample.json\"));\n    }\n\n    @Benchmark\n    public void search() {\n        index.search(\"blue running shoes\");\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            9
+          ],
+          "trap": "pool-total",
+          "answer": "30 × 10 pods = 300 connections for a database that accepts 150. Size the pool across all instances (about 12 each here)."
+        },
+        {
+          "lines": [
+            18
+          ],
+          "trap": "identity-batching",
+          "answer": "Search hits are written in bulk, but `IDENTITY` disables JDBC insert batching. Use a sequence-based id."
+        },
+        {
+          "lines": [
+            36
+          ],
+          "trap": "mutable-cached",
+          "answer": "A mutable `HashMap` of mutable lists is cached and shared: any caller that adds to it changes the tree for everyone. Build it with immutable copies (`Map.copyOf`, `List.copyOf`)."
+        },
+        {
+          "lines": [
+            56
+          ],
+          "trap": "jmh-dead-code",
+          "answer": "The search result is discarded, so the JIT can drop the work. Return it from the benchmark method."
+        }
+      ]
+    },
+    {
+      "id": "report-service",
+      "code": "@Service\npublic class ReportService {\n\n    private final ExecutorService executor = Executors.newFixedThreadPool(8);\n    private final ReportRowRepository rows;\n    private final Timer latency;\n\n    public ReportService(ReportRowRepository rows, MeterRegistry registry) {\n        this.rows = rows;\n        this.latency = Timer.builder(\"report.generation\").register(registry);\n    }\n\n    public Future<Report> generate(ReportRequest request) {\n        return executor.submit(() -> latency.record(() -> build(request)));\n    }\n\n    @Transactional\n    public void store(List<ReportRow> generated) {\n        rows.saveAll(generated);\n    }\n\n    @Cacheable(\"report-templates\")\n    public StringBuilder template(String name) {\n        return new StringBuilder(Templates.load(name));\n    }\n\n    public Health health() {\n        return latency.mean(TimeUnit.MILLISECONDS) > 2_000\n                ? Health.down().build()\n                : Health.up().build();\n    }\n\n    private Report build(ReportRequest request) { /* ... */ return null; }\n}\n\n@Entity\npublic class ReportRow {\n\n    @Id\n    @GeneratedValue(strategy = GenerationType.IDENTITY)\n    private Long id;\n\n    private String reportId;\n    private String line;\n}\n\n@State(Scope.Benchmark)\npublic class ReportBenchmark {\n\n    @Benchmark\n    public void renderTotals() {\n        ReportFormat.totals(Fixtures.sampleReport());\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            4
+          ],
+          "trap": "unbounded-async-queue",
+          "answer": "`newFixedThreadPool` uses an unbounded `LinkedBlockingQueue`: when reports arrive faster than 8 threads can build them, requests pile up in memory with no limit. Use a `ThreadPoolExecutor` with a bounded queue and a rejection policy (or a managed Spring executor with `queueCapacity`)."
+        },
+        {
+          "lines": [
+            23
+          ],
+          "trap": "mutable-cached",
+          "answer": "A cached `StringBuilder` is shared by every caller; appending to the template changes it for everyone (and `StringBuilder` is not thread-safe). Cache the immutable `String`."
+        },
+        {
+          "lines": [
+            28
+          ],
+          "trap": "average-latency",
+          "answer": "Health based on the mean hides slow outliers (and `mean` is over the whole life of the timer). Watch a percentile over a recent window; also note that failing the health check on slowness can make the platform restart a busy instance."
+        },
+        {
+          "lines": [
+            40
+          ],
+          "trap": "identity-batching",
+          "answer": "`IDENTITY` turns off insert batching, so storing thousands of rows is one round trip each. Use a sequence."
+        },
+        {
+          "lines": [
+            52
+          ],
+          "trap": "jmh-dead-code",
+          "answer": "The formatted totals are thrown away, so the JIT may eliminate the call. Return the result."
+        }
+      ]
+    }
   ]
 }

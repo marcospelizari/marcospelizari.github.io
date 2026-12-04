@@ -160,5 +160,194 @@
         "code": "# WRONG: any code change re-downloads every dependency\nCOPY . .\nRUN mvn -q package\n\n# RIGHT: dependencies first (they change rarely), code last\nCOPY pom.xml .\nRUN mvn -q dependency:go-offline\nCOPY src src\nRUN mvn -q -DskipTests package"
       }
     }
+  ],
+  "traps": [
+    {
+      "id": "manual-container-fix",
+      "section": "what-is-docker"
+    },
+    {
+      "id": "latest-tag",
+      "section": "images-and-containers"
+    },
+    {
+      "id": "localhost-in-compose",
+      "section": "docker-compose"
+    },
+    {
+      "id": "down-v",
+      "section": "volumes-and-networks"
+    },
+    {
+      "id": "bind-localhost",
+      "section": "essential-docker-commands"
+    },
+    {
+      "id": "deps-cache-order",
+      "section": "dockerfile-best-practices"
+    }
+  ],
+  "drills": [
+    {
+      "id": "api-dockerfile",
+      "code": "FROM maven:latest AS build\nWORKDIR /src\nCOPY . .\nRUN mvn -q -DskipTests package\n\nFROM eclipse-temurin:21-jre\nWORKDIR /app\nCOPY --from=build /src/target/orders-api.jar app.jar\nENV SERVER_ADDRESS=127.0.0.1\nEXPOSE 8080\nUSER 1000\nENTRYPOINT [\"java\", \"-jar\", \"app.jar\"]",
+      "findings": [
+        {
+          "lines": [
+            1
+          ],
+          "trap": "latest-tag",
+          "answer": "`maven:latest` moves: next month's build uses a different Maven and JDK, and you cannot tell which one built a given image. Pin a version (`maven:3.9-eclipse-temurin-21`)."
+        },
+        {
+          "lines": [
+            3
+          ],
+          "trap": "deps-cache-order",
+          "answer": "Copying all the source before building means any code change invalidates the cache, so every build downloads all dependencies again. Copy `pom.xml`, run `mvn dependency:go-offline`, then copy `src`."
+        },
+        {
+          "lines": [
+            9
+          ],
+          "trap": "bind-localhost",
+          "answer": "With `server.address` set to `127.0.0.1`, the app listens only inside the container: the published port connects to nothing (\"connection reset\"). Listen on all interfaces (leave the default `0.0.0.0`)."
+        }
+      ]
+    },
+    {
+      "id": "compose-local",
+      "code": "services:\n  api:\n    image: shop/orders-api:latest\n    ports:\n      - \"8080:8080\"\n    environment:\n      SPRING_DATASOURCE_URL: jdbc:postgresql://localhost:5432/shop\n      SERVER_ADDRESS: 127.0.0.1\n    depends_on:\n      - db\n  db:\n    image: postgres:16\n    environment:\n      POSTGRES_DB: shop\n      POSTGRES_PASSWORD: local-only\n    volumes:\n      - db-data:/var/lib/postgresql/data\n\nvolumes:\n  db-data:",
+      "findings": [
+        {
+          "lines": [
+            3
+          ],
+          "trap": "latest-tag",
+          "answer": "`latest` changes under you: two developers running this file get different versions, and nobody knows which one. Use a version tag (`shop/orders-api:1.8.0`)."
+        },
+        {
+          "lines": [
+            7
+          ],
+          "trap": "localhost-in-compose",
+          "answer": "Inside the `api` container, `localhost` is the container itself, so the connection is refused. Use the service name: `jdbc:postgresql://db:5432/shop`."
+        },
+        {
+          "lines": [
+            8
+          ],
+          "trap": "bind-localhost",
+          "answer": "The app listens on the container's loopback, which the published port cannot reach. Do not set `SERVER_ADDRESS` (or set `0.0.0.0`)."
+        }
+      ]
+    },
+    {
+      "id": "local-ops",
+      "code": "docker compose down -v\ndocker compose up -d\ndocker exec -it shop-api sh -c \"sed -i 's/maximum-pool-size: 10/maximum-pool-size: 30/' /app/config/application.yml\"\ndocker restart shop-api\ndocker run -d --name reports shop/reports:latest",
+      "findings": [
+        {
+          "lines": [
+            1
+          ],
+          "trap": "down-v",
+          "answer": "`-v` also deletes the named volumes: the local database and everything in it are gone. Plain `docker compose down` removes the containers and keeps the data."
+        },
+        {
+          "lines": [
+            3
+          ],
+          "trap": "manual-container-fix",
+          "answer": "Editing a file inside the running container works until the container is recreated, then the change is gone, and nobody else has it. Change the configuration in the repository (or an environment variable) and recreate the container."
+        },
+        {
+          "lines": [
+            5
+          ],
+          "trap": "latest-tag",
+          "answer": "`latest` gives whatever was pushed last. Run a specific version so you know what is running and can go back to it."
+        }
+      ]
+    },
+    {
+      "id": "payments-dockerfile",
+      "code": "FROM eclipse-temurin:21-jdk AS build\nWORKDIR /src\nCOPY . .\nRUN ./mvnw -q -DskipTests package\n\nFROM eclipse-temurin:21-jre\nWORKDIR /app\nCOPY --from=build /src/target/payments-api.jar app.jar\nEXPOSE 8080\nUSER 1000\nENTRYPOINT [\"java\", \"-Dserver.address=localhost\", \"-jar\", \"app.jar\"]",
+      "findings": [
+        {
+          "lines": [
+            3
+          ],
+          "trap": "deps-cache-order",
+          "answer": "Everything is copied before the build, so changing one line of code re-downloads every dependency. Copy the wrapper and `pom.xml` first, resolve dependencies, then copy `src`."
+        },
+        {
+          "lines": [
+            11
+          ],
+          "trap": "bind-localhost",
+          "answer": "`server.address=localhost` makes the app unreachable from outside the container, even with the port published. Remove it."
+        }
+      ]
+    },
+    {
+      "id": "compose-with-cache",
+      "code": "services:\n  catalog:\n    image: shop/catalog:2.1.0\n    environment:\n      SPRING_DATA_REDIS_HOST: localhost\n      SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/catalog\n    depends_on:\n      - redis\n      - db\n  redis:\n    image: redis:latest\n  db:\n    image: postgres:16\n    environment:\n      POSTGRES_DB: catalog\n      POSTGRES_PASSWORD: local-only",
+      "findings": [
+        {
+          "lines": [
+            5
+          ],
+          "trap": "localhost-in-compose",
+          "answer": "Redis runs in its own container; `localhost` inside `catalog` is `catalog` itself. Use `redis` as the host name."
+        },
+        {
+          "lines": [
+            11
+          ],
+          "trap": "latest-tag",
+          "answer": "`redis:latest` can jump a major version on the next pull. Pin it (`redis:7.4`)."
+        }
+      ]
+    },
+    {
+      "id": "catalog-dockerfile",
+      "code": "FROM gradle:jdk21 AS build\nWORKDIR /src\nCOPY . .\nRUN gradle --no-daemon -q bootJar\n\nFROM eclipse-temurin:latest\nWORKDIR /app\nCOPY --from=build /src/build/libs/catalog.jar app.jar\nUSER 1000\nENTRYPOINT [\"java\", \"-jar\", \"app.jar\"]",
+      "findings": [
+        {
+          "lines": [
+            3
+          ],
+          "trap": "deps-cache-order",
+          "answer": "The whole project is copied before the build, so editing one class invalidates the cache and Gradle downloads every dependency again. Copy the build files (`settings.gradle`, `build.gradle`, the wrapper) first, resolve dependencies, then copy `src`."
+        },
+        {
+          "lines": [
+            6
+          ],
+          "trap": "latest-tag",
+          "answer": "The runtime image is `latest`: a rebuild can silently move to a new Java major. Pin `eclipse-temurin:21-jre`."
+        }
+      ]
+    },
+    {
+      "id": "reset-local",
+      "code": "# the local database has odd test data; start clean, keep the app config\ndocker compose down -v\ndocker compose up -d\ndocker exec -it shop-db psql -U shop -c \"ALTER SYSTEM SET max_connections = 300\"\ndocker restart shop-db",
+      "findings": [
+        {
+          "lines": [
+            2
+          ],
+          "trap": "down-v",
+          "answer": "`-v` deletes every named volume of the project, not only the test data: other databases, the Kafka data and the uploads volume go with it. Remove the specific data (or the one volume) you mean to reset."
+        },
+        {
+          "lines": [
+            4
+          ],
+          "trap": "manual-container-fix",
+          "answer": "A setting changed by hand inside the container is not in the repository: a teammate never gets it, and the next `down -v` or new machine loses it. Put it in the Compose file (`command: postgres -c max_connections=300`)."
+        }
+      ]
+    }
   ]
 }

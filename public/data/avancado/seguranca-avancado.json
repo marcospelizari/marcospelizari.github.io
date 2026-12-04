@@ -127,5 +127,223 @@
         "code": "// The PR adds this — it looks fine:\n@GetMapping(\"/public/reports/export\")\npublic byte[] exportAllCustomers() { ... }\n\n// ...but SecurityConfig, unchanged and outside the diff, says:\n.requestMatchers(\"/public/**\").permitAll()\n// -> every customer's data, downloadable without login"
       }
     }
+  ],
+  "traps": [
+    {
+      "id": "suppression-no-expiry",
+      "section": "cve-triage"
+    },
+    {
+      "id": "convergence-at-once",
+      "section": "build-rules-with-maven-enforcer"
+    },
+    {
+      "id": "bulk-sast-suppress",
+      "section": "static-application-security-testing-sast"
+    },
+    {
+      "id": "enumeration-messages",
+      "section": "errors-without-information-leaks"
+    },
+    {
+      "id": "public-path-diff",
+      "section": "security-focused-code-review"
+    }
+  ],
+  "drills": [
+    {
+      "id": "login-pull-request",
+      "code": "public record LoginRequest(String email, String password) { }\n\n@Service\npublic class AuthService {\n\n    private static final Logger log = LoggerFactory.getLogger(AuthService.class);\n\n    private final UserRepository users;\n    private final PasswordEncoder encoder;\n    private final TokenService tokens;\n\n    public AuthService(UserRepository users, PasswordEncoder encoder, TokenService tokens) {\n        this.users = users;\n        this.encoder = encoder;\n        this.tokens = tokens;\n    }\n\n    public Token login(LoginRequest request) {\n        User user = users.findByEmail(request.email())\n                .orElseThrow(() -> new AuthException(\"No account with this email\"));\n        if (!encoder.matches(request.password(), user.getPasswordHash())) {\n            log.warn(\"Failed login {}\", request);\n            throw new AuthException(\"Wrong password\");\n        }\n        return tokens.issue(user);\n    }\n}\n\n// SecurityConfig.java: not changed by this pull request\n@Bean\nSecurityFilterChain api(HttpSecurity http) throws Exception {\n    return http\n            .authorizeHttpRequests(auth -> auth\n                    .requestMatchers(\"/auth/**\").permitAll()\n                    .anyRequest().authenticated())\n            .oauth2ResourceServer(oauth -> oauth.jwt(Customizer.withDefaults()))\n            .build();\n}\n\n// AuthController.java: added by this pull request\n@GetMapping(\"/auth/sessions\")\npublic List<SessionView> activeSessions() {\n    return sessions.findAllActive();\n}",
+      "findings": [
+        {
+          "lines": [
+            20,
+            23
+          ],
+          "trap": "enumeration-messages",
+          "answer": "Different messages for \"no account\" and \"wrong password\" tell an attacker which emails are registered, so they can focus on those. Answer the same `401 Invalid email or password` in both cases (and take similar time, for example by checking a dummy hash)."
+        },
+        {
+          "lines": [
+            22
+          ],
+          "trap": "record-logs-password",
+          "answer": "The failed-login log prints the record, password included, and failed logins often contain a real password with a typo. Log the email only."
+        },
+        {
+          "lines": [
+            34,
+            41
+          ],
+          "trap": "public-path-diff",
+          "answer": "The new endpoint looks fine in the diff, but it sits under `/auth/**`, which an unchanged file opens to everyone: every active session is listed without login. Review new paths against the security configuration, and move the endpoint (for example `/admin/sessions`, with a role)."
+        }
+      ]
+    },
+    {
+      "id": "report-export",
+      "code": "// SecurityConfig.java: not changed by this pull request\n.requestMatchers(\"/public/**\").permitAll()\n\n// ReportController.java: added by this pull request\n@RestController\n@SuppressFBWarnings\npublic class ReportController {\n\n    private final EntityManager em;\n    private final SubscriberRepository subscribers;\n\n    public ReportController(EntityManager em, SubscriberRepository subscribers) {\n        this.em = em;\n        this.subscribers = subscribers;\n    }\n\n    @GetMapping(\"/public/reports/customers.csv\")\n    public String customersCsv(@RequestParam String namePrefix) {\n        List<Customer> customers = em.createQuery(\n                \"SELECT c FROM Customer c WHERE c.name LIKE '\" + namePrefix + \"%'\", Customer.class)\n                .getResultList();\n        return customers.stream()\n                .map(c -> c.getName() + \",\" + c.getEmail() + \",\" + c.getPhone())\n                .collect(Collectors.joining(\"\\n\"));\n    }\n\n    @PostMapping(\"/public/newsletter\")\n    public ResponseEntity<String> subscribe(@RequestParam String email) {\n        if (subscribers.existsByEmail(email)) {\n            return ResponseEntity.status(HttpStatus.CONFLICT).body(\"This email already has an account\");\n        }\n        subscribers.add(email);\n        return ResponseEntity.ok(\"Subscribed\");\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            2,
+            17
+          ],
+          "trap": "public-path-diff",
+          "answer": "A customer export (names, emails, phones) placed under `/public/**`, which the unchanged security config opens to everyone. Put it behind authentication and a role."
+        },
+        {
+          "lines": [
+            6
+          ],
+          "trap": "bulk-sast-suppress",
+          "answer": "`@SuppressFBWarnings` with no value silences every SpotBugs finding in the class, including the injection on the next lines and anything added later. Suppress one finding at a time, with `value` and a `justification`, or fix it."
+        },
+        {
+          "lines": [
+            20
+          ],
+          "trap": "like-concatenation",
+          "answer": "The prefix is concatenated into JPQL. Use `LIKE :prefix` with the value `namePrefix + \"%\"`."
+        },
+        {
+          "lines": [
+            30
+          ],
+          "trap": "enumeration-messages",
+          "answer": "Telling a stranger that an email \"already has an account\" lets anyone test which emails are customers. Answer the same way in both cases (\"Check your inbox to confirm\") and handle the duplicate quietly."
+        }
+      ]
+    },
+    {
+      "id": "account-endpoints",
+      "code": "// SecurityConfig.java: not changed by this pull request\n.requestMatchers(\"/account/**\").permitAll()\n\n// AccountController.java\n@RestController\n@RequestMapping(\"/account\")\npublic class AccountController {\n\n    private final UserRepository users;\n    private final PasswordResetService resets;\n\n    public AccountController(UserRepository users, PasswordResetService resets) {\n        this.users = users;\n        this.resets = resets;\n    }\n\n    @PostMapping(\"/password-reset\")\n    public ResponseEntity<String> requestReset(@RequestParam String email) {\n        Optional<User> user = users.findByEmail(email);\n        if (user.isEmpty()) {\n            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(\"No account for \" + email);\n        }\n        resets.sendLink(user.get());\n        return ResponseEntity.ok(\"Reset link sent\");\n    }\n\n    @PutMapping(\"/{id}/display-name\")\n    public ResponseEntity<Void> rename(@PathVariable Long id, @RequestBody String displayName) {\n        String lower = displayName.toLowerCase();\n        if (lower.contains(\"<script\") || lower.contains(\"onload\")) {\n            return ResponseEntity.badRequest().build();\n        }\n        users.rename(id, displayName);\n        return ResponseEntity.noContent().build();\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            2,
+            27
+          ],
+          "trap": "public-path-diff",
+          "answer": "`/account/**` is public so that password reset works, and the new rename endpoint landed under it: anyone can rename any user by id. Protect it and check that the id belongs to the logged-in user."
+        },
+        {
+          "lines": [
+            21
+          ],
+          "trap": "enumeration-messages",
+          "answer": "A 404 with \"No account for...\" confirms which emails are registered. Always answer `200 If the email exists, a link was sent`."
+        },
+        {
+          "lines": [
+            30
+          ],
+          "trap": "denylist-validation",
+          "answer": "Blocking two strings stops only the textbook payloads (`<svg onerror=...>` passes). Define valid display names with an allowlist (letters, digits, spaces, a length limit) and encode the name wherever it is shown."
+        }
+      ]
+    },
+    {
+      "id": "build-rules-and-suppressions",
+      "code": "<!-- pom.xml: rules added in this pull request to a 40-module project that had none -->\n<plugin>\n  <groupId>org.apache.maven.plugins</groupId>\n  <artifactId>maven-enforcer-plugin</artifactId>\n  <version>3.5.0</version>\n  <executions>\n    <execution>\n      <id>enforce</id>\n      <goals>\n        <goal>enforce</goal>\n      </goals>\n      <configuration>\n        <rules>\n          <dependencyConvergence/>\n        </rules>\n      </configuration>\n    </execution>\n  </executions>\n</plugin>\n\n<dependency>\n  <groupId>org.springframework.boot</groupId>\n  <artifactId>spring-boot-starter</artifactId>\n  <exclusions>\n    <exclusion>\n      <groupId>org.yaml</groupId>\n      <artifactId>snakeyaml</artifactId>\n    </exclusion>\n  </exclusions>\n</dependency>\n\n<!-- dependency-check-suppressions.xml -->\n<suppressions xmlns=\"https://jeremylong.github.io/DependencyCheck/dependency-suppression.1.3.xsd\">\n  <suppress>\n    <cve>CVE-2024-38820</cve>\n  </suppress>\n</suppressions>",
+      "findings": [
+        {
+          "lines": [
+            14
+          ],
+          "trap": "convergence-at-once",
+          "answer": "`dependencyConvergence` on a large project that never had rules reports dozens of conflicts at once: the build goes red for everyone and the rule gets removed. Start with `requireUpperBoundDeps` and `bannedDependencies`, pin conflicting versions in `dependencyManagement`, then add convergence."
+        },
+        {
+          "lines": [
+            25
+          ],
+          "trap": "exclusion-breaks",
+          "answer": "Removing SnakeYAML hides the CVE, but Spring Boot uses it to read YAML configuration: `NoClassDefFoundError` at startup. Upgrade to a fixed version instead."
+        },
+        {
+          "lines": [
+            34
+          ],
+          "trap": "suppression-no-expiry",
+          "answer": "A suppression with no reason and no expiry becomes a permanent blind spot: if the code later starts using the vulnerable function, the alert never returns. Add `<notes>` (why it is not exploitable, where it was reviewed) and `until=\"...\"` so it is reviewed again."
+        }
+      ]
+    },
+    {
+      "id": "spotbugs-and-dependency-check",
+      "code": "<!-- spotbugs-exclude.xml -->\n<FindBugsFilter>\n  <Match>\n    <Package name=\"~com\\.shop\\..*\"/>\n  </Match>\n</FindBugsFilter>\n\n<!-- dependency-check-suppressions.xml -->\n<suppressions xmlns=\"https://jeremylong.github.io/DependencyCheck/dependency-suppression.1.3.xsd\">\n  <suppress>\n    <packageUrl regex=\"true\">^pkg:maven/org\\.yaml/snakeyaml@.*$</packageUrl>\n    <vulnerabilityName regex=\"true\">.*</vulnerabilityName>\n  </suppress>\n</suppressions>\n\n<!-- pom.xml: added in the same pull request, to a five-year-old project -->\n<rules>\n  <dependencyConvergence/>\n</rules>",
+      "findings": [
+        {
+          "lines": [
+            4
+          ],
+          "trap": "bulk-sast-suppress",
+          "answer": "Every SpotBugs finding in every `com.shop` package is ignored: the false positives that annoyed someone, and every real bug from now on. Suppress individual findings with a justification."
+        },
+        {
+          "lines": [
+            10
+          ],
+          "trap": "suppression-no-expiry",
+          "answer": "Every vulnerability in every SnakeYAML version, suppressed forever, with no reason. Suppress one CVE, with notes and an `until` date."
+        },
+        {
+          "lines": [
+            18
+          ],
+          "trap": "convergence-at-once",
+          "answer": "Turning on convergence in an old project in one go breaks the build with dozens of conflicts. Introduce the rules in steps."
+        }
+      ]
+    },
+    {
+      "id": "legacy-module-rules",
+      "code": "<!-- reporting/pom.xml -->\n<dependencies>\n  <dependency>\n    <groupId>com.shop</groupId>\n    <artifactId>shop-export</artifactId>\n    <version>3.2.0</version>\n    <exclusions>\n      <exclusion>\n        <groupId>org.apache.commons</groupId>\n        <artifactId>commons-text</artifactId>\n      </exclusion>\n    </exclusions>\n  </dependency>\n</dependencies>\n\n<!-- pom.xml (root): added today, for all 35 modules -->\n<plugin>\n  <groupId>org.apache.maven.plugins</groupId>\n  <artifactId>maven-enforcer-plugin</artifactId>\n  <version>3.5.0</version>\n  <configuration>\n    <rules>\n      <dependencyConvergence/>\n      <requireMavenVersion>\n        <version>3.9</version>\n      </requireMavenVersion>\n    </rules>\n  </configuration>\n</plugin>\n\n<!-- dependency-check-suppressions.xml -->\n<suppressions xmlns=\"https://jeremylong.github.io/DependencyCheck/dependency-suppression.1.3.xsd\">\n  <suppress>\n    <notes>False positive</notes>\n    <cve>CVE-2022-42889</cve>\n  </suppress>\n</suppressions>",
+      "findings": [
+        {
+          "lines": [
+            8
+          ],
+          "trap": "exclusion-breaks",
+          "answer": "`shop-export` uses Commons Text to build its CSV output; excluding it makes the export fail at runtime with `NoClassDefFoundError`. Pin a fixed version of `commons-text` in `dependencyManagement` instead."
+        },
+        {
+          "lines": [
+            23
+          ],
+          "trap": "convergence-at-once",
+          "answer": "Convergence on 35 modules at once turns the build red for everyone. Start with `requireUpperBoundDeps`, fix the conflicts, then add convergence."
+        },
+        {
+          "lines": [
+            33
+          ],
+          "trap": "suppression-no-expiry",
+          "answer": "\"False positive\" with no explanation and no expiry, for Text4Shell (CVE-2022-42889), which is real for any code that interpolates untrusted strings. Explain why it does not apply here and set `until` for a review."
+        }
+      ]
+    },
+    {
+      "id": "codeql-setup",
+      "code": "# .github/workflows/codeql.yml\nname: codeql\n\non:\n  pull_request:\n\njobs:\n  analyze:\n    runs-on: ubuntu-latest\n    permissions:\n      security-events: write\n    steps:\n      - uses: actions/checkout@v4\n      - uses: github/codeql-action/init@v3\n        with:\n          languages: java\n          config-file: .github/codeql/codeql-config.yml\n      - uses: github/codeql-action/autobuild@v3\n      - uses: github/codeql-action/analyze@v3\n---\n# .github/codeql/codeql-config.yml\nname: shop codeql config\npaths-ignore:\n  - src/main/java/com/shop/legacy\nquery-filters:\n  - exclude:\n      id: java/sql-injection",
+      "findings": [
+        {
+          "lines": [
+            5
+          ],
+          "trap": "scan-only-on-push",
+          "answer": "CodeQL runs only on pull requests, so new queries and newly found issues in code nobody touches never show up. Also run it on the main branch and on a schedule."
+        },
+        {
+          "lines": [
+            24,
+            27
+          ],
+          "trap": "bulk-sast-suppress",
+          "answer": "A whole package ignored and the SQL injection query turned off for the entire codebase: the noise is gone, and so is every real finding. Dismiss individual alerts with a reason instead."
+        }
+      ]
+    }
   ]
 }

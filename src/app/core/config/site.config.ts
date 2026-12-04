@@ -6,6 +6,8 @@ export const SITE_CONFIG = {
   themeStorageKey: 'theme',
   /** localStorage key for the Study record (review boxes and dates). */
   studyRecordStorageKey: 'study-record',
+  /** localStorage key for the sidebar topic groups the reader collapsed. */
+  collapsedGroupsStorageKey: 'collapsed-groups',
   /** Earlier progress keys (sections marked as studied); deleted on load. */
   legacyProgressStorageKeys: ['progress', 'progress-v2'],
 } as const;

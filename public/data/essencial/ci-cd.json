@@ -157,5 +157,144 @@
         "code": "# WRONG: two deploys can run in parallel\n\n# RIGHT: one deploy at a time, the next one waits\nconcurrency:\n  group: deploy-production\n  cancel-in-progress: false"
       }
     }
+  ],
+  "traps": [
+    {
+      "id": "ci-only-main",
+      "section": "continuous-integration"
+    },
+    {
+      "id": "slow-first",
+      "section": "anatomy-of-a-pipeline"
+    },
+    {
+      "id": "latest-only",
+      "section": "building-the-image-and-the-registry"
+    },
+    {
+      "id": "no-assert-tests",
+      "section": "tests-and-quality-gates"
+    },
+    {
+      "id": "no-concurrency",
+      "section": "pipeline-best-practices"
+    }
+  ],
+  "drills": [
+    {
+      "id": "orders-pipeline",
+      "code": "name: orders-api\non:\n  push:\n    branches: [main]\n\njobs:\n  integration-tests:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: ./mvnw -B verify -Pintegration\n  lint-and-unit:\n    needs: integration-tests\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: ./mvnw -B spotless:check test\n  image:\n    needs: lint-and-unit\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: docker/build-push-action@v6\n        with:\n          push: true\n          tags: ghcr.io/shop/orders-api:latest\n  deploy:\n    needs: image\n    runs-on: ubuntu-latest\n    steps:\n      - run: ./deploy.sh production ghcr.io/shop/orders-api:latest",
+      "findings": [
+        {
+          "lines": [
+            4
+          ],
+          "trap": "ci-only-main",
+          "answer": "CI runs only after a push to `main`, so pull requests are never checked and broken code is found after it is merged. Add `pull_request:` to the triggers."
+        },
+        {
+          "lines": [
+            13
+          ],
+          "trap": "slow-first",
+          "answer": "The 15-minute integration tests run before the formatter and unit tests: a typo costs a quarter of an hour. Fail fast: cheap checks first, slow ones after (and independent ones in parallel)."
+        },
+        {
+          "lines": [
+            26
+          ],
+          "trap": "latest-only",
+          "answer": "Only `latest` is pushed: each build overwrites the previous one, so there is nothing to roll back to and no way to tell which commit runs where. Tag with `${{ github.sha }}` (and a version for releases), and deploy that tag."
+        },
+        {
+          "lines": [
+            29
+          ],
+          "trap": "no-concurrency",
+          "answer": "Two merges in a row start two deploys at once, and the older one may finish last, leaving production on the previous version. Add `concurrency: { group: deploy-production, cancel-in-progress: false }`."
+        }
+      ]
+    },
+    {
+      "id": "catalog-release",
+      "code": "name: catalog release\non:\n  push:\n    branches: [main]\n  workflow_dispatch:\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/setup-java@v4\n        with: { distribution: temurin, java-version: '21', cache: maven }\n      - run: ./mvnw -B verify\n      - uses: docker/build-push-action@v6\n        with:\n          push: true\n          tags: ghcr.io/shop/catalog:latest\n  deploy-production:\n    needs: build\n    runs-on: ubuntu-latest\n    environment: production\n    steps:\n      - run: helm upgrade catalog ./chart --set image.tag=latest",
+      "findings": [
+        {
+          "lines": [
+            4
+          ],
+          "trap": "ci-only-main",
+          "answer": "Pull requests do not trigger this workflow: nothing checks a change before it reaches `main`. Add `pull_request:`."
+        },
+        {
+          "lines": [
+            18
+          ],
+          "trap": "latest-only",
+          "answer": "Every release overwrites `latest`: no history, no rollback target. Tag each image with the commit SHA (and the version) and deploy by that tag."
+        },
+        {
+          "lines": [
+            22
+          ],
+          "trap": "no-concurrency",
+          "answer": "Nothing stops two production deploys from running at the same time. Add a `concurrency` group for the production deploy, without cancelling the one in progress."
+        }
+      ]
+    },
+    {
+      "id": "payments-pipeline",
+      "code": "name: payments-api\non:\n  push:\n    branches: [main, 'release/**']\n\njobs:\n  e2e:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: docker compose -f e2e/compose.yml up --abort-on-container-exit\n  build:\n    needs: e2e\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: ./mvnw -B -q compile checkstyle:check\n      - uses: docker/build-push-action@v6\n        with:\n          push: true\n          tags: ghcr.io/shop/payments-api:latest",
+      "findings": [
+        {
+          "lines": [
+            4
+          ],
+          "trap": "ci-only-main",
+          "answer": "Release branches are covered, pull requests still are not. Add a `pull_request:` trigger."
+        },
+        {
+          "lines": [
+            13
+          ],
+          "trap": "slow-first",
+          "answer": "The end-to-end suite runs before the code is even compiled; a compile error waits for it. Put compile and checkstyle first."
+        },
+        {
+          "lines": [
+            21
+          ],
+          "trap": "latest-only",
+          "answer": "`latest` alone cannot be rolled back to or traced. Add a unique tag per commit."
+        }
+      ]
+    },
+    {
+      "id": "price-tests",
+      "code": "class PriceServiceTest {\n\n    private final PriceService service = new PriceService(new TaxTable());\n\n    @Test\n    void calculatesTotal() {\n        Order order = OrderFixtures.withLines(2, \"25.00\");\n        service.calculate(order);\n    }\n\n    @Test\n    void appliesTheCoupon() {\n        Order order = OrderFixtures.withLines(1, \"100.00\");\n        Price price = service.calculate(order, Coupon.percent(10));\n        assertThat(price.total()).isEqualByComparingTo(\"90.00\");\n    }\n\n    @Test\n    void rejectsAnEmptyOrder() {\n        assertThatThrownBy(() -> service.calculate(new Order()))\n                .isInstanceOf(EmptyOrderException.class);\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            6,
+            8
+          ],
+          "trap": "no-assert-tests",
+          "answer": "This test runs `calculate` and checks nothing: coverage goes up and the gate passes, but a wrong total would not fail it. Assert the result: `assertThat(service.calculate(order).total()).isEqualByComparingTo(\"50.00\")`."
+        }
+      ]
+    },
+    {
+      "id": "storefront-pipeline",
+      "code": "name: storefront\non:\n  pull_request:\n  push:\n    branches: [main]\n\njobs:\n  browser-tests:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: npm ci && npx playwright install --with-deps && npm run test:e2e\n  lint:\n    needs: browser-tests\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: npm ci && npm run lint && npm run typecheck",
+      "findings": [
+        {
+          "lines": [
+            14
+          ],
+          "trap": "slow-first",
+          "answer": "Lint and type checks take a minute but wait for the whole browser suite; a typo is reported after twenty minutes. Run lint first, or both in parallel (drop the `needs`)."
+        }
+      ]
+    }
   ]
 }

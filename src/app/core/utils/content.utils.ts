@@ -35,6 +35,7 @@ export function detectLanguage(code: string): string {
   if (isShell(code)) return 'bash';
   if (/^\s*<[\w:]+[\s>]/m.test(code)) return 'markup';
   if (/^\s*(SELECT|INSERT|UPDATE|DELETE|CREATE|BEGIN|SET TRANSACTION|EXPLAIN)\b/m.test(code)) return 'sql';
+  if (isYaml(code)) return 'yaml';
   if (/\b(class|interface|record|import|public|private|void|return|new)\b|^\s*@\w+|;\s*$/m.test(code)) return 'java';
   if (/^\s*-?\s*[\w.-]+:(\s|$)/m.test(code)) return 'yaml';
   if (/^\s*(git|docker|mvn|java|javac|curl|kubectl|npm)\s/m.test(code)) return 'bash';
@@ -48,6 +49,15 @@ const SHELL_START =
 function isShell(code: string): boolean {
   const first = code.split('\n').map((l) => l.trim()).find((l) => l && (!l.startsWith('#') || l.startsWith('#!')));
   return !!first && SHELL_START.test(first);
+}
+
+/**
+ * YAML when the first line that is not blank or a comment is a key, and no line has Java syntax (an annotation
+ * or a trailing semicolon). Values such as `ack-mode: record` would otherwise read as Java keywords.
+ */
+function isYaml(code: string): boolean {
+  const first = code.split('\n').map((l) => l.trim()).find((l) => l && !l.startsWith('#') && !l.startsWith('//'));
+  return !!first && /^[\w.-]+:(\s|$)/.test(first) && !/^\s*@\w+|;\s*$/m.test(code);
 }
 
 export type Segment = { kind: 'text' | 'code' | 'bold'; value: string };

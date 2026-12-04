@@ -204,5 +204,295 @@
         "code": "#!/usr/bin/env bash\n# WRONG: no set -e\n./mvnw -B verify                 # FAILS...\ngit tag -a \"v$VERSION\" -m \"...\"  # ...and the release is tagged anyway\ngit push origin \"v$VERSION\"\n\n# RIGHT: first line after the shebang\nset -euo pipefail"
       }
     }
+  ],
+  "traps": [
+    {
+      "id": "unquoted-path",
+      "section": "the-shell-and-the-filesystem"
+    },
+    {
+      "id": "rm-empty-var",
+      "section": "files-and-directories"
+    },
+    {
+      "id": "grep-regex-literal",
+      "section": "searching-grep-and-find"
+    },
+    {
+      "id": "redirect-order",
+      "section": "pipes-and-redirection"
+    },
+    {
+      "id": "chmod-777",
+      "section": "permissions"
+    },
+    {
+      "id": "kill-9-first",
+      "section": "processes"
+    },
+    {
+      "id": "no-export",
+      "section": "environment-variables"
+    },
+    {
+      "id": "tail-f-rotation",
+      "section": "reading-logs"
+    },
+    {
+      "id": "key-perms",
+      "section": "ssh-and-remote-work"
+    },
+    {
+      "id": "no-set-e",
+      "section": "shell-scripts"
+    }
+  ],
+  "drills": [
+    {
+      "id": "deploy-script",
+      "code": "#!/usr/bin/env bash\nVERSION=\"$1\"\nNOTES=\"Release notes $VERSION.md\"\nDEPLOY_DIR=$(jq -r '.deployDir // empty' deploy.json)\n\n./mvnw -B verify 2>&1 > build.log\n\nrm -rf $DEPLOY_DIR/*\ncp \"target/orders-api-$VERSION.jar\" \"$DEPLOY_DIR/orders-api.jar\"\ncp $NOTES \"$DEPLOY_DIR/\"\n\nPID=$(pgrep -f orders-api.jar)\nkill -9 \"$PID\"\nnohup java -jar \"$DEPLOY_DIR/orders-api.jar\" > app.log 2>&1 &",
+      "findings": [
+        {
+          "lines": [
+            1
+          ],
+          "trap": "no-set-e",
+          "answer": "Without `set -e`, a failing step does not stop the script: the tests fail and the release is deployed anyway. Start with `set -euo pipefail`."
+        },
+        {
+          "lines": [
+            6
+          ],
+          "trap": "redirect-order",
+          "answer": "Redirections apply left to right: `2>&1` points errors at the terminal first, then output moves to the file, so the build errors are missing from `build.log`. Write `> build.log 2>&1`."
+        },
+        {
+          "lines": [
+            8
+          ],
+          "trap": "rm-empty-var",
+          "answer": "If `deployDir` is missing from the JSON, `DEPLOY_DIR` is empty and this becomes `rm -rf /*`. Use `rm -rf \"${DEPLOY_DIR:?}\"/*`, which aborts when the variable is empty."
+        },
+        {
+          "lines": [
+            10
+          ],
+          "trap": "unquoted-path",
+          "answer": "`$NOTES` contains spaces, so `cp` receives `Release`, `notes` and `1.2.0.md` as three files. Quote it: `cp \"$NOTES\" ...`."
+        },
+        {
+          "lines": [
+            13
+          ],
+          "trap": "kill-9-first",
+          "answer": "SIGKILL gives the application no chance to finish requests, flush logs or close connections. Send `kill \"$PID\"` (SIGTERM), wait, and use `-9` only if it is still running."
+        }
+      ]
+    },
+    {
+      "id": "error-watch",
+      "code": "#!/usr/bin/env bash\nset -euo pipefail\n\nLOG_DIR=\"/var/log/shop\"\nREPORT=\"Daily errors.txt\"\n\nmkdir -p \"$LOG_DIR/reports\"\nchmod 777 \"$LOG_DIR/reports\"\ngrep \"[ERROR]\" \"$LOG_DIR/app.log\" > \"$LOG_DIR/reports/$REPORT\" || true\n\nSLACK_WEBHOOK=$(cat /etc/shop/slack-webhook)\n./notify-slack.sh $LOG_DIR/reports/$REPORT\n\ntail -f \"$LOG_DIR/app.log\" | grep --line-buffered -F \"Payment failed\" | ./notify-slack.sh -",
+      "findings": [
+        {
+          "lines": [
+            8
+          ],
+          "trap": "chmod-777",
+          "answer": "World-writable: any user or process on the machine can change or replace the reports. Give the directory to the user that writes it (`chown shop:shop`) with `750`."
+        },
+        {
+          "lines": [
+            9
+          ],
+          "trap": "grep-regex-literal",
+          "answer": "`[ERROR]` is a character class: it matches any line containing E, R or O, which is almost every line. Use `grep -F \"[ERROR]\"` for the literal text."
+        },
+        {
+          "lines": [
+            11
+          ],
+          "trap": "no-export",
+          "answer": "`SLACK_WEBHOOK` is a shell variable, not an environment variable, so `notify-slack.sh` does not see it. Use `export SLACK_WEBHOOK=...`."
+        },
+        {
+          "lines": [
+            12
+          ],
+          "trap": "unquoted-path",
+          "answer": "The report name has a space, so the script receives two arguments: `.../Daily` and `errors.txt`. Quote it."
+        },
+        {
+          "lines": [
+            14
+          ],
+          "trap": "tail-f-rotation",
+          "answer": "`tail -f` follows the open file. After the nightly rotation it keeps reading the renamed old file, and alerts silently stop. Use `tail -F`, which reopens the file by name."
+        }
+      ]
+    },
+    {
+      "id": "server-setup",
+      "code": "#!/usr/bin/env bash\nset -euo pipefail\n\nuseradd --system --create-home shop\nmkdir -p /opt/shop/bin \"/opt/shop/Shared Files\"\ncp start.sh /opt/shop/bin/\nchmod -R 777 /opt/shop\n\nmkdir -p /home/shop/.ssh\ncp deploy_key /home/shop/.ssh/id_ed25519\nchown -R shop:shop /home/shop/.ssh\nchmod 644 /home/shop/.ssh/id_ed25519\n\ntouch /opt/shop/Shared Files/README.txt\n\nDB_PASSWORD=$(cat /run/secrets/db_password)\nrunuser -u shop -- /opt/shop/bin/start.sh",
+      "findings": [
+        {
+          "lines": [
+            7
+          ],
+          "trap": "chmod-777",
+          "answer": "Everything under `/opt/shop` is now writable by every user, including `start.sh`: anyone on the machine can change what the service runs. Use `chown -R shop:shop` and the minimum permissions (`750` for the script)."
+        },
+        {
+          "lines": [
+            12
+          ],
+          "trap": "key-perms",
+          "answer": "A private key readable by everyone: OpenSSH refuses it (\"UNPROTECTED PRIVATE KEY FILE\") and any local user can copy it. Use `chmod 700 ~/.ssh` and `chmod 600` on the key."
+        },
+        {
+          "lines": [
+            14
+          ],
+          "trap": "unquoted-path",
+          "answer": "Without quotes, `touch` creates `/opt/shop/Shared` and `Files/README.txt` (or fails). Quote the path."
+        },
+        {
+          "lines": [
+            16
+          ],
+          "trap": "no-export",
+          "answer": "The password is read into a shell variable that `start.sh` does not inherit, so the application starts without it. `export DB_PASSWORD`."
+        }
+      ]
+    },
+    {
+      "id": "restart-script",
+      "code": "#!/usr/bin/env bash\nset -euo pipefail\n\nTMP_DIR=$(find /tmp -maxdepth 1 -name 'orders-api-*' | head -n 1)\nPID=$(pgrep -f orders-api.jar || true)\n\nif [[ -n \"$PID\" ]]; then\n  kill -9 \"$PID\"\nfi\nrm -rf $TMP_DIR/*\n\nchmod 644 keys/deploy_key\nscp -i keys/deploy_key \"deploy@artifacts.internal:/releases/orders-api.jar\" /opt/shop/\n\nnohup java -jar /opt/shop/orders-api.jar 2>&1 > /var/log/shop/app.log &\ntail -f /var/log/shop/app.log",
+      "findings": [
+        {
+          "lines": [
+            8
+          ],
+          "trap": "kill-9-first",
+          "answer": "The service is killed without a chance to finish in-flight requests or close connections. Send SIGTERM, wait, and escalate to `-9` only if needed."
+        },
+        {
+          "lines": [
+            10
+          ],
+          "trap": "rm-empty-var",
+          "answer": "When no temp directory exists, `find` prints nothing, `TMP_DIR` is empty and this runs `rm -rf /*`. Use `\"${TMP_DIR:?}\"` (or skip when it is empty)."
+        },
+        {
+          "lines": [
+            12
+          ],
+          "trap": "key-perms",
+          "answer": "`644` makes the private key readable by everyone, and `scp` refuses to use it. Use `600`."
+        },
+        {
+          "lines": [
+            15
+          ],
+          "trap": "redirect-order",
+          "answer": "`2>&1 > file` sends errors to the terminal (which `nohup` may discard), not to the log: a startup failure leaves no trace. Use `> /var/log/shop/app.log 2>&1`."
+        },
+        {
+          "lines": [
+            16
+          ],
+          "trap": "tail-f-rotation",
+          "answer": "This log rotates; `tail -f` stays on the old file after rotation and shows nothing new. Use `tail -F`."
+        }
+      ]
+    },
+    {
+      "id": "backup-script",
+      "code": "#!/usr/bin/env bash\nBACKUP_DIR=$(jq -r '.backupDir // empty' /etc/shop/backup.json)\nSTAMP=$(date +%F)\n\npg_dump -h db.internal -U shop shop > \"/tmp/shop-$STAMP.sql\"\nrm -rf $BACKUP_DIR/*\nmv \"/tmp/shop-$STAMP.sql\" \"$BACKUP_DIR/\"\nchmod 777 \"$BACKUP_DIR\"\n\nchmod 644 /root/.ssh/backup_key\nscp -i /root/.ssh/backup_key \"$BACKUP_DIR/shop-$STAMP.sql\" backup@vault.internal:/backups/\n\nif grep -q \"[FATAL]\" /var/log/shop/backup-agent.log; then\n  PID=$(pgrep -f backup-agent)\n  kill -9 \"$PID\"\nfi",
+      "findings": [
+        {
+          "lines": [
+            1
+          ],
+          "trap": "no-set-e",
+          "answer": "If `pg_dump` fails, the script still deletes the previous backups and ships an empty or partial file. Use `set -euo pipefail`."
+        },
+        {
+          "lines": [
+            6
+          ],
+          "trap": "rm-empty-var",
+          "answer": "A missing `backupDir` makes this `rm -rf /*`. Use `\"${BACKUP_DIR:?}\"`."
+        },
+        {
+          "lines": [
+            8
+          ],
+          "trap": "chmod-777",
+          "answer": "Database dumps readable and writable by everyone on the machine: anyone can read every customer's data or replace a backup. Restrict to the backup user (`700`)."
+        },
+        {
+          "lines": [
+            10
+          ],
+          "trap": "key-perms",
+          "answer": "The backup key is readable by every user; `ssh` and `scp` refuse such keys. `chmod 600`."
+        },
+        {
+          "lines": [
+            13
+          ],
+          "trap": "grep-regex-literal",
+          "answer": "`[FATAL]` matches any line with F, A, T or L, so the agent is restarted almost every night. Use `grep -qF \"[FATAL]\"`."
+        },
+        {
+          "lines": [
+            15
+          ],
+          "trap": "kill-9-first",
+          "answer": "Killing the backup agent with SIGKILL can leave a half-written file or a lock behind. Try SIGTERM first."
+        }
+      ]
+    },
+    {
+      "id": "dev-env-script",
+      "code": "#!/usr/bin/env bash\ncd \"$(dirname \"$0\")\"\n\nDB_URL=jdbc:postgresql://localhost:5432/shop\ndocker compose up -d db\n./mvnw -B -q package -DskipTests 2>&1 > build.log\ngrep \"[WARNING]\" build.log | head -n 20\n\njava -jar target/orders-api.jar --logging.file.name=logs/orders-api.log > /dev/null 2>&1 &\nsleep 5\ntail -f logs/orders-api.log",
+      "findings": [
+        {
+          "lines": [
+            1
+          ],
+          "trap": "no-set-e",
+          "answer": "If the database container or the build fails, the script carries on and starts a stale JAR. Add `set -euo pipefail`."
+        },
+        {
+          "lines": [
+            4
+          ],
+          "trap": "no-export",
+          "answer": "`DB_URL` is not exported, so the Java process does not see it and falls back to its default. Use `export DB_URL=...`."
+        },
+        {
+          "lines": [
+            6
+          ],
+          "trap": "redirect-order",
+          "answer": "Errors still go to the terminal, so `build.log` has no compiler errors. Use `> build.log 2>&1`."
+        },
+        {
+          "lines": [
+            7
+          ],
+          "trap": "grep-regex-literal",
+          "answer": "The brackets make a character class: every line containing W, A, R, N, I or G matches. Use `grep -F`."
+        },
+        {
+          "lines": [
+            11
+          ],
+          "trap": "tail-f-rotation",
+          "answer": "Spring Boot rotates the log file at 10 MB, after which `tail -f` follows the old file. Use `tail -F`."
+        }
+      ]
+    }
   ]
 }

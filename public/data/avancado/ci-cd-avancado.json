@@ -104,5 +104,173 @@
         "code": "-- WRONG on a 50-million-row table: blocks writes while it builds\nCREATE INDEX idx_orders_status ON orders (status);\n\n-- RIGHT (PostgreSQL): no long write lock\n-- (Flyway: run it outside a transaction for this migration)\nCREATE INDEX CONCURRENTLY idx_orders_status ON orders (status);"
       }
     }
+  ],
+  "traps": [
+    {
+      "id": "canary-global",
+      "section": "progressive-delivery-and-automatic-rollback"
+    },
+    {
+      "id": "same-repo-gitops",
+      "section": "gitops-in-the-pipeline"
+    },
+    {
+      "id": "pr-target",
+      "section": "software-supply-chain-security"
+    },
+    {
+      "id": "locking-migration",
+      "section": "database-migrations-in-continuous-deployment"
+    }
+  ],
+  "drills": [
+    {
+      "id": "canary-analysis",
+      "code": "apiVersion: argoproj.io/v1alpha1\nkind: AnalysisTemplate\nmetadata:\n  name: success-rate\n  namespace: checkout\nspec:\n  metrics:\n    - name: success-rate\n      interval: 1m\n      failureLimit: 2\n      successCondition: result[0] >= 0.99\n      provider:\n        prometheus:\n          address: http://prometheus.monitoring:9090\n          query: |\n            sum(rate(http_server_requests_seconds_count{app=\"checkout\", status!~\"5..\"}[2m]))\n            /\n            sum(rate(http_server_requests_seconds_count{app=\"checkout\"}[2m]))\n---\napiVersion: argoproj.io/v1alpha1\nkind: Rollout\nmetadata:\n  name: checkout\n  namespace: checkout\nspec:\n  strategy:\n    canary:\n      steps:\n        - setWeight: 10\n        - analysis: { templates: [{ templateName: success-rate }] }\n        - setWeight: 50\n        - pause: { duration: 10m }",
+      "findings": [
+        {
+          "lines": [
+            16,
+            18
+          ],
+          "trap": "canary-global",
+          "answer": "The query measures every checkout pod. At 10% weight, the stable pods serve 90% of the requests and dilute the canary's errors: a canary failing one request in five lowers the global rate to about 98%, and with a smaller weight the check passes. Filter by the canary's pods (for example a `rollouts-pod-template-hash` label passed as an argument)."
+        }
+      ]
+    },
+    {
+      "id": "pr-checks",
+      "code": "name: pr-checks\non: pull_request_target\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          ref: ${{ github.event.pull_request.head.sha }}\n      - run: ./mvnw -B verify\n        env:\n          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}\n  bump-tag:\n    if: github.event.pull_request.merged\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: |\n          sed -i \"s|image: .*|image: ghcr.io/shop/api:${{ github.sha }}|\" k8s/deployment.yaml\n          git commit -am \"chore: deploy ${{ github.sha }}\" && git push",
+      "findings": [
+        {
+          "lines": [
+            2,
+            10
+          ],
+          "trap": "pr-target",
+          "answer": "`pull_request_target` runs with the repository's secrets and a write token, and checking out the PR's head runs a stranger's code (`./mvnw` and the build plugins they changed) with them. Test PR code with `on: pull_request`, which gives forks no secrets."
+        },
+        {
+          "lines": [
+            21
+          ],
+          "trap": "same-repo-gitops",
+          "answer": "CI writes the new tag into the application repository: that push triggers CI again, and anyone who can merge code also controls the cluster. Keep the manifests in a separate config repository that CI only updates and Argo CD syncs."
+        }
+      ]
+    },
+    {
+      "id": "label-preview",
+      "code": "name: preview\non:\n  pull_request_target:\n    types: [labeled]\n\njobs:\n  preview:\n    if: contains(github.event.pull_request.labels.*.name, 'preview')\n    runs-on: ubuntu-latest\n    permissions: { contents: write, packages: write }\n    steps:\n      - uses: actions/checkout@v4\n        with: { ref: \"${{ github.event.pull_request.head.ref }}\" }\n      - run: docker build -t ghcr.io/shop/api:pr-${{ github.event.number }} . && docker push ghcr.io/shop/api:pr-${{ github.event.number }}\n      - run: |\n          yq -i '.image.tag = \"pr-${{ github.event.number }}\"' deploy/preview/values.yaml\n          git commit -am \"preview: pr ${{ github.event.number }}\" && git push origin HEAD:main",
+      "findings": [
+        {
+          "lines": [
+            3,
+            13
+          ],
+          "trap": "pr-target",
+          "answer": "The label gate helps only until the label is added; after that, every new commit to the PR is built from the fork's branch with a write token for contents and packages. A Dockerfile in the PR can push to your registry or your `main`. Build fork code without secrets (`pull_request`) and deploy previews from a trusted workflow on the built artifact."
+        },
+        {
+          "lines": [
+            17
+          ],
+          "trap": "same-repo-gitops",
+          "answer": "The preview values live in the application repository, and the job pushes to its `main`: it triggers more CI and lets PR builds change deployment config. Keep config in a separate repository."
+        }
+      ]
+    },
+    {
+      "id": "release-config",
+      "code": "name: release\non:\n  push:\n    branches: [main]\n\nconcurrency: { group: release, cancel-in-progress: false }\n\njobs:\n  release:\n    runs-on: ubuntu-latest\n    permissions: { contents: write, packages: write }\n    steps:\n      - uses: actions/checkout@v4\n      - uses: docker/build-push-action@v6\n        with: { push: true, tags: 'ghcr.io/shop/orders:${{ github.sha }}' }\n      - run: |\n          kustomize edit set image ghcr.io/shop/orders=ghcr.io/shop/orders:${{ github.sha }}\n          git commit -am \"deploy ${{ github.sha }}\"\n          git push",
+      "findings": [
+        {
+          "lines": [
+            19
+          ],
+          "trap": "same-repo-gitops",
+          "answer": "The new tag is pushed to `main` of the same repository, which starts this workflow again: a new image, a new tag, another commit, an endless loop (or a filter that has to be kept in step). Push the tag change to a separate config repository."
+        }
+      ]
+    },
+    {
+      "id": "payments-canary",
+      "code": "apiVersion: argoproj.io/v1alpha1\nkind: AnalysisTemplate\nmetadata:\n  name: payments-latency\n  namespace: payments\nspec:\n  metrics:\n    - name: p99-latency\n      interval: 1m\n      successCondition: result[0] < 0.5\n      provider:\n        prometheus:\n          address: http://prometheus.monitoring:9090\n          query: |\n            histogram_quantile(0.99, sum by (le) (\n              rate(http_server_requests_seconds_bucket{namespace=\"payments\"}[5m])))\n    - name: error-rate\n      successCondition: result[0] < 0.01\n      provider:\n        prometheus:\n          address: http://prometheus.monitoring:9090\n          query: |\n            sum(rate(http_server_requests_seconds_count{namespace=\"payments\", status=~\"5..\", rollouts_pod_template_hash=\"{{args.canary-hash}}\"}[5m]))\n            /\n            sum(rate(http_server_requests_seconds_count{namespace=\"payments\", rollouts_pod_template_hash=\"{{args.canary-hash}}\"}[5m]))",
+      "findings": [
+        {
+          "lines": [
+            16
+          ],
+          "trap": "canary-global",
+          "answer": "The error rate is filtered to the canary, but the latency check covers the whole namespace: the stable pods' fast responses hide a slow canary. Filter the latency query by the canary's pod hash too."
+        }
+      ]
+    },
+    {
+      "id": "search-canary",
+      "code": "apiVersion: flagger.app/v1beta1\nkind: Canary\nmetadata:\n  name: search\n  namespace: search\nspec:\n  targetRef: { apiVersion: apps/v1, kind: Deployment, name: search }\n  analysis:\n    interval: 1m\n    threshold: 3\n    stepWeight: 5\n    maxWeight: 30\n    metrics:\n      - name: search-errors\n        templateRef: { name: search-errors }\n        thresholdRange: { max: 1 }\n---\napiVersion: flagger.app/v1beta1\nkind: MetricTemplate\nmetadata:\n  name: search-errors\n  namespace: search\nspec:\n  provider: { type: prometheus, address: http://prometheus.monitoring:9090 }\n  query: |\n    100 * sum(rate(http_server_requests_seconds_count{namespace=\"search\", status=~\"5..\"}[1m]))\n    / sum(rate(http_server_requests_seconds_count{namespace=\"search\"}[1m]))",
+      "findings": [
+        {
+          "lines": [
+            26
+          ],
+          "trap": "canary-global",
+          "answer": "Errors across the whole namespace, at a 5% canary weight: a canary that fails every request moves the total by only about 5%, and a canary failing one in ten adds half a percent, under the 1% limit. Query only the canary workload (Flagger passes `{{ target }}`-canary for that)."
+        }
+      ]
+    },
+    {
+      "id": "coverage-comment",
+      "code": "name: coverage comment\non:\n  pull_request_target:\n    branches: [main]\n\npermissions: { pull-requests: write }\n\njobs:\n  coverage:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          repository: ${{ github.event.pull_request.head.repo.full_name }}\n          ref: ${{ github.event.pull_request.head.sha }}\n      - run: ./mvnw -B verify jacoco:report\n        env:\n          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}\n      - uses: madrapps/jacoco-report@v1.7.1\n        with:\n          paths: target/site/jacoco/jacoco.xml\n          token: ${{ secrets.GITHUB_TOKEN }}",
+      "findings": [
+        {
+          "lines": [
+            3,
+            14
+          ],
+          "trap": "pr-target",
+          "answer": "To be able to comment on fork PRs, the workflow runs on `pull_request_target`, then builds the fork's code with the Codecov token and a token that can write to pull requests. The fork's build can read them. Run the build in a `pull_request` workflow without secrets, upload the report as an artifact, and comment from a separate `workflow_run` workflow that never executes PR code."
+        }
+      ]
+    },
+    {
+      "id": "orders-index",
+      "code": "-- V88__orders_by_customer.sql, applied by Flyway at startup during a rolling deploy\n-- orders: 60 million rows, about 400 writes per second\nCREATE INDEX idx_orders_customer_created ON orders (customer_id, created_at);",
+      "findings": [
+        {
+          "lines": [
+            3
+          ],
+          "trap": "locking-migration",
+          "answer": "A plain `CREATE INDEX` blocks every write to `orders` until it is built, which on 60 million rows takes minutes: checkout stops during the deploy. Use `CREATE INDEX CONCURRENTLY`, in a migration that runs outside a transaction."
+        }
+      ]
+    },
+    {
+      "id": "payments-reference",
+      "code": "-- V91__payment_reference.sql\n-- payments: 25 million rows\nALTER TABLE payments\n  ADD COLUMN reference UUID NOT NULL DEFAULT gen_random_uuid();\nCREATE UNIQUE INDEX CONCURRENTLY idx_payments_reference ON payments (reference);",
+      "findings": [
+        {
+          "lines": [
+            4
+          ],
+          "trap": "locking-migration",
+          "answer": "A volatile default (`gen_random_uuid()`) forces PostgreSQL to rewrite all 25 million rows under an exclusive lock: no reads or writes for the duration. Add the column as nullable, backfill in batches, then set the default and `NOT NULL`. (Also, `CONCURRENTLY` cannot run inside the transaction Flyway opens by default.)"
+        }
+      ]
+    },
+    {
+      "id": "invoices-total",
+      "code": "-- V95__invoice_total_precision.sql\n-- invoices: 40 million rows, written all day by the billing service\nALTER TABLE invoices ALTER COLUMN total TYPE NUMERIC(14, 2);\nCREATE INDEX CONCURRENTLY idx_invoices_status ON invoices (status);",
+      "findings": [
+        {
+          "lines": [
+            3
+          ],
+          "trap": "locking-migration",
+          "answer": "Changing the column type rewrites the whole table under an exclusive lock: billing cannot write while 40 million rows are copied. Add a new column, backfill in batches, switch the code, then drop the old column."
+        }
+      ]
+    }
   ]
 }

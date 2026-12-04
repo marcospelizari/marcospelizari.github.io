@@ -5,6 +5,8 @@ describe('detectLanguage', () => {
   it.each([
     ['git init   # Inicia um novo repositório\ngit status', 'bash'],
     ['public class App {\n  void run() {}\n}', 'java'],
+    ['spring:\n  kafka:\n    listener:\n      ack-mode: record', 'yaml'],
+    ['# application.yml\npayment:\n  url: https://pay\n\n@ConfigurationProperties("payment")\npublic record Pay(String url) {}', 'java'],
     ['@Service\nclass PedidoService {}', 'java'],
     ['SELECT nome FROM usuarios WHERE idade > 18;', 'sql'],
     ['FROM maven:3.9 AS build\nRUN mvn package', 'docker'],

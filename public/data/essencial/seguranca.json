@@ -164,5 +164,153 @@
         "code": "git commit -m \"add db config\"                 # password inside\ngit rm config.yml && git commit -m \"remove secret\"\n# still visible: git log -p shows it; clones and forks already have it\n\n# RIGHT\n# 1. rotate the password now (the old one is compromised)\n# 2. then, if required, rewrite the history (git filter-repo)"
       }
     }
+  ],
+  "traps": [
+    {
+      "id": "exclusion-breaks",
+      "section": "transitive-dependencies-and-mvn-dependency-tree"
+    },
+    {
+      "id": "scan-only-on-push",
+      "section": "dependency-scanners"
+    },
+    {
+      "id": "like-concatenation",
+      "section": "sql-injection"
+    },
+    {
+      "id": "record-logs-password",
+      "section": "sensitive-data-exposure"
+    },
+    {
+      "id": "denylist-validation",
+      "section": "input-validation"
+    },
+    {
+      "id": "committed-secret",
+      "section": "secrets-out-of-the-code"
+    }
+  ],
+  "drills": [
+    {
+      "id": "product-search-and-login",
+      "code": "public record LoginRequest(String email, String password) { }\n\n@RestController\npublic class ProductController {\n\n    private final EntityManager em;\n\n    public ProductController(EntityManager em) {\n        this.em = em;\n    }\n\n    @GetMapping(\"/products/search\")\n    public List<Product> search(@RequestParam String term) {\n        String upper = term.toUpperCase();\n        if (term.contains(\"'\") || upper.contains(\"DROP\") || upper.contains(\"SELECT\")) {\n            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, \"Invalid search\");\n        }\n        return em.createQuery(\"SELECT p FROM Product p WHERE lower(p.name) LIKE '%\" + term.toLowerCase() + \"%'\", Product.class)\n                .setMaxResults(50)\n                .getResultList();\n    }\n}\n\n@RestController\npublic class LoginController {\n\n    private static final Logger log = LoggerFactory.getLogger(LoginController.class);\n\n    private final AuthService auth;\n\n    public LoginController(AuthService auth) {\n        this.auth = auth;\n    }\n\n    @PostMapping(\"/login\")\n    public TokenResponse login(@RequestBody LoginRequest request) {\n        log.info(\"Login attempt {}\", request);\n        return auth.login(request.email(), request.password());\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            15
+          ],
+          "trap": "denylist-validation",
+          "answer": "A denylist of \"dangerous\" input: attackers find variations (`DR/**/OP`, Unicode tricks), while real searches such as `O'Brien` or \"select chair\" are rejected. The real defence is the parameter; validation should describe what is valid (length, allowed characters)."
+        },
+        {
+          "lines": [
+            18
+          ],
+          "trap": "like-concatenation",
+          "answer": "The search term is concatenated into JPQL to add the `%` wildcards, so the term can change the query. Put the wildcards in the parameter value: `LIKE :term` with `setParameter(\"term\", \"%\" + term.toLowerCase() + \"%\")`."
+        },
+        {
+          "lines": [
+            37
+          ],
+          "trap": "record-logs-password",
+          "answer": "A record's `toString()` prints every component: this logs `LoginRequest[email=..., password=hunter2]` for every login. Log only the email, or override `toString` to hide the password."
+        }
+      ]
+    },
+    {
+      "id": "signup-and-customer-search",
+      "code": "public record SignupRequest(String name, String email, String password, String phone) { }\n\n@RestController\npublic class SignupController {\n\n    private static final Logger log = LoggerFactory.getLogger(SignupController.class);\n    private static final List<String> FORBIDDEN = List.of(\"<script\", \"javascript:\", \"onerror\");\n\n    private final CustomerService customers;\n\n    public SignupController(CustomerService customers) {\n        this.customers = customers;\n    }\n\n    @PostMapping(\"/signup\")\n    public ResponseEntity<Void> signup(@Valid @RequestBody SignupRequest request) {\n        for (String bad : FORBIDDEN) {\n            if (request.name().toLowerCase().contains(bad)) {\n                return ResponseEntity.badRequest().build();\n            }\n        }\n        log.debug(\"Creating account {}\", request);\n        customers.create(request);\n        return ResponseEntity.status(HttpStatus.CREATED).build();\n    }\n}\n\n@Repository\npublic class CustomerSearch {\n\n    private static final RowMapper<CustomerRow> ROW = (rs, n) ->\n            new CustomerRow(rs.getLong(\"id\"), rs.getString(\"name\"), rs.getString(\"email\"));\n\n    private final JdbcTemplate jdbc;\n\n    public CustomerSearch(JdbcTemplate jdbc) {\n        this.jdbc = jdbc;\n    }\n\n    public List<CustomerRow> byEmailDomain(String domain) {\n        return jdbc.query(\"SELECT id, name, email FROM customers WHERE email LIKE '%@\" + domain + \"'\", ROW);\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            18
+          ],
+          "trap": "denylist-validation",
+          "answer": "Three \"bad\" strings stop only the most obvious payloads (`<img src=x onError=...>` with different case or encoding gets through). Validate names against an allowlist (`@Pattern(regexp = \"[\\\\p{L} .'-]{1,100}\")`) and encode output where it is rendered."
+        },
+        {
+          "lines": [
+            22
+          ],
+          "trap": "record-logs-password",
+          "answer": "Logging the whole request writes the password (and phone) into the logs, even at debug level once someone enables it. Log the email or a customer id."
+        },
+        {
+          "lines": [
+            41
+          ],
+          "trap": "like-concatenation",
+          "answer": "The domain is concatenated into SQL. Use a placeholder: `WHERE email LIKE ?` with the argument `\"%@\" + domain`."
+        }
+      ]
+    },
+    {
+      "id": "yaml-exclusion",
+      "code": "<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n  <modelVersion>4.0.0</modelVersion>\n\n  <parent>\n    <groupId>org.springframework.boot</groupId>\n    <artifactId>spring-boot-starter-parent</artifactId>\n    <version>3.4.1</version>\n  </parent>\n\n  <groupId>com.shop</groupId>\n  <artifactId>orders-api</artifactId>\n  <version>1.9.0</version>\n\n  <dependencies>\n    <dependency>\n      <groupId>org.springframework.boot</groupId>\n      <artifactId>spring-boot-starter-web</artifactId>\n      <exclusions>\n        <exclusion>\n          <groupId>org.yaml</groupId>\n          <artifactId>snakeyaml</artifactId>\n        </exclusion>\n      </exclusions>\n    </dependency>\n  </dependencies>\n</project>",
+      "findings": [
+        {
+          "lines": [
+            19
+          ],
+          "trap": "exclusion-breaks",
+          "answer": "Excluding SnakeYAML makes the scanner quiet, but Spring Boot needs it to read `application.yml`: the build passes and the app fails at startup with `NoClassDefFoundError`. Keep the library and move it to a fixed version (override `snakeyaml.version`), then run the tests."
+        }
+      ]
+    },
+    {
+      "id": "dependency-scan-workflow",
+      "code": "name: dependency-scan\n\non:\n  push:\n    branches: [main]\n  pull_request:\n\njobs:\n  scan:\n    runs-on: ubuntu-latest\n    env:\n      NVD_API_KEY: 7c1e9a52-3f4b-4d0a-9b8e-2a6f1d3c5e70\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/setup-java@v4\n        with:\n          distribution: temurin\n          java-version: '21'\n          cache: maven\n      - run: ./mvnw -B org.owasp:dependency-check-maven:check -DnvdApiKey=$NVD_API_KEY -DfailBuildOnCVSS=7",
+      "findings": [
+        {
+          "lines": [
+            4
+          ],
+          "trap": "scan-only-on-push",
+          "answer": "The scan runs only when code changes. A CVE published next week affects the version already in production, and if nobody pushes, nobody finds out. Add a `schedule:` trigger (for example weekly)."
+        },
+        {
+          "lines": [
+            12
+          ],
+          "trap": "committed-secret",
+          "answer": "The API key is written in the workflow file, so everyone with read access has it, forever in the history. Store it as a repository secret (`${{ secrets.NVD_API_KEY }}`) and rotate this one."
+        }
+      ]
+    },
+    {
+      "id": "remove-secret-script",
+      "code": "#!/usr/bin/env bash\nset -euo pipefail\n\ngit rm --cached src/main/resources/application-prod.yml\necho \"src/main/resources/application-prod.yml\" >> .gitignore\ngit add .gitignore\ngit commit -m \"Remove production config with the database password\"\ngit push origin main\necho \"Secret removed.\"",
+      "findings": [
+        {
+          "lines": [
+            7
+          ],
+          "trap": "committed-secret",
+          "answer": "Removing the file in a new commit does not remove it from history: `git log -p` still shows the password, and every clone and fork already has it. Rotate the database password first (the old one is leaked), then rewrite history with `git filter-repo` if required, and load the secret from the environment or a secret manager."
+        }
+      ]
+    },
+    {
+      "id": "image-scan-workflow",
+      "code": "name: image-scan\n\non:\n  push:\n    branches: [main]\n\njobs:\n  trivy:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: docker build -t orders-api:${{ github.sha }} .\n      - uses: aquasecurity/trivy-action@0.28.0\n        with:\n          image-ref: orders-api:${{ github.sha }}\n          severity: CRITICAL,HIGH\n          exit-code: '1'\n        env:\n          GITHUB_TOKEN: ghp_8fK2mQ9xLr4tV7nB1cZ3wY6pD0sH5jE2aG4u",
+      "findings": [
+        {
+          "lines": [
+            4
+          ],
+          "trap": "scan-only-on-push",
+          "answer": "Images are scanned only when someone pushes to main. New CVEs in the base image or libraries appear every day, so scan on a schedule as well (and on pull requests, before merging)."
+        },
+        {
+          "lines": [
+            19
+          ],
+          "trap": "committed-secret",
+          "answer": "A personal access token committed in plain text. GitHub already provides `${{ secrets.GITHUB_TOKEN }}` to workflows; use it (or a repository secret) and revoke this token."
+        }
+      ]
+    }
   ]
 }

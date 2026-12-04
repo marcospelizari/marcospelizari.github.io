@@ -86,5 +86,73 @@
         "code": "# WRONG\nARG NPM_TOKEN\nRUN npm install                       # docker history shows the token\n\n# RIGHT: a secret mount — available during this RUN only, never stored\nRUN --mount=type=secret,id=npm_token \\\n    NPM_TOKEN=$(cat /run/secrets/npm_token) npm install\n# docker build --secret id=npm_token,env=NPM_TOKEN ."
       }
     }
+  ],
+  "traps": [
+    {
+      "id": "secret-in-image",
+      "section": "image-security"
+    }
+  ],
+  "drills": [
+    {
+      "id": "orders-image",
+      "code": "FROM maven:3.9-eclipse-temurin-21 AS build\nWORKDIR /src\nCOPY pom.xml .\nRUN mvn -q dependency:go-offline\nCOPY src src\nRUN mvn -q -DskipTests package\n\nFROM eclipse-temurin:latest\nARG DB_PASSWORD\nENV SPRING_DATASOURCE_PASSWORD=$DB_PASSWORD\nWORKDIR /app\nCOPY --from=build /src/target/orders-api.jar app.jar\nUSER 1000\nENTRYPOINT [\"java\", \"-jar\", \"app.jar\"]",
+      "findings": [
+        {
+          "lines": [
+            8
+          ],
+          "trap": "latest-tag",
+          "answer": "The runtime base is `latest`: a rebuild can switch to a new Java major without anyone noticing. Pin `eclipse-temurin:21-jre`."
+        },
+        {
+          "lines": [
+            10
+          ],
+          "trap": "secret-in-image",
+          "answer": "The password becomes an `ENV` in the image: `docker inspect` and `docker history` show it to anyone who can pull the image. Pass it at runtime (an environment variable or a Kubernetes Secret), never at build time."
+        }
+      ]
+    },
+    {
+      "id": "payments-image",
+      "code": "FROM eclipse-temurin:21-jre\nENV PAYMENTS_API_KEY=sk_live_51HxQ2bL8vYk3TzR9mN4pW\nWORKDIR /app\nCOPY target/payments-api.jar app.jar\nENV SERVER_ADDRESS=127.0.0.1\nEXPOSE 8080\nUSER 1000\nENTRYPOINT [\"java\", \"-jar\", \"app.jar\"]",
+      "findings": [
+        {
+          "lines": [
+            2
+          ],
+          "trap": "secret-in-image",
+          "answer": "A live API key written in the Dockerfile: it is in Git and in every copy of the image. Revoke it, and provide the key at runtime from a secret store."
+        },
+        {
+          "lines": [
+            5
+          ],
+          "trap": "bind-localhost",
+          "answer": "Listening on `127.0.0.1` inside the container makes the published port useless. Remove `SERVER_ADDRESS`."
+        }
+      ]
+    },
+    {
+      "id": "compose-full-stack",
+      "code": "services:\n  orders:\n    image: shop/orders-api:3.0.1\n    environment:\n      SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/orders\n      SPRING_KAFKA_BOOTSTRAP_SERVERS: localhost:9092\n    depends_on: [db, kafka]\n  kafka:\n    image: apache/kafka:latest\n  db:\n    image: postgres:16\n    environment:\n      POSTGRES_DB: orders\n      POSTGRES_PASSWORD: local-only",
+      "findings": [
+        {
+          "lines": [
+            6
+          ],
+          "trap": "localhost-in-compose",
+          "answer": "Kafka is another container; from `orders`, `localhost:9092` is nothing. Use `kafka:9092` (and make Kafka advertise that name as its listener)."
+        },
+        {
+          "lines": [
+            9
+          ],
+          "trap": "latest-tag",
+          "answer": "Pin the Kafka image: `latest` can bring a new major with different defaults on the next pull."
+        }
+      ]
+    }
   ]
 }

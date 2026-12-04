@@ -19,7 +19,7 @@ export const TOPIC_GROUPS: TopicGroup[] = [
       },
       {
         slug: 'orientacao-objetos',
-        label: 'Object-Oriented Programming',
+        label: 'OOP & SOLID',
         files: { essencial: 'essencial/orientacao-objetos.json', intermediario: 'intermediario/orientacao-objetos-intermediario.json', avancado: 'avancado/orientacao-objetos-avancado.json' },
       },
       {
@@ -102,7 +102,7 @@ export const TOPIC_GROUPS: TopicGroup[] = [
     topics: [
       {
         slug: 'arquitetura-sistema',
-        label: 'System Architecture',
+        label: 'System Architecture & Design',
         files: { essencial: 'essencial/arquitetura-sistema.json', intermediario: 'intermediario/arquitetura-sistema-intermediario.json', avancado: 'avancado/arquitetura-sistema-avancado.json' },
       },
       {

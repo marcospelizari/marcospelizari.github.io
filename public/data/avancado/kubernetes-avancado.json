@@ -104,5 +104,205 @@
         "code": "# WRONG: 2 replicas, minAvailable 2 -> drain waits forever\nspec:\n  minAvailable: 2\n\n# RIGHT: allow one pod at a time to go\nspec:\n  maxUnavailable: 1"
       }
     }
+  ],
+  "traps": [
+    {
+      "id": "parse-human-output",
+      "section": "advanced-kubectl-output-filters-and-debugging"
+    },
+    {
+      "id": "logs-no-previous",
+      "section": "troubleshooting-a-kubectl-playbook"
+    },
+    {
+      "id": "cronjob-overlap",
+      "section": "statefulsets-jobs-and-cronjobs"
+    },
+    {
+      "id": "secrets-list",
+      "section": "rbac-and-serviceaccounts"
+    },
+    {
+      "id": "pdb-unsatisfiable",
+      "section": "networkpolicy-and-poddisruptionbudget"
+    }
+  ],
+  "drills": [
+    {
+      "id": "restart-crashing",
+      "code": "#!/usr/bin/env bash\nset -euo pipefail\nNS=orders\n\nfor pod in $(kubectl -n \"$NS\" get pods | grep CrashLoopBackOff | awk '{print $1}'); do\n  echo \"== $pod\"\n  kubectl -n \"$NS\" logs \"$pod\" --tail=50\ndone\n\nkubectl get pods | grep Evicted | awk '{print $1}' | xargs -r kubectl delete pod",
+      "findings": [
+        {
+          "lines": [
+            5
+          ],
+          "trap": "parse-human-output",
+          "answer": "This line and the cleanup line parse the human table. Its columns change between kubectl versions and with long names, and `grep` also matches names that contain the word; the script breaks silently. Use structured output: `-o jsonpath`, `-o name` or `--field-selector status.phase=Failed`."
+        },
+        {
+          "lines": [
+            7
+          ],
+          "trap": "logs-no-previous",
+          "answer": "On a crash-looping pod, plain `logs` shows the container that just started, often empty. The crash is in the previous run: `kubectl logs \"$pod\" --previous`."
+        },
+        {
+          "lines": [
+            10
+          ],
+          "trap": "no-namespace",
+          "answer": "The cleanup line has no `-n \"$NS\"`, so it runs in the default namespace and deletes nothing in `orders` (or deletes something else)."
+        }
+      ]
+    },
+    {
+      "id": "oom-hunt",
+      "code": "#!/usr/bin/env bash\nset -euo pipefail\n\nRESTARTS=$(kubectl -n payments get pods | awk 'NR>1 {sum += $4} END {print sum}')\necho \"restarts: $RESTARTS\"\n\nPOD=$(kubectl -n payments get pods -l app=payments-api -o jsonpath='{.items[0].metadata.name}')\nkubectl -n payments describe pod \"$POD\" | grep -A3 \"Last State\"\nkubectl -n payments logs \"$POD\"\nkubectl -n payments delete pod \"$POD\"",
+      "findings": [
+        {
+          "lines": [
+            4
+          ],
+          "trap": "parse-human-output",
+          "answer": "Summing the fourth column assumes it is RESTARTS and a plain number; with \"5 (2m ago)\" or another layout the total is wrong. Read `.status.containerStatuses[*].restartCount` with jsonpath."
+        },
+        {
+          "lines": [
+            9
+          ],
+          "trap": "logs-no-previous",
+          "answer": "The container was OOM-killed and restarted; its logs before the kill are in the previous run. Add `--previous`."
+        },
+        {
+          "lines": [
+            10
+          ],
+          "trap": "delete-pod",
+          "answer": "Deleting the pod throws away the evidence (its previous logs and state) and does not fix anything: the Deployment creates an identical one that will be killed again. Fix the memory request/limit or the leak."
+        }
+      ]
+    },
+    {
+      "id": "release-check",
+      "code": "#!/usr/bin/env bash\nset -euo pipefail\n\nREADY=$(kubectl -n catalog get deploy catalog | tail -n 1 | awk '{print $2}')\nif [[ \"$READY\" != \"3/3\" ]]; then\n  for pod in $(kubectl -n catalog get pods -l app=catalog -o name); do\n    kubectl -n catalog logs \"$pod\" | tail -n 30\n  done\n  kubectl -n catalog rollout undo deploy/catalog\nfi",
+      "findings": [
+        {
+          "lines": [
+            4
+          ],
+          "trap": "parse-human-output",
+          "answer": "Column positions of `get deploy` are not an API. Use `kubectl rollout status deploy/catalog --timeout=5m`, or read `.status.readyReplicas` with jsonpath."
+        },
+        {
+          "lines": [
+            7
+          ],
+          "trap": "logs-no-previous",
+          "answer": "For pods that are restarting, the current container's logs miss the crash. Use `--previous` for those."
+        },
+        {
+          "lines": [
+            9
+          ],
+          "trap": "rollback-no-git",
+          "answer": "The script undoes the release in the cluster only; Git still holds the bad version for the next deploy. Fail the pipeline and revert in Git."
+        }
+      ]
+    },
+    {
+      "id": "billing-jobs",
+      "code": "apiVersion: batch/v1\nkind: CronJob\nmetadata:\n  name: invoice-run\n  namespace: billing\nspec:\n  schedule: \"*/15 * * * *\"\n  jobTemplate:\n    spec:\n      template:\n        spec:\n          serviceAccountName: invoice-run\n          restartPolicy: OnFailure\n          containers:\n            - name: invoice-run\n              image: ghcr.io/shop/billing-jobs:2.4.0\n              args: [\"invoice-run\"]\n---\napiVersion: rbac.authorization.k8s.io/v1\nkind: Role\nmetadata:\n  name: invoice-run\n  namespace: billing\nrules:\n  - apiGroups: [\"\"]\n    resources: [\"secrets\"]\n    verbs: [\"get\", \"list\", \"watch\"]",
+      "findings": [
+        {
+          "lines": [
+            7
+          ],
+          "trap": "cronjob-overlap",
+          "answer": "The default `concurrencyPolicy` is `Allow`: when a run takes longer than 15 minutes, the next one starts alongside it and both invoice the same customers. Add `concurrencyPolicy: Forbid`."
+        },
+        {
+          "lines": [
+            26,
+            27
+          ],
+          "trap": "secrets-list",
+          "answer": "The job needs one Secret, but `list` and `watch` on all Secrets let it read every secret in the namespace. Restrict with `resourceNames: [\"invoice-run-smtp\"]` and `get` only (or mount the Secret and drop the API access)."
+        }
+      ]
+    },
+    {
+      "id": "reports-pdb",
+      "code": "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: reports\n  namespace: reports\nspec:\n  replicas: 2\n  selector:\n    matchLabels: { app: reports }\n  template:\n    metadata:\n      labels: { app: reports }\n    spec:\n      containers:\n        - name: reports\n          image: ghcr.io/shop/reports:5.0.1\n---\napiVersion: policy/v1\nkind: PodDisruptionBudget\nmetadata:\n  name: reports\n  namespace: reports\nspec:\n  minAvailable: 2\n  selector:\n    matchLabels: { app: reports }\n---\napiVersion: batch/v1\nkind: CronJob\nmetadata:\n  name: reports-export\n  namespace: reports\nspec:\n  schedule: \"0 * * * *\"\n  jobTemplate:\n    spec:\n      template:\n        spec:\n          restartPolicy: OnFailure\n          containers:\n            - name: export\n              image: ghcr.io/shop/reports:5.0.1\n              args: [\"export-hourly\"]\n# the export takes 40 to 90 minutes",
+      "findings": [
+        {
+          "lines": [
+            24
+          ],
+          "trap": "pdb-unsatisfiable",
+          "answer": "Two replicas and `minAvailable: 2`: no pod may ever be evicted, so `kubectl drain` hangs and node upgrades stall. Use `maxUnavailable: 1`."
+        },
+        {
+          "lines": [
+            34
+          ],
+          "trap": "cronjob-overlap",
+          "answer": "Runs of up to 90 minutes every hour: with the default `Allow`, two exports run together and write the same files. Use `concurrencyPolicy: Forbid`."
+        }
+      ]
+    },
+    {
+      "id": "sync-worker",
+      "code": "apiVersion: v1\nkind: ServiceAccount\nmetadata:\n  name: sync-worker\n  namespace: integrations\n---\napiVersion: rbac.authorization.k8s.io/v1\nkind: Role\nmetadata:\n  name: sync-worker\n  namespace: integrations\nrules:\n  - apiGroups: [\"\"]\n    resources: [\"secrets\", \"configmaps\"]\n    verbs: [\"get\", \"list\"]\n---\napiVersion: batch/v1\nkind: CronJob\nmetadata:\n  name: partner-sync\n  namespace: integrations\nspec:\n  schedule: \"*/5 * * * *\"\n  concurrencyPolicy: Allow\n  jobTemplate:\n    spec:\n      template:\n        spec:\n          serviceAccountName: sync-worker\n          restartPolicy: Never\n          containers:\n            - name: sync\n              image: ghcr.io/shop/partner-sync:1.3.0\n---\napiVersion: policy/v1\nkind: PodDisruptionBudget\nmetadata:\n  name: partner-api\n  namespace: integrations\nspec:\n  maxUnavailable: 0\n  selector:\n    matchLabels: { app: partner-api }",
+      "findings": [
+        {
+          "lines": [
+            14
+          ],
+          "trap": "secrets-list",
+          "answer": "To read its ConfigMap, the worker got `get` and `list` on Secrets too: it can read every secret in the namespace. Grant only ConfigMaps, or `resourceNames` with `get` for the one Secret it needs."
+        },
+        {
+          "lines": [
+            24
+          ],
+          "trap": "cronjob-overlap",
+          "answer": "Every five minutes with `Allow`: a slow partner makes runs pile up and sync the same records twice. Use `Forbid` (or `Replace`)."
+        },
+        {
+          "lines": [
+            41
+          ],
+          "trap": "pdb-unsatisfiable",
+          "answer": "`maxUnavailable: 0` forbids every voluntary eviction, so draining a node hangs forever. Allow at least one: `maxUnavailable: 1`."
+        }
+      ]
+    },
+    {
+      "id": "gateway-hardening",
+      "code": "apiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRole\nmetadata:\n  name: gateway-certs\nrules:\n  - apiGroups: [\"\"]\n    resources: [\"secrets\"]\n    verbs: [\"get\", \"list\", \"watch\"]\n---\napiVersion: policy/v1\nkind: PodDisruptionBudget\nmetadata:\n  name: gateway\n  namespace: edge\nspec:\n  minAvailable: 100%\n  selector:\n    matchLabels: { app: gateway }\n---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: gateway\n  namespace: edge\nspec:\n  replicas: 3\n  selector:\n    matchLabels: { app: gateway }\n  template:\n    metadata:\n      labels: { app: gateway }\n    spec:\n      containers:\n        - name: gateway\n          image: ghcr.io/shop/gateway:6.1.0\n          livenessProbe:\n            httpGet: { path: /actuator/health, port: 8080 }",
+      "findings": [
+        {
+          "lines": [
+            2
+          ],
+          "trap": "secrets-list",
+          "answer": "A ClusterRole that reads and lists Secrets: bound to the gateway, it can read every secret in every namespace. Use a namespaced Role with `resourceNames` for the certificate Secrets it needs."
+        },
+        {
+          "lines": [
+            16
+          ],
+          "trap": "pdb-unsatisfiable",
+          "answer": "`minAvailable: 100%` means no pod may be evicted, so node drains never finish. Allow one at a time: `maxUnavailable: 1`."
+        },
+        {
+          "lines": [
+            37
+          ],
+          "trap": "liveness-db",
+          "answer": "The aggregate health includes downstream checks; a dependency problem restarts every gateway pod at once. Use the liveness group."
+        }
+      ]
+    }
   ]
 }

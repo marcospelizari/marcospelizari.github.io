@@ -84,5 +84,142 @@
         "code": "<!-- WRONG: hides flaky tests -->\n<configuration>\n  <rerunFailingTestsCount>3</rerunFailingTestsCount>\n</configuration>\n\n// RIGHT: quarantine and fix\n@Tag(\"quarantine\")   // excluded from the PR gate, tracked in a ticket until fixed\n@Test void sendsEmailAfterPayment() { ... }"
       }
     }
+  ],
+  "traps": [
+    {
+      "id": "slice-missing-mock",
+      "section": "spring-test-slices"
+    },
+    {
+      "id": "container-per-class",
+      "section": "testcontainers-and-real-integration"
+    },
+    {
+      "id": "exact-contract",
+      "section": "contract-tests"
+    },
+    {
+      "id": "rerun-flaky",
+      "section": "flaky-tests"
+    }
+  ],
+  "drills": [
+    {
+      "id": "order-controller-test",
+      "code": "@RestController\n@RequestMapping(\"/orders\")\npublic class OrderController {\n\n    private final OrderService orders;\n    private final CustomerService customers;\n\n    public OrderController(OrderService orders, CustomerService customers) {\n        this.orders = orders;\n        this.customers = customers;\n    }\n    // ... endpoints\n}\n\n@WebMvcTest(OrderController.class)\nclass OrderControllerTest {\n\n    @Autowired MockMvc mvc;\n    @MockitoBean OrderService orders;\n\n    @Test\n    void orderEndpoints() throws Exception {\n        when(orders.get(1L)).thenReturn(new OrderResponse(1L, \"NEW\"));\n        when(orders.get(999L)).thenThrow(new OrderNotFoundException(999L));\n\n        mvc.perform(get(\"/orders/1\")).andExpect(status().isOk());\n        mvc.perform(get(\"/orders/999\")).andExpect(status().isNotFound());\n        mvc.perform(post(\"/orders\").contentType(APPLICATION_JSON).content(\"{}\"))\n           .andExpect(status().isBadRequest());\n\n        verify(orders).get(1L);\n        verify(orders).get(999L);\n        verifyNoMoreInteractions(orders);\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            19
+          ],
+          "trap": "slice-missing-mock",
+          "answer": "`@WebMvcTest` creates only the web layer. `OrderController` also needs `CustomerService`, which is neither created nor mocked, so the context fails to start (`No qualifying bean of type 'CustomerService'`). Add `@MockitoBean CustomerService customers;`."
+        },
+        {
+          "lines": [
+            22
+          ],
+          "trap": "many-behaviors",
+          "answer": "Found, not found and validation in one test: split them so a failure names the broken case."
+        },
+        {
+          "lines": [
+            31,
+            32,
+            33
+          ],
+          "trap": "over-verification",
+          "answer": "The status codes already prove the controller called the service. Verifying each call and \"no more interactions\" adds nothing but brittleness."
+        }
+      ]
+    },
+    {
+      "id": "order-repository-it",
+      "code": "@SpringBootTest\n@Testcontainers\nclass OrderRepositoryIT {\n\n    @Container\n    @ServiceConnection\n    static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>(\"postgres:16-alpine\");\n\n    @Autowired OrderRepository orders;\n    @Autowired RecordingEventPublisher publisher;\n\n    @Test\n    void countsPendingOrders() {\n        orders.save(new Order(\"ana\", OrderStatus.PENDING));\n        assertThat(orders.countByStatus(OrderStatus.PENDING)).isEqualTo(1);\n    }\n\n    @RetryingTest(3)\n    void publishesEventAfterSave() throws InterruptedException {\n        orders.save(new Order(\"bruno\", OrderStatus.PAID));\n        Thread.sleep(500);\n        assertThat(publisher.published()).hasSize(1);\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            5,
+            7
+          ],
+          "trap": "container-per-class",
+          "answer": "`@Container` on a static field starts a new PostgreSQL for this class, and every IT class written like this starts its own: the suite spends its time booting databases, and each class gets a new Spring context. Start one shared container in a base class (`static { postgres.start(); }`) that all IT classes extend."
+        },
+        {
+          "lines": [
+            15
+          ],
+          "trap": "shared-test-data",
+          "answer": "`isEqualTo(1)` counts every pending order in the database, including those saved by other tests (`@SpringBootTest` does not roll back). Clean the tables before each test, or assert on the order this test saved."
+        },
+        {
+          "lines": [
+            18,
+            21
+          ],
+          "trap": "rerun-flaky",
+          "answer": "`Thread.sleep(500)` guesses how long the async publish takes, so the test fails on a slow CI machine, and `@RetryingTest` hides that instead of fixing it. Wait for the condition (`await().atMost(5, SECONDS).untilAsserted(...)`, Awaitility) and drop the retries."
+        }
+      ]
+    },
+    {
+      "id": "stock-contract-test",
+      "code": "@ExtendWith(PactConsumerTestExt.class)\n@PactTestFor(providerName = \"stock-service\")\nclass StockClientPactTest {\n\n    @Pact(consumer = \"checkout\")\n    RequestResponsePact stockOfBook(PactDslWithProvider builder) {\n        return builder\n                .given(\"BOOK-01 has stock\")\n                .uponReceiving(\"stock of BOOK-01\")\n                .path(\"/stock/BOOK-01\").method(\"GET\")\n                .willRespondWith().status(200)\n                .body(\"{\\\"sku\\\":\\\"BOOK-01\\\",\\\"quantity\\\":10,\\\"warehouse\\\":\\\"SP-2\\\",\\\"updatedAt\\\":\\\"2024-05-10T10:00:00Z\\\"}\")\n                .toPact();\n    }\n\n    @Test\n    void readsQuantity(MockServer server) {\n        StockClient client = new StockClient(RestClient.create(server.getUrl()));\n        assertThat(client.available(\"BOOK-01\")).isEqualTo(10);\n    }\n}\n\n@WebMvcTest(StockController.class)\nclass StockControllerTest {\n\n    @Autowired MockMvc mvc;\n\n    @Test\n    void returnsStock() throws Exception {\n        mvc.perform(get(\"/stock/BOOK-01\")).andExpect(status().isOk());\n    }\n}\n\nclass StockResponseTest {\n\n    @Test\n    void recordAccessors() {\n        StockResponse response = new StockResponse(\"BOOK-01\", 10);\n        assertThat(response.sku()).isEqualTo(\"BOOK-01\");\n        assertThat(response.quantity()).isEqualTo(10);\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            12
+          ],
+          "trap": "exact-contract",
+          "answer": "The contract fixes exact values for every field, including `warehouse` and `updatedAt`, which checkout never reads. The provider can no longer change them without breaking the pact. Include only the fields the consumer uses, matched by type: `new PactDslJsonBody().stringType(\"sku\").integerType(\"quantity\")`."
+        },
+        {
+          "lines": [
+            26
+          ],
+          "trap": "slice-missing-mock",
+          "answer": "No `@MockitoBean` for the controller's dependencies: the web slice does not create services, so the context fails to start (and the test would not control what the service returns). Mock `StockService` and stub it."
+        },
+        {
+          "lines": [
+            37
+          ],
+          "trap": "coverage-padding",
+          "answer": "Testing a record's generated accessors adds coverage and nothing else."
+        }
+      ]
+    },
+    {
+      "id": "payment-flow-it",
+      "code": "@ExtendWith(PactConsumerTestExt.class)\n@PactTestFor(providerName = \"payments\")\nclass PaymentsPactTest {\n\n    @Pact(consumer = \"orders\")\n    RequestResponsePact paymentStatus(PactDslWithProvider builder) {\n        return builder\n                .uponReceiving(\"status of payment pay_123\")\n                .path(\"/payments/pay_123\").method(\"GET\")\n                .willRespondWith().status(200)\n                .body(new PactDslJsonBody()\n                        .stringValue(\"id\", \"pay_123\")\n                        .stringValue(\"status\", \"APPROVED\")\n                        .decimalValue(\"amount\", new BigDecimal(\"90.00\"))\n                        .stringValue(\"currency\", \"BRL\")\n                        .stringValue(\"createdAt\", \"2024-05-10T10:00:00Z\"))\n                .toPact();\n    }\n\n    @Test\n    void readsApprovedStatus(MockServer server) {\n        PaymentsClient client = new PaymentsClient(RestClient.create(server.getUrl()));\n        assertThat(client.isApproved(\"pay_123\")).isTrue();\n    }\n}\n\n@SpringBootTest\n@Testcontainers\nclass PaymentFlowIT {\n\n    @Container\n    static KafkaContainer kafka = new KafkaContainer(DockerImageName.parse(\"apache/kafka:3.8.0\"));\n\n    @Container\n    @ServiceConnection\n    static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>(\"postgres:16-alpine\");\n\n    @DynamicPropertySource\n    static void kafkaProperties(DynamicPropertyRegistry registry) {\n        registry.add(\"spring.kafka.bootstrap-servers\", kafka::getBootstrapServers);\n    }\n\n    @Autowired OrderService orders;\n    @Autowired OrderRepository repository;\n\n    @RetryingTest(5)\n    void marksOrderPaidWhenPaymentApproved() throws InterruptedException {\n        Long id = orders.place(new PlaceOrder(\"ana\", \"BOOK-01\"));\n        Thread.sleep(2000);\n        assertThat(repository.findById(id).orElseThrow().getStatus()).isEqualTo(OrderStatus.PAID);\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            12,
+            14,
+            15,
+            16
+          ],
+          "trap": "exact-contract",
+          "answer": "`stringValue` and `decimalValue` pin exact values for every field, but the consumer only reads `status`. Any change to the id format, amount or dates breaks the contract for nothing. Match only what is used, by type or by allowed values (`stringMatcher(\"status\", \"APPROVED|DECLINED\")`)."
+        },
+        {
+          "lines": [
+            31,
+            34
+          ],
+          "trap": "container-per-class",
+          "answer": "Two containers started for this class alone, and again for every other class written the same way. Share Kafka and PostgreSQL across the suite from a base class."
+        },
+        {
+          "lines": [
+            46,
+            49
+          ],
+          "trap": "rerun-flaky",
+          "answer": "A fixed 2-second sleep and five retries to make an asynchronous flow pass: on a slow machine it still fails, on a fast one it wastes time, and real timing bugs are hidden. Poll until the order is paid with a timeout (Awaitility), no retries."
+        }
+      ]
+    }
   ]
 }

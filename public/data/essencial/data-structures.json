@@ -184,5 +184,266 @@
         "code": "// WRONG: one stack frame per node -> StackOverflowError on long lists\nint length(Node node) {\n    return node == null ? 0 : 1 + length(node.next);\n}\n\n// RIGHT: iterative, constant stack\nint length(Node node) {\n    int count = 0;\n    for (Node n = node; n != null; n = n.next) count++;\n    return count;\n}"
       }
     }
+  ],
+  "traps": [
+    {
+      "id": "list-contains-loop",
+      "section": "big-o-notation"
+    },
+    {
+      "id": "remove-index",
+      "section": "arrays-and-arraylist"
+    },
+    {
+      "id": "linkedlist-get",
+      "section": "linked-lists"
+    },
+    {
+      "id": "deque-mixed",
+      "section": "stacks-and-queues"
+    },
+    {
+      "id": "hashmap-order",
+      "section": "hash-tables-hashmap-and-hashset"
+    },
+    {
+      "id": "partial-comparator",
+      "section": "trees-and-treemap"
+    },
+    {
+      "id": "binary-search-unsorted",
+      "section": "searching-linear-and-binary-search"
+    },
+    {
+      "id": "subtraction-comparator",
+      "section": "sorting"
+    },
+    {
+      "id": "deep-recursion",
+      "section": "recursion"
+    }
+  ],
+  "drills": [
+    {
+      "id": "block-list",
+      "code": "public record User(String email, String country, int riskScore) { }\n\npublic class BlockList {\n\n    /** Loaded from the abuse database: about 200,000 addresses. */\n    private final List<String> blockedEmails;\n\n    public BlockList(List<String> blockedEmails) {\n        this.blockedEmails = blockedEmails;\n    }\n\n    /** Called for each sign-up batch, typically 100,000 users. */\n    public List<User> allowed(List<User> users) {\n        List<User> allowed = new ArrayList<>();\n        for (User user : users) {\n            if (!blockedEmails.contains(user.email())) {\n                allowed.add(user);\n            }\n        }\n        return allowed;\n    }\n\n    public void unblock(List<Integer> blockedUserIds, int userId) {\n        blockedUserIds.remove(userId);\n    }\n\n    public List<User> riskiestFirst(List<User> users) {\n        List<User> sorted = new ArrayList<>(users);\n        sorted.sort((a, b) -> b.riskScore() - a.riskScore());\n        return sorted;\n    }\n\n    /** One line per country, alphabetical, for the daily email. */\n    public String countryReport(List<User> users) {\n        Map<String, Integer> counts = new HashMap<>();\n        for (User user : users) {\n            counts.merge(user.country(), 1, Integer::sum);\n        }\n        StringBuilder report = new StringBuilder();\n        counts.forEach((country, n) -> report.append(country).append(\": \").append(n).append('\\n'));\n        return report.toString();\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            16
+          ],
+          "trap": "list-contains-loop",
+          "answer": "`List.contains` scans up to 200,000 entries, once per user: about 2 × 10¹⁰ comparisons per batch. Copy the list into a `HashSet` once (`new HashSet<>(blockedEmails)`) and each lookup is O(1)."
+        },
+        {
+          "lines": [
+            24
+          ],
+          "trap": "remove-index",
+          "answer": "`remove(int)` is chosen for an `int` argument: this removes the element at position `userId` (or throws `IndexOutOfBoundsException`), not the id. Use `blockedUserIds.remove(Integer.valueOf(userId))`."
+        },
+        {
+          "lines": [
+            29
+          ],
+          "trap": "subtraction-comparator",
+          "answer": "A comparator written as a subtraction overflows when the scores are far apart (large positive and negative values) and returns the wrong sign, so the order is silently wrong. Use `Comparator.comparingInt(User::riskScore).reversed()`."
+        },
+        {
+          "lines": [
+            40
+          ],
+          "trap": "hashmap-order",
+          "answer": "A `HashMap` iterates in hash order, not alphabetical, and the order can change as the map grows or between JDK versions. Use a `TreeMap` for the alphabetical report."
+        }
+      ]
+    },
+    {
+      "id": "task-runner",
+      "code": "public record Task(String name, int priority, Task next) { }\n\npublic class TaskRunner {\n\n    private final Deque<Task> pending = new ArrayDeque<>();\n    private final List<Task> history = new LinkedList<>();\n\n    /** The most recently submitted task runs first. */\n    public void submit(Task task) {\n        pending.add(task);\n    }\n\n    public Task next() {\n        return pending.pop();\n    }\n\n    public void printHistory() {\n        for (int i = 0; i < history.size(); i++) {\n            System.out.println(history.get(i).name());\n        }\n    }\n\n    public Set<Task> byPriority(Collection<Task> tasks) {\n        Set<Task> ordered = new TreeSet<>(Comparator.comparingInt(Task::priority));\n        ordered.addAll(tasks);\n        return ordered;\n    }\n\n    /** Retry chains can reach hundreds of thousands of tasks. */\n    public int chainLength(Task task) {\n        return task == null ? 0 : 1 + chainLength(task.next());\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            10,
+            14
+          ],
+          "trap": "deque-mixed",
+          "answer": "`add` puts the task at the end, `pop` takes from the front: the oldest task runs first, a queue instead of the stack the comment promises. Use `push` with `pop` for last-in, first-out."
+        },
+        {
+          "lines": [
+            18,
+            19
+          ],
+          "trap": "linkedlist-get",
+          "answer": "`get(i)` on a `LinkedList` walks from the start every time, so this loop is O(n²). Use a for-each loop."
+        },
+        {
+          "lines": [
+            24
+          ],
+          "trap": "partial-comparator",
+          "answer": "A `TreeSet` treats elements that compare as 0 as the same element: two different tasks with the same priority, and only the first is kept. Break ties: `.thenComparing(Task::name)` (and an id if names can repeat)."
+        },
+        {
+          "lines": [
+            31
+          ],
+          "trap": "deep-recursion",
+          "answer": "One stack frame per task: a chain of a few hundred thousand overflows the stack (`StackOverflowError`). Java has no tail-call optimization; count with a loop."
+        }
+      ]
+    },
+    {
+      "id": "leaderboard",
+      "code": "public record Player(long id, String name, String team, int score) { }\n\npublic class Leaderboard {\n\n    private final List<Player> players = new ArrayList<>();\n    private final List<Long> bannedIds = new ArrayList<>();\n\n    public void add(Player player) {\n        players.add(player);\n    }\n\n    public void ban(long playerId) {\n        bannedIds.add(playerId);\n    }\n\n    public boolean isBanned(long playerId) {\n        return Collections.binarySearch(bannedIds, playerId) >= 0;\n    }\n\n    public List<Player> top(int n) {\n        return players.stream()\n                .sorted((a, b) -> b.score() - a.score())\n                .limit(n)\n                .toList();\n    }\n\n    public SortedSet<Player> byName() {\n        SortedSet<Player> sorted = new TreeSet<>(Comparator.comparing(Player::name));\n        sorted.addAll(players);\n        return sorted;\n    }\n\n    /** Points per team for the results page, teams in alphabetical order. */\n    public Map<String, Integer> pointsPerTeam() {\n        Map<String, Integer> points = new HashMap<>();\n        for (Player player : players) {\n            points.merge(player.team(), player.score(), Integer::sum);\n        }\n        return points;\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            17
+          ],
+          "trap": "binary-search-unsorted",
+          "answer": "Ids are banned in any order, so the list is not sorted, and binary search on unsorted data silently answers \"not found\" for ids that are there. Keep banned ids in a `HashSet` (`contains` is O(1))."
+        },
+        {
+          "lines": [
+            22
+          ],
+          "trap": "subtraction-comparator",
+          "answer": "Subtraction overflows for extreme scores and flips the sign. Use `Comparator.comparingInt(Player::score).reversed()`."
+        },
+        {
+          "lines": [
+            28
+          ],
+          "trap": "partial-comparator",
+          "answer": "Two players with the same name compare as equal, so the `TreeSet` keeps only one of them. Add tie-breakers: `.thenComparingLong(Player::id)`."
+        },
+        {
+          "lines": [
+            35
+          ],
+          "trap": "hashmap-order",
+          "answer": "The page wants teams in alphabetical order, but a `HashMap` has no defined order. Return a `TreeMap`."
+        }
+      ]
+    },
+    {
+      "id": "editor-history",
+      "code": "public record LineNode(String text, int words, LineNode next) { }\n\n/** Text editor model. Files can have millions of lines. */\npublic class Editor {\n\n    private final Deque<String> undo = new ArrayDeque<>();\n    private final LinkedList<String> lines = new LinkedList<>();\n    private final List<Integer> bookmarks = new ArrayList<>();\n\n    public void edited(String snapshot) {\n        undo.offer(snapshot);\n    }\n\n    public String undoLast() {\n        return undo.poll();\n    }\n\n    public void removeBookmark(int lineNumber) {\n        bookmarks.remove(lineNumber);\n    }\n\n    public String render() {\n        StringBuilder out = new StringBuilder();\n        for (int i = 0; i < lines.size(); i++) {\n            out.append(i + 1).append(' ').append(lines.get(i)).append('\\n');\n        }\n        return out.toString();\n    }\n\n    public int countWords(LineNode node) {\n        return node == null ? 0 : node.words() + countWords(node.next());\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            11,
+            15
+          ],
+          "trap": "deque-mixed",
+          "answer": "`offer` adds at the end and `poll` takes from the front, so \"undo\" brings back the oldest snapshot, not the last one. An undo stack needs `push` and `pop`."
+        },
+        {
+          "lines": [
+            19
+          ],
+          "trap": "remove-index",
+          "answer": "With an `int`, `List<Integer>.remove` removes by position: this deletes whatever bookmark is at index `lineNumber`. Use `bookmarks.remove(Integer.valueOf(lineNumber))`."
+        },
+        {
+          "lines": [
+            24,
+            25
+          ],
+          "trap": "linkedlist-get",
+          "answer": "`lines.get(i)` walks the linked list from the start on every call: rendering a million-line file is O(n²). Iterate with for-each and keep a counter."
+        },
+        {
+          "lines": [
+            31
+          ],
+          "trap": "deep-recursion",
+          "answer": "One stack frame per line: a file with a million lines overflows the stack. Use a loop over the nodes."
+        }
+      ]
+    },
+    {
+      "id": "catalog-import",
+      "code": "public record Product(String sku, String name, BigDecimal price) { }\n\npublic class Catalog {\n\n    private final List<String> skus = new ArrayList<>();\n    private final LinkedList<Product> recentlyViewed = new LinkedList<>();\n\n    /** Imports a supplier feed (often 50,000 rows), skipping SKUs already in the catalog. */\n    public int importFeed(List<Product> feed) {\n        int added = 0;\n        for (Product product : feed) {\n            if (!skus.contains(product.sku())) {\n                skus.add(product.sku());\n                added++;\n            }\n        }\n        return added;\n    }\n\n    public boolean hasSku(String sku) {\n        return Collections.binarySearch(skus, sku) >= 0;\n    }\n\n    /** Analytics export; the list keeps every product viewed this session (thousands). */\n    public List<String> recentNames() {\n        List<String> names = new ArrayList<>();\n        for (int i = 0; i < recentlyViewed.size(); i++) {\n            names.add(recentlyViewed.get(i).name());\n        }\n        return names;\n    }\n\n    public Set<Product> byPrice(List<Product> products) {\n        TreeSet<Product> sorted = new TreeSet<>(Comparator.comparing(Product::price));\n        sorted.addAll(products);\n        return sorted;\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            12
+          ],
+          "trap": "list-contains-loop",
+          "answer": "`skus.contains` scans the growing list once per feed row: tens of thousands of rows make it O(n²). Keep a `Set<String>` of SKUs (a `LinkedHashSet` if the import order matters)."
+        },
+        {
+          "lines": [
+            21
+          ],
+          "trap": "binary-search-unsorted",
+          "answer": "SKUs are added in feed order, so the list is not sorted and binary search can miss SKUs that are there. Use the set's `contains`."
+        },
+        {
+          "lines": [
+            27
+          ],
+          "trap": "linkedlist-get",
+          "answer": "Indexed access on a `LinkedList` walks from the start on every call: O(n²) for thousands of entries. Use for-each (or `stream().map(...)`)."
+        },
+        {
+          "lines": [
+            34
+          ],
+          "trap": "partial-comparator",
+          "answer": "Products with the same price compare as equal, so the `TreeSet` drops all but one of them. Add a tie-breaker: `.thenComparing(Product::sku)`."
+        }
+      ]
+    },
+    {
+      "id": "fraud-check",
+      "code": "public record Payment(int id, String cardHash, String merchant, long amountCents) { }\n\npublic record LedgerEntry(long amountCents, LedgerEntry previous) { }\n\npublic class FraudCheck {\n\n    /** Card hashes reported as stolen: about a million entries. */\n    private final List<String> stolenCards;\n\n    public FraudCheck(List<String> stolenCards) {\n        this.stolenCards = stolenCards;\n    }\n\n    public List<Payment> suspicious(List<Payment> payments) {\n        List<Payment> result = new ArrayList<>();\n        for (Payment payment : payments) {\n            if (stolenCards.contains(payment.cardHash())) {\n                result.add(payment);\n            }\n        }\n        result.sort((a, b) -> (int) (a.amountCents() - b.amountCents()));\n        return result;\n    }\n\n    public void clearFlag(List<Integer> flaggedPaymentIds, int paymentId) {\n        flaggedPaymentIds.remove(paymentId);\n    }\n\n    /** Totals per merchant, in the order the merchants first appear in the payments. */\n    public Map<String, Long> totals(List<Payment> payments) {\n        Map<String, Long> totals = new HashMap<>();\n        for (Payment payment : payments) {\n            totals.merge(payment.merchant(), payment.amountCents(), Long::sum);\n        }\n        return totals;\n    }\n\n    /** An account's ledger: one entry per transaction since the account was opened. */\n    public long balance(LedgerEntry entry) {\n        return entry == null ? 0 : entry.amountCents() + balance(entry.previous());\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            17
+          ],
+          "trap": "list-contains-loop",
+          "answer": "A linear scan of a million card hashes for every payment. Build a `HashSet` once and look up in O(1)."
+        },
+        {
+          "lines": [
+            21
+          ],
+          "trap": "subtraction-comparator",
+          "answer": "The `long` difference is cast to `int`: large differences are truncated and can change sign, so the sort order is wrong. Use `Comparator.comparingLong(Payment::amountCents)`."
+        },
+        {
+          "lines": [
+            26
+          ],
+          "trap": "remove-index",
+          "answer": "`remove(paymentId)` with an `int` removes by index, not by value. Use `Integer.valueOf(paymentId)`."
+        },
+        {
+          "lines": [
+            31
+          ],
+          "trap": "hashmap-order",
+          "answer": "\"In the order the merchants first appear\" needs a `LinkedHashMap`; a `HashMap` returns them in hash order."
+        },
+        {
+          "lines": [
+            40
+          ],
+          "trap": "deep-recursion",
+          "answer": "Old accounts have hundreds of thousands of entries: one stack frame each overflows the stack. Sum with a loop."
+        }
+      ]
+    },
+    {
+      "id": "ranking-control",
+      "code": "public record Player(long id, String name, int score) { }\n\npublic class Ranking {\n\n    private final Set<Long> bannedIds = new HashSet<>();\n    private final Deque<Player> recentlyUpdated = new ArrayDeque<>();\n\n    public void ban(long playerId) {\n        bannedIds.add(playerId);\n    }\n\n    public List<Player> top(Collection<Player> players, int n) {\n        return players.stream()\n                .filter(p -> !bannedIds.contains(p.id()))\n                .sorted(Comparator.comparingInt(Player::score).reversed()\n                        .thenComparing(Player::name)\n                        .thenComparingLong(Player::id))\n                .limit(n)\n                .toList();\n    }\n\n    public void updated(Player player) {\n        recentlyUpdated.push(player);\n    }\n\n    public Player lastUpdated() {\n        return recentlyUpdated.peek();\n    }\n\n    /** Players per score, highest score first. */\n    public SortedMap<Integer, List<String>> namesByScore(Collection<Player> players) {\n        SortedMap<Integer, List<String>> byScore = new TreeMap<>(Comparator.reverseOrder());\n        for (Player player : players) {\n            byScore.computeIfAbsent(player.score(), score -> new ArrayList<>()).add(player.name());\n        }\n        return byScore;\n    }\n}",
+      "findings": [],
+      "note": "This is a control. Banned ids live in a `HashSet`, the comparator uses `comparingInt` and breaks ties down to the id, the deque is used as a stack (`push`/`peek`), and the `TreeMap` keys are scores, so equal scores share one entry by design. `computeIfAbsent` here is not recursive, so it is safe."
+    }
   ]
 }

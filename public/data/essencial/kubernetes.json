@@ -214,5 +214,294 @@
         "code": "kubectl rollout undo deploy/api-orders     # production is back on 1.4.0...\n# ...but the manifest in Git still says 1.5.0\n\n# RIGHT\ngit revert <commit-that-bumped-to-1.5.0>\ngit push"
       }
     }
+  ],
+  "traps": [
+    {
+      "id": "delete-pod",
+      "section": "cluster-architecture"
+    },
+    {
+      "id": "no-context",
+      "section": "configuring-kubectl-kubeconfig-and-contexts"
+    },
+    {
+      "id": "edit-drift",
+      "section": "kubectl-apply-and-the-declarative-model"
+    },
+    {
+      "id": "bare-pod",
+      "section": "pods"
+    },
+    {
+      "id": "no-namespace",
+      "section": "namespaces-labels-and-selectors"
+    },
+    {
+      "id": "latest-tag",
+      "section": "deployments-and-replicasets"
+    },
+    {
+      "id": "selector-mismatch",
+      "section": "services-stable-address-and-load-balancing"
+    },
+    {
+      "id": "configmap-no-restart",
+      "section": "configmaps-and-secrets"
+    },
+    {
+      "id": "expose-db",
+      "section": "logs-exec-and-port-forward"
+    },
+    {
+      "id": "rollback-no-git",
+      "section": "updates-and-rollback-with-kubectl-rollout"
+    }
+  ],
+  "drills": [
+    {
+      "id": "friday-fix",
+      "code": "# the orders API (namespace \"orders\") logs too much; switch it to INFO\nkubectl get pods\nkubectl -n orders edit configmap orders-api-config\n# LOG_LEVEL: DEBUG -> INFO, saved\nkubectl -n orders get pods\n# the pods still log DEBUG\nkubectl -n orders delete pod orders-api-7d9f8\nkubectl delete -f k8s/debug-tools/",
+      "findings": [
+        {
+          "lines": [
+            2
+          ],
+          "trap": "no-namespace",
+          "answer": "Without `-n orders`, kubectl looks in the context's default namespace and finds nothing. Pass the namespace, or set it once with `kubectl config set-context --current --namespace=orders`."
+        },
+        {
+          "lines": [
+            3
+          ],
+          "trap": "edit-drift",
+          "answer": "A hand edit in the cluster leaves the manifests in Git unchanged: the next `kubectl apply` (or GitOps sync) quietly puts DEBUG back. Change the ConfigMap in Git and apply it."
+        },
+        {
+          "lines": [
+            6
+          ],
+          "trap": "configmap-no-restart",
+          "answer": "Environment variables from a ConfigMap are read only when the container starts, so running pods keep DEBUG. Roll the Deployment: `kubectl -n orders rollout restart deploy/orders-api`."
+        },
+        {
+          "lines": [
+            7
+          ],
+          "trap": "delete-pod",
+          "answer": "Deleting one pod restarts one replica (and briefly removes capacity); the others still have the old value. Use `rollout restart`, which replaces pods one by one."
+        },
+        {
+          "lines": [
+            8
+          ],
+          "trap": "no-context",
+          "answer": "`delete -f` against whatever the current context is: if it is production, the wrong cluster loses resources. Check `kubectl config current-context`, and name it in risky commands: `kubectl --context=dev delete -f ...`."
+        }
+      ]
+    },
+    {
+      "id": "check-the-data",
+      "code": "# a customer says their order is missing; look at the database\nkubectl -n orders expose deploy/postgres --type=LoadBalancer --port=5432\npsql \"host=$(kubectl -n orders get svc postgres -o jsonpath='{.status.loadBalancer.ingress[0].ip}') user=readonly dbname=orders\"\n\n# also start a pod to replay the failed events\nkubectl run replayer --image=ghcr.io/shop/replayer:1.2.0\n\n# the 1.5.0 release is broken: go back\nkubectl -n orders rollout undo deploy/orders-api\nkubectl -n orders delete pod -l app=orders-api\nkubectl -n orders set env deploy/orders-api FEATURE_NEW_CHECKOUT=false",
+      "findings": [
+        {
+          "lines": [
+            2
+          ],
+          "trap": "expose-db",
+          "answer": "A LoadBalancer Service puts the database on a public address, and it is easy to forget it there. Use a private tunnel that closes with Ctrl+C: `kubectl -n orders port-forward svc/postgres 5432:5432`."
+        },
+        {
+          "lines": [
+            6
+          ],
+          "trap": "bare-pod",
+          "answer": "A bare pod is not recreated if its node is drained or fails, and the replay stops half done. Use a Job (or a Deployment for something long-lived)."
+        },
+        {
+          "lines": [
+            9
+          ],
+          "trap": "rollback-no-git",
+          "answer": "`rollout undo` stops the damage, but Git still says 1.5.0 and the next pipeline run redeploys it. Revert the version bump in Git too."
+        },
+        {
+          "lines": [
+            10
+          ],
+          "trap": "delete-pod",
+          "answer": "Deleting all the pods by label drops every replica at once: an outage while new ones start. `rollout undo` already replaces them gradually."
+        },
+        {
+          "lines": [
+            11
+          ],
+          "trap": "edit-drift",
+          "answer": "`set env` changes the cluster only; Git still has the old value, so the next apply turns the feature back on. Change the flag in the manifest."
+        }
+      ]
+    },
+    {
+      "id": "release-night",
+      "code": "kubectl apply -f k8s/\nkubectl -n shop set image deploy/checkout checkout=ghcr.io/shop/checkout:2.3.1\nkubectl -n shop patch configmap checkout-config -p '{\"data\":{\"PAYMENT_TIMEOUT\":\"5s\"}}'\n\n# errors after the release: go back to the previous version\nkubectl -n shop rollout undo deploy/checkout\nkubectl -n shop expose deploy/redis --type=NodePort --port=6379 --name=redis-debug",
+      "findings": [
+        {
+          "lines": [
+            1
+          ],
+          "trap": "no-context",
+          "answer": "Applying everything to whatever context happens to be current. Name it: `kubectl --context=prod apply -f k8s/` (and check `current-context` first)."
+        },
+        {
+          "lines": [
+            2
+          ],
+          "trap": "edit-drift",
+          "answer": "The image is changed by hand, so Git and the cluster now disagree: the next apply goes back to the old image. Bump the tag in the manifest."
+        },
+        {
+          "lines": [
+            3
+          ],
+          "trap": "configmap-no-restart",
+          "answer": "The pods read `PAYMENT_TIMEOUT` at startup and keep the old value. Restart the rollout after changing the ConfigMap (and change it in Git)."
+        },
+        {
+          "lines": [
+            6
+          ],
+          "trap": "rollback-no-git",
+          "answer": "The cluster is back on the old version, but the manifest in Git still has 2.3.1: the next deploy brings it back. Revert in Git as well."
+        },
+        {
+          "lines": [
+            7
+          ],
+          "trap": "expose-db",
+          "answer": "A NodePort opens Redis on every node's address, with no password by default. Use `kubectl port-forward svc/redis 6379:6379`."
+        }
+      ]
+    },
+    {
+      "id": "morning-cleanup",
+      "code": "kubectl get deploy\nkubectl apply -f k8s/catalog/\n# to stop the catalog for maintenance\nkubectl -n catalog delete pod -l app=catalog\nkubectl -n catalog rollout undo deploy/catalog\nkubectl -n catalog edit configmap catalog-config\nkubectl -n catalog get pods -w\nkubectl -n catalog port-forward svc/postgres 5432:5432\nkubectl -n catalog expose pod postgres-0 --type=LoadBalancer --name=pg-public",
+      "findings": [
+        {
+          "lines": [
+            1
+          ],
+          "trap": "no-namespace",
+          "answer": "Without a namespace, `get deploy` shows the default namespace, not the catalog. Pass `-n catalog`."
+        },
+        {
+          "lines": [
+            2
+          ],
+          "trap": "no-context",
+          "answer": "`apply` against whatever context is current, which may be production instead of the cluster you meant. Check `kubectl config current-context` and pass `--context` in commands that change things."
+        },
+        {
+          "lines": [
+            4
+          ],
+          "trap": "delete-pod",
+          "answer": "Deleting pods does not stop an application: the Deployment recreates them in seconds. To stop it, scale it to zero (in the manifest), and to restart pods use `rollout restart`."
+        },
+        {
+          "lines": [
+            5
+          ],
+          "trap": "rollback-no-git",
+          "answer": "Undo in the cluster, but Git keeps the version that was undone; the next deploy repeats it. Revert in Git."
+        },
+        {
+          "lines": [
+            7
+          ],
+          "trap": "configmap-no-restart",
+          "answer": "Watching the pods after editing the ConfigMap shows nothing changing: the running containers keep their environment. `rollout restart` is needed (and the edit belongs in Git)."
+        },
+        {
+          "lines": [
+            9
+          ],
+          "trap": "expose-db",
+          "answer": "A public LoadBalancer for the database, while the port-forward just above already gives private access. Remove `pg-public`."
+        }
+      ]
+    },
+    {
+      "id": "orders-manifests",
+      "code": "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: orders-api\n  namespace: orders\nspec:\n  replicas: 3\n  selector:\n    matchLabels: { app: orders-api }\n  template:\n    metadata:\n      labels: { app: orders-api }\n    spec:\n      containers:\n        - name: orders-api\n          image: ghcr.io/shop/orders-api:latest\n          ports:\n            - containerPort: 8080\n---\napiVersion: v1\nkind: Service\nmetadata:\n  name: orders-api\n  namespace: orders\nspec:\n  selector:\n    app: api-orders\n  ports:\n    - port: 80\n      targetPort: 8080",
+      "findings": [
+        {
+          "lines": [
+            16
+          ],
+          "trap": "latest-tag",
+          "answer": "With `latest`, pushing a new image and applying changes nothing (the template is identical, so there is no rollout), and pods started at different times run different builds. Use a version tag and bump it."
+        },
+        {
+          "lines": [
+            27
+          ],
+          "trap": "selector-mismatch",
+          "answer": "The Service selects `app: api-orders`, but the pods are labelled `app: orders-api`: the Service has no endpoints and every request fails. Make the selector match the pod labels."
+        }
+      ]
+    },
+    {
+      "id": "worker-manifests",
+      "code": "apiVersion: v1\nkind: Pod\nmetadata:\n  name: payments-worker\n  namespace: payments\n  labels:\n    app: payments-worker\nspec:\n  containers:\n    - name: worker\n      image: ghcr.io/shop/payments-worker:latest\n      ports:\n        - containerPort: 8081\n---\napiVersion: v1\nkind: Service\nmetadata:\n  name: payments-worker\n  namespace: payments\nspec:\n  selector:\n    app: payments\n  ports:\n    - port: 8081",
+      "findings": [
+        {
+          "lines": [
+            2
+          ],
+          "trap": "bare-pod",
+          "answer": "A long-running worker as a bare Pod: when its node is drained or dies, it is gone and nothing recreates it. Use a Deployment."
+        },
+        {
+          "lines": [
+            11
+          ],
+          "trap": "latest-tag",
+          "answer": "`latest` cannot be traced or rolled back to. Use a version tag."
+        },
+        {
+          "lines": [
+            22
+          ],
+          "trap": "selector-mismatch",
+          "answer": "The selector `app: payments` does not match the pod label `app: payments-worker`, so the Service has no endpoints."
+        }
+      ]
+    },
+    {
+      "id": "catalog-manifests",
+      "code": "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: catalog\n  namespace: catalog\nspec:\n  replicas: 2\n  selector:\n    matchLabels: { app: catalog, tier: api }\n  template:\n    metadata:\n      labels: { app: catalog, tier: api }\n    spec:\n      containers:\n        - name: catalog\n          image: ghcr.io/shop/catalog:latest\n---\napiVersion: v1\nkind: Pod\nmetadata:\n  name: catalog-indexer\n  namespace: catalog\nspec:\n  containers:\n    - name: indexer\n      image: ghcr.io/shop/catalog-indexer:3.0.2\n---\napiVersion: v1\nkind: Service\nmetadata:\n  name: catalog\n  namespace: catalog\nspec:\n  selector:\n    app: catalog\n    tier: backend\n  ports:\n    - port: 80\n      targetPort: 8080",
+      "findings": [
+        {
+          "lines": [
+            16
+          ],
+          "trap": "latest-tag",
+          "answer": "`latest` again: a new build is never rolled out by `apply`, and replicas can differ. Pin a version."
+        },
+        {
+          "lines": [
+            19
+          ],
+          "trap": "bare-pod",
+          "answer": "The indexer runs continuously as a bare Pod and will not come back after a node failure. Use a Deployment."
+        },
+        {
+          "lines": [
+            36
+          ],
+          "trap": "selector-mismatch",
+          "answer": "A selector matches only pods that have all its labels. The pods have `tier: api`, not `tier: backend`, so the Service has no endpoints."
+        }
+      ]
+    }
   ]
 }

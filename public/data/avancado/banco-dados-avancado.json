@@ -124,5 +124,247 @@
         "code": "// WRONG: runs twice for a redelivered event\nvoid onOrderCreated(OrderCreated e) { stock.reserve(e.items()); }\n\n// RIGHT: INSERT into processed_events (UNIQUE event_id) in the same transaction\n@Transactional\nvoid onOrderCreated(OrderCreated e) {\n    if (!processed.register(e.eventId())) return;   // already handled\n    stock.reserve(e.items());\n}"
       }
     }
+  ],
+  "traps": [
+    {
+      "id": "low-cardinality-index",
+      "section": "index-types-and-partial-indexes"
+    },
+    {
+      "id": "serializable-no-retry",
+      "section": "isolation-levels"
+    },
+    {
+      "id": "deadlock-continue",
+      "section": "deadlocks"
+    },
+    {
+      "id": "partition-key-missing",
+      "section": "scaling-reads-replicas-and-partitioning"
+    },
+    {
+      "id": "non-idempotent-consumer",
+      "section": "distributed-transactions-and-outbox"
+    }
+  ],
+  "drills": [
+    {
+      "id": "partitioned-events",
+      "code": "CREATE TABLE events (\n  id          BIGSERIAL,\n  created_at  TIMESTAMPTZ NOT NULL,\n  type        TEXT        NOT NULL,\n  processed   BOOLEAN     NOT NULL DEFAULT false,\n  payload     JSONB       NOT NULL,\n  PRIMARY KEY (id, created_at)\n) PARTITION BY RANGE (created_at);\n\nCREATE INDEX idx_events_processed ON events (processed);\n\n-- Support: every event of one order\nSELECT * FROM events WHERE payload->>'orderId' = '42';\n\n-- Replay finished: mark the replayed events as processed\nUPDATE events SET processed = true;\n\n-- How long would the retention cleanup take?\nEXPLAIN ANALYZE DELETE FROM events WHERE created_at < now() - INTERVAL '1 year';",
+      "findings": [
+        {
+          "lines": [
+            10
+          ],
+          "trap": "low-cardinality-index",
+          "answer": "Almost every event ends up `processed = true`, so an index on the boolean is ignored for that value and only costs writes. Index the rare case: `CREATE INDEX ... ON events (created_at) WHERE processed = false`."
+        },
+        {
+          "lines": [
+            13
+          ],
+          "trap": "partition-key-missing",
+          "answer": "No `created_at` filter, so the database cannot skip partitions and scans every one, slower than before partitioning. Ask for a date range with the order id (support usually knows roughly when)."
+        },
+        {
+          "lines": [
+            16
+          ],
+          "trap": "missing-where",
+          "answer": "No `WHERE`: every event in every partition is marked processed, not just the replayed ones. Add the condition that identifies the replay (type, date range, ids)."
+        },
+        {
+          "lines": [
+            19
+          ],
+          "trap": "explain-analyze-delete",
+          "answer": "`EXPLAIN ANALYZE` executes the delete: a year of events is gone. Wrap it in `BEGIN; ... ROLLBACK;`. And on a partitioned table, retention should drop or detach old partitions, not delete row by row."
+        }
+      ]
+    },
+    {
+      "id": "account-indexes",
+      "code": "CREATE TABLE accounts (\n  username    VARCHAR(50)  PRIMARY KEY,\n  email       VARCHAR(255) NOT NULL UNIQUE,\n  verified    BOOLEAN      NOT NULL DEFAULT false,\n  created_at  TIMESTAMPTZ  NOT NULL DEFAULT now()\n);\n\nCREATE INDEX idx_accounts_verified ON accounts (verified);\n\nCREATE TABLE logins (\n  username   VARCHAR(50) NOT NULL REFERENCES accounts(username),\n  logged_at  TIMESTAMPTZ NOT NULL,\n  ip         INET        NOT NULL\n) PARTITION BY RANGE (logged_at);\n\n-- Cleanup job: unverified accounts older than a week\nSELECT username FROM accounts\nWHERE verified = false AND created_at < now() - INTERVAL '7 days';\n\n-- Every account with its logins this month, including accounts that did not log in\nSELECT a.username, l.logged_at\nFROM accounts a\nLEFT JOIN logins l ON l.username = a.username\nWHERE l.logged_at >= date_trunc('month', now());\n\n-- Last login of one user\nSELECT max(logged_at) FROM logins WHERE username = :username;",
+      "findings": [
+        {
+          "lines": [
+            2
+          ],
+          "trap": "business-key",
+          "answer": "The username is the primary key and every login row repeats it. Letting users rename themselves now means updating every partition of `logins`. Use a generated id and keep `username` `UNIQUE`."
+        },
+        {
+          "lines": [
+            8
+          ],
+          "trap": "low-cardinality-index",
+          "answer": "Nearly all accounts are verified, so the planner skips this index for `verified = true`, and the cleanup query is better served by a partial index: `CREATE INDEX ... ON accounts (created_at) WHERE verified = false`."
+        },
+        {
+          "lines": [
+            24
+          ],
+          "trap": "left-join-where",
+          "answer": "The `logged_at` condition in `WHERE` removes the accounts with no login this month, the ones the report promises to include. Move it into the `ON` clause."
+        },
+        {
+          "lines": [
+            27
+          ],
+          "trap": "partition-key-missing",
+          "answer": "No `logged_at` filter, so every monthly partition is searched for one user's last login. Bound the search (for example the last 90 days) so only a few partitions are read, and index `(username, logged_at)` in each partition."
+        }
+      ]
+    },
+    {
+      "id": "order-archive",
+      "code": "CREATE TABLE orders (\n  id           BIGSERIAL,\n  customer_id  BIGINT      NOT NULL,\n  is_deleted   BOOLEAN     NOT NULL DEFAULT false,\n  created_at   TIMESTAMPTZ NOT NULL,\n  PRIMARY KEY (id, created_at)\n) PARTITION BY RANGE (created_at);\n\nCREATE INDEX idx_orders_is_deleted ON orders (is_deleted);\n\n-- Support screen: one customer's orders\nSELECT id, created_at\nFROM orders\nWHERE customer_id = :customerId AND is_deleted = false\nORDER BY created_at DESC;\n\n-- Archive report: what each customer spent in 2023\nSELECT o.customer_id, SUM(p.price * i.quantity) AS spent\nFROM orders o\nJOIN order_items i ON i.order_id = o.id\nJOIN products p ON p.id = i.product_id\nWHERE o.created_at >= '2023-01-01' AND o.created_at < '2024-01-01'\nGROUP BY o.customer_id;\n\n-- How long will deleting 2019 take?\nEXPLAIN ANALYZE DELETE FROM orders WHERE created_at < '2020-01-01';",
+      "findings": [
+        {
+          "lines": [
+            9
+          ],
+          "trap": "low-cardinality-index",
+          "answer": "Soft-deleted rows are rare, so `is_deleted = false` matches almost the whole table and this index is never useful for it. Use partial indexes on what is queried: `CREATE INDEX ... ON orders (customer_id, created_at) WHERE is_deleted = false`."
+        },
+        {
+          "lines": [
+            14
+          ],
+          "trap": "partition-key-missing",
+          "answer": "Without a `created_at` bound the customer's query visits every partition. Show recent orders by default (`AND created_at >= now() - INTERVAL '1 year'`) and page further back on demand."
+        },
+        {
+          "lines": [
+            18,
+            21
+          ],
+          "trap": "current-price-history",
+          "answer": "2023 spending is calculated with today's product prices. Sum the `unit_price` stored on each order item."
+        },
+        {
+          "lines": [
+            26
+          ],
+          "trap": "explain-analyze-delete",
+          "answer": "This deletes 2019 for real. Wrap it in `BEGIN; ... ROLLBACK;`, and for a whole old partition use `DROP` or `DETACH PARTITION`, which is instant."
+        }
+      ]
+    },
+    {
+      "id": "shift-booking",
+      "code": "@Service\npublic class ShiftBookingService {\n\n    private static final Logger log = LoggerFactory.getLogger(ShiftBookingService.class);\n\n    private final ShiftRepository shifts;\n    private final CalendarClient calendar;\n\n    public ShiftBookingService(ShiftRepository shifts, CalendarClient calendar) {\n        this.shifts = shifts;\n        this.calendar = calendar;\n    }\n\n    @Transactional(isolation = Isolation.SERIALIZABLE)\n    public void book(Long doctorId, LocalDate day, String shift) {\n        long booked = shifts.countByDoctorIdAndDay(doctorId, day);\n        if (booked >= 2) {\n            throw new TooManyShiftsException(doctorId, day);\n        }\n        shifts.save(new Shift(doctorId, day, shift));\n        calendar.publish(doctorId, day, shift);\n    }\n\n    @Transactional\n    public void swap(Long shiftA, Long shiftB) {\n        Shift a = shifts.findByIdForUpdate(shiftA);\n        Shift b;\n        try {\n            b = shifts.findByIdForUpdate(shiftB);\n        } catch (PessimisticLockingFailureException e) {\n            log.warn(\"Lock conflict on shift {}, trying again\", shiftB);\n            b = shifts.findByIdForUpdate(shiftB);\n        }\n        a.swapDoctorWith(b);\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            14
+          ],
+          "trap": "serializable-no-retry",
+          "answer": "SERIALIZABLE is right for \"at most two shifts per day\", but under load PostgreSQL aborts some of these transactions with SQLSTATE 40001, and with no retry the user gets a 500. Retry the whole method a few times on serialization failures (for example Spring Retry around the transactional call)."
+        },
+        {
+          "lines": [
+            21
+          ],
+          "trap": "slow-call-in-transaction",
+          "answer": "Publishing to the external calendar inside the transaction holds the connection (and the serializable snapshot) while waiting for HTTP, and if the commit then fails the calendar shows a shift that does not exist. Publish after commit (`@TransactionalEventListener`)."
+        },
+        {
+          "lines": [
+            29,
+            30,
+            32
+          ],
+          "trap": "deadlock-continue",
+          "answer": "After a deadlock PostgreSQL has already aborted the transaction, so the second `findByIdForUpdate` fails too (\"current transaction is aborted\"). Let the transaction fail and retry the whole method in a new one, and lock the two shifts in a fixed order (lower id first) so swaps cannot deadlock each other."
+        }
+      ]
+    },
+    {
+      "id": "stock-reservation-consumer",
+      "code": "@Component\npublic class OrderCreatedConsumer {\n\n    private static final Logger log = LoggerFactory.getLogger(OrderCreatedConsumer.class);\n\n    private final StockRepository stock;\n    private final ReservationRepository reservations;\n    private final ReservationReplicaRepository replicaReservations;\n    private final Notifier notifier;\n\n    public OrderCreatedConsumer(StockRepository stock, ReservationRepository reservations,\n                                ReservationReplicaRepository replicaReservations, Notifier notifier) {\n        this.stock = stock;\n        this.reservations = reservations;\n        this.replicaReservations = replicaReservations;\n        this.notifier = notifier;\n    }\n\n    @KafkaListener(topics = \"orders.created\")\n    @Transactional\n    public void on(OrderCreated event) {\n        for (OrderItem item : event.items()) {\n            try {\n                stock.reserve(item.sku(), item.quantity());\n            } catch (CannotAcquireLockException e) {\n                log.warn(\"Lock problem on {}, skipping the item\", item.sku());\n            }\n        }\n        reservations.save(new Reservation(event.orderId()));\n        Reservation saved = replicaReservations.findByOrderId(event.orderId()).orElseThrow();\n        notifier.reserved(saved);\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            21,
+            29
+          ],
+          "trap": "non-idempotent-consumer",
+          "answer": "Kafka delivers at least once: after a rebalance or a restart the same event comes again and the stock is reserved twice. Record the event id in a `processed_events` table with a unique constraint, in the same transaction, and skip events already recorded."
+        },
+        {
+          "lines": [
+            24,
+            25
+          ],
+          "trap": "deadlock-continue",
+          "answer": "After a deadlock the transaction is aborted, so every later statement fails, and \"skipping the item\" would silently reserve a partial order anyway. Let the whole message fail and be retried, and reserve items in a fixed order (sorted by SKU) so two orders cannot deadlock."
+        },
+        {
+          "lines": [
+            30
+          ],
+          "trap": "read-after-write-replica",
+          "answer": "The reservation is not committed yet, and the replica would lag anyway, so `findByOrderId` on the replica fails. Use the saved object, or read from the primary."
+        }
+      ]
+    },
+    {
+      "id": "payment-webhook",
+      "code": "@Component\npublic class PaymentWebhookHandler {\n\n    private final InvoiceRepository invoices;\n    private final LedgerRepository ledger;\n\n    public PaymentWebhookHandler(InvoiceRepository invoices, LedgerRepository ledger) {\n        this.invoices = invoices;\n        this.ledger = ledger;\n    }\n\n    @Transactional(isolation = Isolation.SERIALIZABLE)\n    public void handle(PaymentEvent event) {\n        Invoice invoice = invoices.findById(event.invoiceId()).orElseThrow();\n        invoice.addPayment(event.amount());\n        ledger.save(new LedgerEntry(invoice.getId(), event.amount()));\n    }\n}\n\npublic record AdjustmentForm(LocalDate dueDate, String notes, long version) { }\n\n@Service\npublic class InvoiceAdminService {\n\n    private final InvoiceRepository invoices;\n\n    public InvoiceAdminService(InvoiceRepository invoices) {\n        this.invoices = invoices;\n    }\n\n    @Transactional\n    public void adjust(Long invoiceId, AdjustmentForm form) {\n        Invoice invoice = invoices.findById(invoiceId).orElseThrow();\n        invoice.setDueDate(form.dueDate());\n        invoice.setNotes(form.notes());\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            12
+          ],
+          "trap": "serializable-no-retry",
+          "answer": "Concurrent webhooks for the same invoice will hit serialization failures, and with no retry the handler returns an error. Retry the whole transaction on SQLSTATE 40001 (the provider will also redeliver, which is why idempotency matters)."
+        },
+        {
+          "lines": [
+            13,
+            16
+          ],
+          "trap": "non-idempotent-consumer",
+          "answer": "Payment providers redeliver webhooks (timeouts, their own retries), and each delivery adds the payment again: the invoice looks overpaid and the ledger is wrong. Store the provider's event id with a unique constraint in the same transaction and ignore repeats."
+        },
+        {
+          "lines": [
+            34
+          ],
+          "trap": "version-not-checked",
+          "answer": "The form sends the version but nobody compares it, so an admin working on a stale screen overwrites newer changes. Compare it with the entity's version and answer 409 on a mismatch."
+        }
+      ]
+    },
+    {
+      "id": "ledger-transfers",
+      "code": "@Component\npublic class TransferListener {\n\n    private final LedgerService ledger;\n\n    public TransferListener(LedgerService ledger) {\n        this.ledger = ledger;\n    }\n\n    @RabbitListener(queues = \"transfers\")\n    public void onTransfer(TransferRequested event) {\n        ledger.apply(event.from(), event.to(), event.amount());\n    }\n}\n\n@Service\npublic class LedgerService {\n\n    private static final Logger log = LoggerFactory.getLogger(LedgerService.class);\n\n    private final AccountRepository accounts;\n\n    public LedgerService(AccountRepository accounts) {\n        this.accounts = accounts;\n    }\n\n    @Transactional(isolation = Isolation.SERIALIZABLE)\n    public void apply(Long from, Long to, BigDecimal amount) {\n        accounts.findById(from).orElseThrow().debit(amount);\n        accounts.findById(to).orElseThrow().credit(amount);\n    }\n\n    @Transactional\n    public void applyBatch(List<Transfer> transfers) {\n        for (Transfer transfer : transfers) {\n            try {\n                accounts.findByIdForUpdate(transfer.from()).debit(transfer.amount());\n                accounts.findByIdForUpdate(transfer.to()).credit(transfer.amount());\n            } catch (DeadlockLoserDataAccessException e) {\n                log.warn(\"Deadlock on transfer {}, continuing\", transfer.id());\n            }\n        }\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            11,
+            12
+          ],
+          "trap": "non-idempotent-consumer",
+          "answer": "RabbitMQ redelivers a message whose ack was lost, and the transfer is applied twice. Carry a transfer id in the message and record it with a unique constraint in the same transaction as the debit and credit."
+        },
+        {
+          "lines": [
+            27
+          ],
+          "trap": "serializable-no-retry",
+          "answer": "Serializable transfers will sometimes fail with a serialization error; without a retry the message is rejected (or retried forever by the broker with no backoff). Retry the transaction a few times on SQLSTATE 40001, then dead-letter."
+        },
+        {
+          "lines": [
+            39,
+            40
+          ],
+          "trap": "deadlock-continue",
+          "answer": "After the deadlock the transaction is aborted: every following transfer in the batch fails, and the commit fails at the end. One deadlock loses the whole batch while the log says \"continuing\". Retry the batch (or each transfer) in a new transaction, and lock accounts in id order to avoid the deadlock."
+        }
+      ]
+    }
   ]
 }

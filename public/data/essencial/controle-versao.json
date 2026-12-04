@@ -255,5 +255,251 @@
         "code": "git tag -a v1.4.0 -m \"Release 1.4.0\"\ngit push                  # pushes commits, NOT tags\n\n# RIGHT\ngit push origin v1.4.0    # or: git push --follow-tags"
       }
     }
+  ],
+  "traps": [
+    {
+      "id": "git-add-all",
+      "section": "basic-workflow-clone-commit-and-push"
+    },
+    {
+      "id": "conflict-markers",
+      "section": "branches-and-merging"
+    },
+    {
+      "id": "rebase-shared",
+      "section": "merge-vs-rebase"
+    },
+    {
+      "id": "gitignore-tracked",
+      "section": "gitignore"
+    },
+    {
+      "id": "restore-discard",
+      "section": "status-diff-and-restore"
+    },
+    {
+      "id": "reset-pushed",
+      "section": "revert-and-reset"
+    },
+    {
+      "id": "stash-untracked",
+      "section": "git-stash"
+    },
+    {
+      "id": "vague-message",
+      "section": "conventional-commits"
+    },
+    {
+      "id": "tag-not-pushed",
+      "section": "tags-and-semantic-versioning"
+    }
+  ],
+  "drills": [
+    {
+      "id": "feature-session",
+      "code": "git switch -c feature/login\n# edit the login controller, run the app locally with a .env file\ngit add .\ngit commit -m \"fix\"\ngit push -u origin feature/login\n\n# after the merge, tag the release that the pipeline deploys\ngit switch main\ngit pull\ngit tag -a v1.4.0 -m \"Release 1.4.0\"\ngit push",
+      "findings": [
+        {
+          "lines": [
+            3
+          ],
+          "trap": "git-add-all",
+          "answer": "`git add .` stages everything, including the `.env` with passwords, build output and IDE files, and they go into history. Check `git status` and `git diff --staged` first, and add the files you mean."
+        },
+        {
+          "lines": [
+            4
+          ],
+          "trap": "vague-message",
+          "answer": "\"fix\" says nothing: not what changed, and not why. Use a message with a type, a scope and the reason: `feat(auth): add login endpoint`, with a body explaining why when it is not obvious."
+        },
+        {
+          "lines": [
+            11
+          ],
+          "trap": "tag-not-pushed",
+          "answer": "`git push` does not push tags, so `v1.4.0` exists only on this laptop and the release pipeline never starts. Push it: `git push origin v1.4.0` (or `git push --follow-tags`)."
+        }
+      ]
+    },
+    {
+      "id": "merge-and-undo",
+      "code": "git switch main\ngit pull\ngit merge feature/coupons\n# CONFLICT (content): Merge conflict in src/main/java/com/shop/PriceService.java\ngit add src/main/java/com/shop/PriceService.java\ngit commit --no-edit\ngit push\n\n# an hour later: the merge broke production, undo it\ngit reset --hard HEAD~1\ngit push --force",
+      "findings": [
+        {
+          "lines": [
+            6
+          ],
+          "trap": "conflict-markers",
+          "answer": "The conflicting file was staged and committed without being resolved, so `<<<<<<<` markers are in `PriceService.java` and it no longer compiles. Edit the file, then check with `git diff --cached --check` before committing."
+        },
+        {
+          "lines": [
+            10,
+            11
+          ],
+          "trap": "reset-pushed",
+          "answer": "The merge was already pushed and pulled by others; resetting and force-pushing `main` rewrites shared history, and the next person to push can bring the merge back or lose work. Undo with a new commit: `git revert -m 1 <merge-hash>` and a normal push."
+        }
+      ]
+    },
+    {
+      "id": "park-work",
+      "code": "# .env was committed last month; stop tracking it\necho \".env\" >> .gitignore\ngit add .gitignore\ngit commit -m \"chore: ignore .env\"\n\n# a quick fix is needed on main; the current work includes a new TaxRule.java\ngit stash\ngit switch main\n\n# undo an experiment in OrderService (not sure yet if it is needed)\ngit restore src/main/java/com/shop/OrderService.java",
+      "findings": [
+        {
+          "lines": [
+            2
+          ],
+          "trap": "gitignore-tracked",
+          "answer": "`.gitignore` only affects untracked files: `.env` is already tracked, so Git keeps tracking every change to it. Run `git rm --cached .env` and commit. Because it held secrets, rotate them too: they stay in history."
+        },
+        {
+          "lines": [
+            7
+          ],
+          "trap": "stash-untracked",
+          "answer": "`git stash` does not take untracked files: the new `TaxRule.java` stays in the working directory and follows you to `main`, where it can be committed by accident. Use `git stash push -u -m \"wip tax rule\"`."
+        },
+        {
+          "lines": [
+            11
+          ],
+          "trap": "restore-discard",
+          "answer": "`git restore` throws away uncommitted changes for good: they were never committed, so not even the reflog can bring them back. When unsure, stash them (`git stash push -m \"experiment\" -- <file>`)."
+        }
+      ]
+    },
+    {
+      "id": "tidy-main",
+      "code": "git switch main\ngit pull\n# squash the last four commits on main into one before the release\ngit rebase -i HEAD~4\ngit push --force\n\ngit commit --allow-empty -m \"changes\"\ngit tag -a v2.0.0 -m \"Release 2.0.0\"\ngit push",
+      "findings": [
+        {
+          "lines": [
+            4,
+            5
+          ],
+          "trap": "rebase-shared",
+          "answer": "Rewriting `main`, which everyone has pulled, and force-pushing it: everyone's history now differs from the remote, and commits get lost or duplicated when they sync. Never rewrite shared branches; rebase only your own branch, before it is shared."
+        },
+        {
+          "lines": [
+            7
+          ],
+          "trap": "vague-message",
+          "answer": "\"changes\" explains nothing. A commit message says what and why (`chore(release): prepare 2.0.0`)."
+        },
+        {
+          "lines": [
+            9
+          ],
+          "trap": "tag-not-pushed",
+          "answer": "The tag stays local; `git push` does not send it. Use `git push origin v2.0.0`."
+        }
+      ]
+    },
+    {
+      "id": "quick-fix",
+      "code": "# working on feature/tax-rules: changed TaxService.java and created TaxRule.java\ngit stash\ngit switch main\ngit pull\n# fix the typo in the checkout page\ngit add .\ngit commit -m \"fix(checkout): correct the button label\"\ngit push\n\n# the fix had a mistake; take it back\ngit reset --hard HEAD~1\ngit push --force\n\ngit switch feature/tax-rules\ngit stash pop\ngit restore .",
+      "findings": [
+        {
+          "lines": [
+            2
+          ],
+          "trap": "stash-untracked",
+          "answer": "The new `TaxRule.java` is untracked, so it is not stashed: it comes along to `main`, and the next step commits it there. Use `git stash push -u`."
+        },
+        {
+          "lines": [
+            6
+          ],
+          "trap": "git-add-all",
+          "answer": "`git add .` stages everything in the working directory, here including the unfinished `TaxRule.java`. Stage only the file you fixed, and check `git diff --staged`."
+        },
+        {
+          "lines": [
+            11,
+            12
+          ],
+          "trap": "reset-pushed",
+          "answer": "The commit is already on the shared `main`. Use `git revert <hash>` and push normally instead of rewriting history."
+        },
+        {
+          "lines": [
+            16
+          ],
+          "trap": "restore-discard",
+          "answer": "Right after bringing the work back, `git restore .` throws away every uncommitted change on the branch, permanently. Restore only the specific files you mean to discard."
+        }
+      ]
+    },
+    {
+      "id": "config-cleanup",
+      "code": "git switch feature/config\n# application-local.yml (with a database password) is already in the repository\necho \"src/main/resources/application-local.yml\" >> .gitignore\ngit add .\ngit commit -m \"chore: ignore local config\"\ngit fetch origin\ngit rebase origin/main\n# CONFLICT (content): Merge conflict in src/main/resources/application.yml\ngit add src/main/resources/application.yml\ngit rebase --continue\ngit push --force origin main",
+      "findings": [
+        {
+          "lines": [
+            3
+          ],
+          "trap": "gitignore-tracked",
+          "answer": "Adding an already tracked file to `.gitignore` changes nothing: it stays tracked. `git rm --cached` it, commit, and rotate the password, which is in history."
+        },
+        {
+          "lines": [
+            4
+          ],
+          "trap": "git-add-all",
+          "answer": "Stages everything that changed, including the local config this commit is meant to stop tracking. Add `.gitignore` only, after `git status`."
+        },
+        {
+          "lines": [
+            10
+          ],
+          "trap": "conflict-markers",
+          "answer": "The conflicted file was staged without being resolved, so the markers go into the commit and the YAML no longer parses. Resolve it and run `git diff --cached --check` before continuing."
+        },
+        {
+          "lines": [
+            11
+          ],
+          "trap": "rebase-shared",
+          "answer": "The rebased feature branch is force-pushed onto `main`, replacing everyone's shared history. Push your own branch (`git push --force-with-lease origin feature/config`) and merge through a pull request."
+        }
+      ]
+    },
+    {
+      "id": "release-prep",
+      "code": "git switch main\ngit pull\ngit merge release/3.1\n# CONFLICT (content): Merge conflict in CHANGELOG.md\ngit commit -am \"merge\"\necho \"target/\" >> .gitignore\ngit commit -am \"update\"\ngit tag v3.1.0\ngit push",
+      "findings": [
+        {
+          "lines": [
+            5
+          ],
+          "trap": "conflict-markers",
+          "answer": "`commit -am` stages the conflicted file as it is, markers and all. Resolve the changelog first and check with `git diff --cached --check`."
+        },
+        {
+          "lines": [
+            6
+          ],
+          "trap": "gitignore-tracked",
+          "answer": "If `target/` was ever committed (and `-a` keeps committing tracked files), ignoring it has no effect. `git rm -r --cached target` and commit."
+        },
+        {
+          "lines": [
+            7
+          ],
+          "trap": "vague-message",
+          "answer": "\"update\" (and \"merge\") say nothing about what or why. Write what the commit does: `chore(build): stop tracking target/`."
+        },
+        {
+          "lines": [
+            9
+          ],
+          "trap": "tag-not-pushed",
+          "answer": "The tag was created but never pushed. `git push origin v3.1.0`."
+        }
+      ]
+    }
   ]
 }

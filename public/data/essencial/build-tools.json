@@ -162,5 +162,181 @@
         "code": "// WRONG: removed in Gradle 7\ndependencies {\n    compile(\"org.springframework.boot:spring-boot-starter-web\")\n    testCompile(\"junit:junit:4.13.2\")\n}\n// Could not find method compile() for arguments ...\n\n// RIGHT\ndependencies {\n    implementation(\"org.springframework.boot:spring-boot-starter-web\")\n    testImplementation(\"org.springframework.boot:spring-boot-starter-test\")\n}"
       }
     }
+  ],
+  "traps": [
+    {
+      "id": "snapshot-dependency",
+      "section": "the-pom-xml"
+    },
+    {
+      "id": "clean-install",
+      "section": "the-maven-lifecycle"
+    },
+    {
+      "id": "missing-test-scope",
+      "section": "dependencies-and-scopes"
+    },
+    {
+      "id": "test-skip",
+      "section": "running-tests-with-maven"
+    },
+    {
+      "id": "override-managed-version",
+      "section": "spring-boot-with-maven"
+    },
+    {
+      "id": "gradle-compile",
+      "section": "gradle-basics"
+    }
+  ],
+  "drills": [
+    {
+      "id": "orders-pom",
+      "code": "<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n  <modelVersion>4.0.0</modelVersion>\n\n  <parent>\n    <groupId>org.springframework.boot</groupId>\n    <artifactId>spring-boot-starter-parent</artifactId>\n    <version>3.4.1</version>\n  </parent>\n\n  <groupId>com.shop</groupId>\n  <artifactId>orders-api</artifactId>\n  <version>1.8.0</version>\n\n  <dependencies>\n    <dependency>\n      <groupId>org.springframework.boot</groupId>\n      <artifactId>spring-boot-starter-web</artifactId>\n    </dependency>\n    <dependency>\n      <groupId>com.fasterxml.jackson.core</groupId>\n      <artifactId>jackson-databind</artifactId>\n      <version>2.18.0</version>\n    </dependency>\n    <dependency>\n      <groupId>com.shop</groupId>\n      <artifactId>shop-common</artifactId>\n      <version>2.1.0-SNAPSHOT</version>\n    </dependency>\n    <dependency>\n      <groupId>org.springframework.boot</groupId>\n      <artifactId>spring-boot-starter-test</artifactId>\n    </dependency>\n  </dependencies>\n</project>",
+      "findings": [
+        {
+          "lines": [
+            22
+          ],
+          "trap": "override-managed-version",
+          "answer": "Spring Boot already manages Jackson and tests it with the rest of the stack. A hand-written version overrides that combination and can fail at runtime when Spring calls something that version lacks. Remove the `<version>`, or override the managed property (`jackson-bom.version`) on purpose, for example for a security fix."
+        },
+        {
+          "lines": [
+            27
+          ],
+          "trap": "snapshot-dependency",
+          "answer": "`1.8.0` is a release, but it depends on a `-SNAPSHOT` that can change at any time: the same commit builds differently tomorrow. Depend on a released `shop-common` version."
+        },
+        {
+          "lines": [
+            31
+          ],
+          "trap": "missing-test-scope",
+          "answer": "No `<scope>test</scope>`: the test starter (JUnit, Mockito, AssertJ) becomes a compile dependency, ships inside the production JAR and can be imported by production code. Add the test scope."
+        }
+      ]
+    },
+    {
+      "id": "build-script",
+      "code": "#!/usr/bin/env bash\nset -euo pipefail\n\ncd \"$(dirname \"$0\")\"\n\necho \"Formatting...\"\n./mvnw spotless:apply\n\necho \"Building...\"\n./mvnw clean install\n\necho \"Packaging the image...\"\n./mvnw package -Dmaven.test.skip=true\ndocker build -t orders-api:dev .",
+      "findings": [
+        {
+          "lines": [
+            10
+          ],
+          "trap": "clean-install",
+          "answer": "`clean` throws away compiled classes so every run starts from zero, and `install` copies the artifacts into `~/.m2`, where other local projects pick them up instead of the released versions. For a check before pushing, `./mvnw verify` is enough."
+        },
+        {
+          "lines": [
+            13
+          ],
+          "trap": "test-skip",
+          "answer": "`-Dmaven.test.skip=true` does not even compile the tests, so broken test code goes unnoticed. The tests already ran above; to package without running them again, `-DskipTests` (which still compiles them)."
+        }
+      ]
+    },
+    {
+      "id": "gradle-kotlin-build",
+      "code": "plugins {\n    java\n    id(\"org.springframework.boot\") version \"3.4.1\"\n    id(\"io.spring.dependency-management\") version \"1.1.7\"\n}\n\ngroup = \"com.shop\"\nversion = \"2.0.0\"\n\nrepositories {\n    mavenCentral()\n}\n\ndependencies {\n    compile(\"org.springframework.boot:spring-boot-starter-web\")\n    implementation(\"org.flywaydb:flyway-core:9.22.3\")\n    implementation(\"org.junit.jupiter:junit-jupiter\")\n    testImplementation(\"org.springframework.boot:spring-boot-starter-test\")\n}",
+      "findings": [
+        {
+          "lines": [
+            15
+          ],
+          "trap": "gradle-compile",
+          "answer": "`compile` was removed in Gradle 7: the build fails with \"Could not find method compile()\". Use `implementation`."
+        },
+        {
+          "lines": [
+            16
+          ],
+          "trap": "override-managed-version",
+          "answer": "Spring Boot 3.4 manages Flyway (10.x) and pins it for you. Forcing an old 9.x version fights the tested combination and can break at startup. Drop the version."
+        },
+        {
+          "lines": [
+            17
+          ],
+          "trap": "missing-test-scope",
+          "answer": "JUnit with `implementation` goes into the production classpath and JAR. Use `testImplementation` (the test starter below already brings it)."
+        }
+      ]
+    },
+    {
+      "id": "payments-pom",
+      "code": "<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n  <modelVersion>4.0.0</modelVersion>\n\n  <parent>\n    <groupId>org.springframework.boot</groupId>\n    <artifactId>spring-boot-starter-parent</artifactId>\n    <version>3.4.1</version>\n  </parent>\n\n  <groupId>com.shop</groupId>\n  <artifactId>payments-api</artifactId>\n  <version>3.0.2</version>\n\n  <dependencies>\n    <dependency>\n      <groupId>org.springframework.boot</groupId>\n      <artifactId>spring-boot-starter-data-jpa</artifactId>\n    </dependency>\n    <dependency>\n      <groupId>org.hibernate.orm</groupId>\n      <artifactId>hibernate-core</artifactId>\n      <version>6.2.0.Final</version>\n    </dependency>\n    <dependency>\n      <groupId>com.shop</groupId>\n      <artifactId>shop-security</artifactId>\n      <version>1.4.0-SNAPSHOT</version>\n    </dependency>\n    <dependency>\n      <groupId>org.mockito</groupId>\n      <artifactId>mockito-core</artifactId>\n    </dependency>\n    <dependency>\n      <groupId>org.assertj</groupId>\n      <artifactId>assertj-core</artifactId>\n      <scope>test</scope>\n    </dependency>\n  </dependencies>\n</project>",
+      "findings": [
+        {
+          "lines": [
+            22
+          ],
+          "trap": "override-managed-version",
+          "answer": "Hibernate is managed by Spring Boot (6.6 for Boot 3.4). Pinning 6.2 by hand mixes an older Hibernate with a Spring Data JPA built for the newer one. Remove the version."
+        },
+        {
+          "lines": [
+            27
+          ],
+          "trap": "snapshot-dependency",
+          "answer": "A release (`3.0.2`) that depends on a snapshot is not reproducible: `shop-security` can change under it at any time. Use a released version."
+        },
+        {
+          "lines": [
+            31
+          ],
+          "trap": "missing-test-scope",
+          "answer": "Mockito without the test scope ends up in the production JAR. Add `<scope>test</scope>`, as AssertJ has."
+        }
+      ]
+    },
+    {
+      "id": "pre-push-check",
+      "code": "#!/usr/bin/env bash\nset -euo pipefail\n\nfor module in shop-common shop-domain shop-api; do\n  (cd \"$module\" && ../mvnw clean install)\ndone\n\n./mvnw -pl shop-api package -Dmaven.test.skip=true\necho \"Ready to push.\"",
+      "findings": [
+        {
+          "lines": [
+            5
+          ],
+          "trap": "clean-install",
+          "answer": "Building each module from scratch and installing it into `~/.m2` is slow and leaves local copies that other projects may resolve instead of the published ones. From the root, `./mvnw verify` builds the modules in order (or `-pl shop-api -am` for one module and what it needs)."
+        },
+        {
+          "lines": [
+            8
+          ],
+          "trap": "test-skip",
+          "answer": "A pre-push check that does not even compile the tests: test code broken by the change is only found later by CI. Run the tests (`verify`), or at least use `-DskipTests` so they compile."
+        }
+      ]
+    },
+    {
+      "id": "gradle-groovy-build",
+      "code": "plugins {\n    id 'java'\n    id 'org.springframework.boot' version '3.4.1'\n    id 'io.spring.dependency-management' version '1.1.7'\n}\n\ngroup = 'com.shop'\nversion = '3.2.0'\n\nrepositories {\n    mavenCentral()\n}\n\ndependencies {\n    compile 'org.springframework.boot:spring-boot-starter-data-jpa'\n    testCompile 'org.springframework.boot:spring-boot-starter-test'\n    implementation 'com.shop:shop-common:2.1.0-SNAPSHOT'\n    runtimeOnly 'org.postgresql:postgresql'\n}",
+      "findings": [
+        {
+          "lines": [
+            15,
+            16
+          ],
+          "trap": "gradle-compile",
+          "answer": "`compile` and `testCompile` were removed in Gradle 7, so the build fails. Use `implementation` and `testImplementation`."
+        },
+        {
+          "lines": [
+            17
+          ],
+          "trap": "snapshot-dependency",
+          "answer": "Release `3.2.0` depends on a snapshot that can change at any time, so it cannot be rebuilt the same way. Use a released `shop-common`."
+        }
+      ]
+    },
+    {
+      "id": "pom-control",
+      "code": "<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n  <modelVersion>4.0.0</modelVersion>\n\n  <parent>\n    <groupId>org.springframework.boot</groupId>\n    <artifactId>spring-boot-starter-parent</artifactId>\n    <version>3.4.1</version>\n  </parent>\n\n  <groupId>com.shop</groupId>\n  <artifactId>catalog-api</artifactId>\n  <version>0.9.0-SNAPSHOT</version>\n\n  <properties>\n    <java.version>21</java.version>\n  </properties>\n\n  <dependencies>\n    <dependency>\n      <groupId>org.springframework.boot</groupId>\n      <artifactId>spring-boot-starter-web</artifactId>\n    </dependency>\n    <dependency>\n      <groupId>com.shop</groupId>\n      <artifactId>shop-common</artifactId>\n      <version>2.0.3</version>\n    </dependency>\n    <dependency>\n      <groupId>org.springframework.boot</groupId>\n      <artifactId>spring-boot-starter-test</artifactId>\n      <scope>test</scope>\n    </dependency>\n  </dependencies>\n</project>",
+      "findings": [],
+      "note": "This is a control. The project itself is a snapshot (work in progress), which is normal; it depends on a released `shop-common`. Spring-managed libraries have no version, and the test starter has the test scope."
+    }
   ]
 }

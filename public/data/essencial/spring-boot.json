@@ -216,5 +216,167 @@
         "code": "// WRONG: the entity goes straight to JSON\n@GetMapping(\"/users/{id}\")\npublic User get(@PathVariable Long id) { return repository.findById(id).orElseThrow(); }\n// -> {\"id\":1,\"name\":\"Ana\",\"passwordHash\":\"$2a$10$...\"}\n\n// RIGHT: a DTO with only the public fields\n@GetMapping(\"/users/{id}\")\npublic UserResponse get(@PathVariable Long id) {\n    return UserResponse.from(repository.findById(id).orElseThrow());\n}"
       }
     }
+  ],
+  "traps": [
+    {
+      "id": "ambiguous-bean",
+      "section": "inversion-of-control-and-dependency-injection"
+    },
+    {
+      "id": "controller-view-name",
+      "section": "core-annotations"
+    },
+    {
+      "id": "logic-in-controller",
+      "section": "spring-mvc"
+    },
+    {
+      "id": "findall-filter",
+      "section": "spring-data-jpa"
+    },
+    {
+      "id": "property-typo",
+      "section": "configuration-properties"
+    },
+    {
+      "id": "missing-valid",
+      "section": "data-validation"
+    },
+    {
+      "id": "matcher-order",
+      "section": "spring-security-basics"
+    },
+    {
+      "id": "entity-in-response",
+      "section": "dtos-and-mapping"
+    }
+  ],
+  "drills": [
+    {
+      "id": "order-controller",
+      "code": "public record CreateOrderRequest(\n        @NotNull Long customerId,\n        @NotEmpty List<@Valid OrderItemRequest> items) { }\n\npublic record OrderItemRequest(@NotNull Long productId, @Positive int quantity) { }\n\n@RestController\n@RequestMapping(\"/orders\")\npublic class OrderController {\n\n    private final OrderRepository orderRepository;\n    private final ProductRepository productRepository;\n\n    public OrderController(OrderRepository orderRepository, ProductRepository productRepository) {\n        this.orderRepository = orderRepository;\n        this.productRepository = productRepository;\n    }\n\n    @PostMapping\n    public Order create(\n            @RequestBody CreateOrderRequest request) {\n        if (request.items().isEmpty()) {\n            throw new IllegalArgumentException(\"Empty order\");\n        }\n        BigDecimal total = BigDecimal.ZERO;\n        for (OrderItemRequest item : request.items()) {\n            Product product = productRepository.findById(item.productId()).orElseThrow();\n            total = total.add(product.getPrice().multiply(BigDecimal.valueOf(item.quantity())));\n        }\n        return orderRepository.save(new Order(request.customerId(), request.items(), total));\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            20
+          ],
+          "trap": "entity-in-response",
+          "answer": "Returns the JPA entity: every field goes to the client, the API changes whenever the table changes, and lazy relations can throw `LazyInitializationException` during serialization. Return a response DTO (`OrderResponse.from(order)`), with `201 Created`."
+        },
+        {
+          "lines": [
+            21
+          ],
+          "trap": "missing-valid",
+          "answer": "Without `@Valid` the annotations on `CreateOrderRequest` are never checked: a null customer or a quantity of `-3` goes straight through. Add `@Valid` before `@RequestBody` (and the validation starter must be on the classpath)."
+        },
+        {
+          "lines": [
+            22,
+            25
+          ],
+          "trap": "logic-in-controller",
+          "answer": "Rules and database work in the controller: the empty-order check (which `@NotEmpty` would already do), the total, one product query per item. None of it can be reused or tested without HTTP, and `IllegalArgumentException` becomes a 500. Move it to an `OrderService`; the controller only translates HTTP."
+        }
+      ]
+    },
+    {
+      "id": "user-controller",
+      "code": "@Controller\n@RequestMapping(\"/users\")\npublic class UserController {\n\n    private final UserRepository users;\n\n    public UserController(UserRepository users) {\n        this.users = users;\n    }\n\n    @GetMapping(\"/{id}\")\n    public User get(@PathVariable Long id) {\n        return users.findById(id).orElseThrow();\n    }\n\n    @GetMapping(\"/active\")\n    public List<User> active() {\n        return users.findAll().stream()\n                .filter(User::isActive)\n                .toList();\n    }\n\n    @PostMapping\n    @ResponseStatus(HttpStatus.CREATED)\n    public void create(@RequestBody CreateUserRequest request) {\n        users.save(new User(request.name(), request.email()));\n    }\n}\n\npublic record CreateUserRequest(@NotBlank String name, @NotBlank @Email String email) { }",
+      "findings": [
+        {
+          "lines": [
+            1
+          ],
+          "trap": "controller-view-name",
+          "answer": "`@Controller` treats the return value as a view to render, not as the response body, so these JSON endpoints fail looking for templates. For an API use `@RestController` (`@Controller` + `@ResponseBody`)."
+        },
+        {
+          "lines": [
+            12,
+            17
+          ],
+          "trap": "entity-in-response",
+          "answer": "The `User` entity goes to the client as is, password hash and all internal fields included. Map to a `UserResponse` with only the public fields."
+        },
+        {
+          "lines": [
+            18,
+            19
+          ],
+          "trap": "findall-filter",
+          "answer": "`findAll()` loads every user into memory to keep a few. With a big table that is slow and can run out of memory. Let the database filter: `users.findByActiveTrue()`, ideally paged."
+        },
+        {
+          "lines": [
+            25
+          ],
+          "trap": "missing-valid",
+          "answer": "The request record has `@NotBlank` and `@Email`, but without `@Valid` on the parameter they are never checked: a user with an empty name and the email `abc` is saved. Add `@Valid`."
+        }
+      ]
+    },
+    {
+      "id": "alert-controller",
+      "code": "public interface Notifier {\n    void send(String message);\n}\n\n@Component\npublic class EmailNotifier implements Notifier {\n    public void send(String message) { ... }\n}\n\n@Component\npublic class SmsNotifier implements Notifier {\n    public void send(String message) { ... }\n}\n\n@Service\npublic class AlertService {\n\n    private final Notifier notifier;\n\n    public AlertService(Notifier notifier) {\n        this.notifier = notifier;\n    }\n\n    public void alert(String message) {\n        notifier.send(message);\n    }\n}\n\n@Controller\npublic class AlertController {\n\n    private final AlertService alerts;\n    private final AlertRepository repository;\n\n    public AlertController(AlertService alerts, AlertRepository repository) {\n        this.alerts = alerts;\n        this.repository = repository;\n    }\n\n    @PostMapping(\"/alerts\")\n    public String raise(@RequestParam String message) {\n        if (message.length() > 160) {\n            message = message.substring(0, 160);\n        }\n        repository.save(new Alert(message, Instant.now()));\n        alerts.alert(message);\n        return \"Alert sent\";\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            20
+          ],
+          "trap": "ambiguous-bean",
+          "answer": "Two `Notifier` beans and a constructor that asks for one: Spring cannot choose and the application fails at startup with `NoUniqueBeanDefinitionException`. Choose with `@Qualifier(\"emailNotifier\")`, mark one `@Primary`, or inject `List<Notifier>` to send through both."
+        },
+        {
+          "lines": [
+            29
+          ],
+          "trap": "controller-view-name",
+          "answer": "`@Controller` makes Spring look for a template called \"Alert sent\" instead of returning the text. Use `@RestController` for an API."
+        },
+        {
+          "lines": [
+            42,
+            45
+          ],
+          "trap": "logic-in-controller",
+          "answer": "Truncating the message and saving the alert are rules, and they sit in the controller, so another caller of `AlertService` skips them. Move both into `AlertService.alert`."
+        }
+      ]
+    },
+    {
+      "id": "catalog-service",
+      "code": "public interface PriceSource {\n    BigDecimal priceOf(String sku);\n}\n\n@Component\npublic class ErpPriceSource implements PriceSource { ... }\n\n@Component\npublic class CachedPriceSource implements PriceSource { ... }\n\n@Service\npublic class CatalogService {\n\n    private final ProductRepository products;\n    private final PriceSource prices;\n\n    public CatalogService(ProductRepository products, PriceSource prices) {\n        this.products = products;\n        this.prices = prices;\n    }\n\n    public List<ProductView> inCategory(String category) {\n        return products.findAll().stream()\n                .filter(p -> p.getCategory().equals(category))\n                .map(p -> new ProductView(p.getSku(), p.getName(), prices.priceOf(p.getSku())))\n                .toList();\n    }\n}\n\n@RestController\npublic class CatalogController {\n\n    private final CatalogService catalog;\n    private final ProductRepository products;\n\n    public CatalogController(CatalogService catalog, ProductRepository products) {\n        this.catalog = catalog;\n        this.products = products;\n    }\n\n    @GetMapping(\"/categories/{category}/products\")\n    public List<ProductView> inCategory(@PathVariable String category) {\n        return catalog.inCategory(category);\n    }\n\n    @GetMapping(\"/products/{sku}\")\n    public Product product(@PathVariable String sku) {\n        return products.findBySku(sku).orElseThrow();\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            17
+          ],
+          "trap": "ambiguous-bean",
+          "answer": "Two `PriceSource` beans: startup fails because Spring cannot pick one for `CatalogService`. If the cached one wraps the ERP one, make it `@Primary` (or use `@Qualifier`)."
+        },
+        {
+          "lines": [
+            23,
+            24
+          ],
+          "trap": "findall-filter",
+          "answer": "Loads the whole catalog to keep one category. Use a derived query, `products.findByCategory(category)`, paged if categories can be large."
+        },
+        {
+          "lines": [
+            47
+          ],
+          "trap": "entity-in-response",
+          "answer": "The second endpoint returns the `Product` entity, while the first one correctly returns `ProductView`. The entity exposes internal fields and couples the API to the table. Return a DTO here too."
+        }
+      ]
+    },
+    {
+      "id": "customer-api-control",
+      "code": "@RestController\n@RequestMapping(\"/customers\")\npublic class CustomerController {\n\n    private final CustomerService customers;\n\n    public CustomerController(CustomerService customers) {\n        this.customers = customers;\n    }\n\n    @PostMapping\n    public ResponseEntity<CustomerResponse> create(@Valid @RequestBody CreateCustomerRequest request) {\n        CustomerResponse created = customers.create(request);\n        return ResponseEntity.created(URI.create(\"/customers/\" + created.id())).body(created);\n    }\n\n    @GetMapping(\"/{id}\")\n    public CustomerResponse get(@PathVariable Long id) {\n        return customers.get(id);\n    }\n\n    @GetMapping\n    public List<CustomerResponse> byCity(@RequestParam String city, Pageable pageable) {\n        return customers.byCity(city, pageable);\n    }\n}\n\npublic record CreateCustomerRequest(@NotBlank String name, @NotBlank @Email String email, @NotBlank String city) { }\n\npublic interface CustomerRepository extends JpaRepository<Customer, Long> {\n    List<Customer> findByCity(String city, Pageable pageable);\n}\n\n@RestControllerAdvice\npublic class ApiErrors {\n\n    @ExceptionHandler(CustomerNotFoundException.class)\n    public ResponseEntity<ProblemDetail> notFound(CustomerNotFoundException e) {\n        return ResponseEntity.status(HttpStatus.NOT_FOUND)\n                .body(ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, e.getMessage()));\n    }\n}",
+      "findings": [],
+      "note": "This is a control. `@RestController` and `@RestControllerAdvice`, `@Valid` on the request, DTOs in and out, `201 Created` with a location, the database filters and pages by city, and the controller only delegates to the service."
+    }
   ]
 }

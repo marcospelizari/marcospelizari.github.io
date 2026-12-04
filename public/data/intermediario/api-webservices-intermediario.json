@@ -124,5 +124,234 @@
         "code": "# WRONG: a shared cache may serve Ana's orders to Bruno\nGET /me/orders\nCache-Control: public, max-age=300\n\n# RIGHT\nCache-Control: private, max-age=60     # only the user's own browser may cache it\nCache-Control: no-store                # for sensitive data"
       }
     }
+  ],
+  "traps": [
+    {
+      "id": "hand-built-xml",
+      "section": "soap"
+    },
+    {
+      "id": "graphql-errors-ignored",
+      "section": "graphql"
+    },
+    {
+      "id": "in-memory-broker",
+      "section": "websockets"
+    },
+    {
+      "id": "strict-unknown-fields",
+      "section": "rest-maturity-and-versioning"
+    },
+    {
+      "id": "new-key-per-retry",
+      "section": "idempotency-in-critical-operations"
+    },
+    {
+      "id": "public-cache-personal",
+      "section": "http-caching-and-etags"
+    }
+  ],
+  "drills": [
+    {
+      "id": "carrier-client",
+      "code": "@Component\npublic class CarrierClient {\n\n    private final RestClient rest;\n    private final RetryTemplate retry;\n    private final ObjectMapper mapper = new ObjectMapper();\n\n    public CarrierClient(RestClient rest, RetryTemplate retry) {\n        this.rest = rest;\n        this.retry = retry;\n    }\n\n    public String legacyStatus(String trackingCode, String customerName) {\n        String body = \"<soap:Envelope xmlns:soap=\\\"http://schemas.xmlsoap.org/soap/envelope/\\\">\"\n                + \"<soap:Body><getStatus><code>\" + trackingCode + \"</code>\"\n                + \"<customer>\" + customerName + \"</customer></getStatus></soap:Body></soap:Envelope>\";\n        return rest.post().uri(\"/legacy/tracking\")\n                .contentType(MediaType.TEXT_XML)\n                .body(body)\n                .retrieve()\n                .body(String.class);\n    }\n\n    public Label createLabel(LabelRequest request) {\n        return retry.execute(context -> {\n            String json = rest.post().uri(\"/labels\")\n                    .header(\"Idempotency-Key\", UUID.randomUUID().toString())\n                    .body(request)\n                    .retrieve()\n                    .body(String.class);\n            return mapper.readValue(json, Label.class);\n        });\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            6,
+            31
+          ],
+          "trap": "strict-unknown-fields",
+          "answer": "A plain `ObjectMapper` fails on unknown fields, so the day the carrier adds a field to its response (a compatible change), every label creation breaks with `UnrecognizedPropertyException`. Use Spring's configured mapper (or `.body(Label.class)`), or disable `FAIL_ON_UNKNOWN_PROPERTIES`."
+        },
+        {
+          "lines": [
+            15,
+            16
+          ],
+          "trap": "hand-built-xml",
+          "answer": "SOAP built by concatenation: a customer named `Smith & Sons` or anything with `<` produces invalid XML, and the input can even inject elements. Generate the client from the WSDL, or at least build the XML with a library that escapes values."
+        },
+        {
+          "lines": [
+            27
+          ],
+          "trap": "new-key-per-retry",
+          "answer": "A new idempotency key on every attempt: if the first request created the label but the response was lost, the retry looks like a new request and creates a second label. Generate the key once, before `retry.execute`, and reuse it."
+        }
+      ]
+    },
+    {
+      "id": "account-statement",
+      "code": "@RestController\npublic class AccountController {\n\n    private final AccountService accounts;\n\n    public AccountController(AccountService accounts) {\n        this.accounts = accounts;\n    }\n\n    @GetMapping(\"/me/statement\")\n    public ResponseEntity<StatementResponse> statement(@AuthenticationPrincipal Jwt jwt) {\n        return ResponseEntity.ok()\n                .cacheControl(CacheControl.maxAge(Duration.ofMinutes(5)).cachePublic())\n                .body(accounts.statement(jwt.getSubject()));\n    }\n\n    @PostMapping(\"/me/transfers\")\n    public ResponseEntity<?> transfer(@AuthenticationPrincipal Jwt jwt, @Valid @RequestBody TransferRequest request) {\n        TransferResult result = accounts.transfer(jwt.getSubject(), request);\n        if (!result.ok()) {\n            return ResponseEntity.ok(Map.of(\"status\", \"FAILED\", \"reason\", result.reason()));\n        }\n        return ResponseEntity.status(HttpStatus.CREATED).body(result);\n    }\n}\n\n@Component\npublic class TransferClient {\n\n    private final RestClient rest;\n\n    public TransferClient(RestClient rest) {\n        this.rest = rest;\n    }\n\n    public TransferResult send(TransferRequest request) {\n        for (int attempt = 1; ; attempt++) {\n            try {\n                return rest.post().uri(\"/me/transfers\")\n                        .header(\"Idempotency-Key\", UUID.randomUUID().toString())\n                        .body(request)\n                        .retrieve()\n                        .body(TransferResult.class);\n            } catch (ResourceAccessException e) {\n                if (attempt == 3) throw e;\n            }\n        }\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            13
+          ],
+          "trap": "public-cache-personal",
+          "answer": "`Cache-Control: public` on a personal statement: a CDN or shared proxy may store it and serve one customer's statement to another. Use `private` (only the user's browser) or `no-store` for financial data."
+        },
+        {
+          "lines": [
+            21
+          ],
+          "trap": "error-200",
+          "answer": "A failed transfer answered with `200 OK` and a status field: clients and monitoring see success. Return `422` or `409` with Problem Details."
+        },
+        {
+          "lines": [
+            40
+          ],
+          "trap": "new-key-per-retry",
+          "answer": "Each retry sends a new idempotency key, so a transfer whose response was lost is executed again: money moves twice. Create the key once per transfer, outside the loop."
+        }
+      ]
+    },
+    {
+      "id": "live-notifications",
+      "code": "@Configuration\n@EnableWebSocketMessageBroker\npublic class WebSocketConfig implements WebSocketMessageBrokerConfigurer {\n\n    @Override\n    public void configureMessageBroker(MessageBrokerRegistry registry) {\n        registry.enableSimpleBroker(\"/topic\");\n        registry.setApplicationDestinationPrefixes(\"/app\");\n    }\n\n    @Override\n    public void registerStompEndpoints(StompEndpointRegistry registry) {\n        registry.addEndpoint(\"/ws\").setAllowedOrigins(\"https://app.example.com\");\n    }\n}\n\n@RestController\npublic class NotificationController {\n\n    private final NotificationService notifications;\n\n    public NotificationController(NotificationService notifications) {\n        this.notifications = notifications;\n    }\n\n    @GetMapping(\"/me/notifications\")\n    public ResponseEntity<List<NotificationResponse>> mine(Principal principal) {\n        return ResponseEntity.ok()\n                .cacheControl(CacheControl.maxAge(Duration.ofMinutes(1)).cachePublic())\n                .body(notifications.forUser(principal.getName()));\n    }\n\n    @PostMapping(\"/notifications/markAsRead\")\n    public void markAsRead(Principal principal, @RequestParam Long id) {\n        notifications.markRead(principal.getName(), id);\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            7
+          ],
+          "trap": "in-memory-broker",
+          "answer": "The simple broker lives in each instance's memory. With more than one instance behind the load balancer, a notification published on instance B never reaches a user whose socket is on instance A. Use a broker relay (RabbitMQ or ActiveMQ via STOMP) shared by all instances."
+        },
+        {
+          "lines": [
+            29
+          ],
+          "trap": "public-cache-personal",
+          "answer": "Personal notifications marked `public`: a shared cache can hand them to another user. Use `private` or `no-store`."
+        },
+        {
+          "lines": [
+            33
+          ],
+          "trap": "verb-in-url",
+          "answer": "An action name in the URL. Model it as a resource change: `PUT /me/notifications/{id}/read` or `PATCH /me/notifications/{id}` with `{\"read\": true}`."
+        }
+      ]
+    },
+    {
+      "id": "catalog-graphql-client",
+      "code": "@Component\npublic class CatalogClient {\n\n    private final HttpClient http = HttpClient.newHttpClient();\n    private final ObjectMapper mapper = new ObjectMapper();\n    private final RestClient legacy;\n\n    public CatalogClient(RestClient legacy) {\n        this.legacy = legacy;\n    }\n\n    public Product product(String sku) throws IOException, InterruptedException {\n        Map<String, Object> body = Map.of(\n                \"query\", \"query($sku: String!) { product(sku: $sku) { sku name price } }\",\n                \"variables\", Map.of(\"sku\", sku));\n        HttpRequest request = HttpRequest.newBuilder(URI.create(\"https://catalog.internal/graphql\"))\n                .header(\"Content-Type\", \"application/json\")\n                .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(body)))\n                .build();\n        HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());\n        if (response.statusCode() != 200) {\n            throw new CatalogException(\"Catalog returned \" + response.statusCode());\n        }\n        JsonNode product = mapper.readTree(response.body()).path(\"data\").path(\"product\");\n        return mapper.treeToValue(product, Product.class);\n    }\n\n    public String legacyPrice(String sku) {\n        String envelope = String.format(\n                \"<soap:Envelope xmlns:soap=\\\"http://schemas.xmlsoap.org/soap/envelope/\\\"><soap:Body>\"\n                + \"<getPrice><sku>%s</sku></getPrice></soap:Body></soap:Envelope>\", sku);\n        return legacy.post().uri(\"/prices\").contentType(MediaType.TEXT_XML).body(envelope).retrieve().body(String.class);\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            5,
+            25
+          ],
+          "trap": "strict-unknown-fields",
+          "answer": "A plain `ObjectMapper` fails on any field it does not know: when the catalog adds `stock` to `Product`, this client breaks. Configure `FAIL_ON_UNKNOWN_PROPERTIES` to `false` (Spring Boot's mapper already does)."
+        },
+        {
+          "lines": [
+            21,
+            24
+          ],
+          "trap": "graphql-errors-ignored",
+          "answer": "GraphQL answers `200` even when the query failed, and puts the reason in an `errors` array. Here a missing or failed product becomes `null` (or a half-filled object) with no error. Check `errors` in the response before reading `data`."
+        },
+        {
+          "lines": [
+            31
+          ],
+          "trap": "hand-built-xml",
+          "answer": "`String.format` into XML: a SKU containing `&` or `<` breaks the request. Use a generated SOAP client or an XML library that escapes values."
+        }
+      ]
+    },
+    {
+      "id": "shipment-tracking",
+      "code": "@Configuration\n@EnableWebSocketMessageBroker\npublic class TrackingSocketConfig implements WebSocketMessageBrokerConfigurer {\n\n    @Override\n    public void configureMessageBroker(MessageBrokerRegistry registry) {\n        registry.enableSimpleBroker(\"/topic\", \"/queue\");\n        registry.setUserDestinationPrefix(\"/user\");\n    }\n\n    @Override\n    public void registerStompEndpoints(StompEndpointRegistry registry) {\n        registry.addEndpoint(\"/tracking\").setAllowedOrigins(\"https://shop.example.com\");\n    }\n}\n\n@RestController\npublic class TrackingController {\n\n    private final TrackingService tracking;\n\n    public TrackingController(TrackingService tracking) {\n        this.tracking = tracking;\n    }\n\n    @GetMapping(\"/shipments/{id}/refresh\")\n    public ShipmentStatus refresh(@PathVariable Long id) {\n        return tracking.pullFromCarrierAndSave(id);\n    }\n\n    @GetMapping(\"/me/shipments\")\n    public ResponseEntity<List<ShipmentStatus>> mine(Principal principal) {\n        return ResponseEntity.ok()\n                .header(HttpHeaders.CACHE_CONTROL, \"public, max-age=120\")\n                .body(tracking.forUser(principal.getName()));\n    }\n}\n\n@Component\npublic class CarrierGraphQl {\n\n    private final HttpGraphQlClient graphQl;\n    private final ObjectMapper mapper;\n\n    public CarrierGraphQl(HttpGraphQlClient graphQl, ObjectMapper mapper) {\n        this.graphQl = graphQl;\n        this.mapper = mapper;\n    }\n\n    public ShipmentStatus status(String code) {\n        Map<String, Object> data = graphQl.document(\"query($c: String!) { shipment(code: $c) { code state } }\")\n                .variable(\"c\", code)\n                .executeSync()\n                .getData();\n        return mapper.convertValue(data.get(\"shipment\"), ShipmentStatus.class);\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            7
+          ],
+          "trap": "in-memory-broker",
+          "answer": "The simple broker is per instance: an update published by one instance does not reach users connected to another. Use a shared broker relay."
+        },
+        {
+          "lines": [
+            26
+          ],
+          "trap": "get-changes-data",
+          "answer": "\"refresh\" calls the carrier and saves the result, so it changes data, under a `GET` that crawlers, prefetch and retries may call at will. Use `POST /shipments/{id}/refresh` (or refresh on a schedule)."
+        },
+        {
+          "lines": [
+            34
+          ],
+          "trap": "public-cache-personal",
+          "answer": "A user's shipments with `public` caching can be served to someone else by a shared cache. Use `private`."
+        },
+        {
+          "lines": [
+            54
+          ],
+          "trap": "graphql-errors-ignored",
+          "answer": "Only `getData()` is read; the response's errors are ignored, so a failed lookup becomes a `null` status as if the shipment had none. Check `getErrors()` (or `isValid()`) and fail clearly."
+        }
+      ]
+    },
+    {
+      "id": "refunds-and-reports",
+      "code": "@RestController\npublic class SalesReportController {\n\n    private final ReportService reports;\n\n    public SalesReportController(ReportService reports) {\n        this.reports = reports;\n    }\n\n    @GetMapping(\"/reports/sales\")\n    public List<SaleRow> sales(@RequestParam LocalDate from, @RequestParam LocalDate to,\n                               @RequestParam(defaultValue = \"50\") int limit) {\n        return reports.sales(from, to, limit);\n    }\n}\n\n@Component\npublic class RefundClient {\n\n    private final RestClient rest;\n\n    public RefundClient(RestClient rest) {\n        this.rest = rest;\n    }\n\n    @Retryable(retryFor = ResourceAccessException.class, maxAttempts = 3)\n    public Receipt refund(String paymentId, BigDecimal amount) {\n        return rest.post().uri(\"/refunds\")\n                .header(\"Idempotency-Key\", \"refund-\" + paymentId + \"-\" + System.nanoTime())\n                .body(new RefundRequest(paymentId, amount))\n                .retrieve()\n                .body(Receipt.class);\n    }\n}\n\n@Component\npublic class InventoryGraphQl {\n\n    private final HttpGraphQlClient graphQl;\n\n    public InventoryGraphQl(HttpGraphQlClient graphQl) {\n        this.graphQl = graphQl;\n    }\n\n    @SuppressWarnings(\"unchecked\")\n    public int available(String sku) {\n        Map<String, Object> data = graphQl.document(\"query($s: String!) { inventory(sku: $s) { available } }\")\n                .variable(\"s\", sku)\n                .executeSync()\n                .getData();\n        Map<String, Object> item = (Map<String, Object>) data.get(\"inventory\");\n        return item == null ? 0 : (Integer) item.get(\"available\");\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            12
+          ],
+          "trap": "unbounded-page-size",
+          "answer": "`limit` has a default but no maximum: `limit=10000000` returns every sale in one response. Cap it."
+        },
+        {
+          "lines": [
+            29
+          ],
+          "trap": "new-key-per-retry",
+          "answer": "`System.nanoTime()` makes the key different on every attempt, so each retry is a new refund. Derive the key from the operation only (for example `refund-<paymentId>-<refundRequestId>`) and reuse it."
+        },
+        {
+          "lines": [
+            51,
+            52
+          ],
+          "trap": "graphql-errors-ignored",
+          "answer": "When the inventory query fails, `inventory` is `null` and the code reports 0 available: an outage looks like \"out of stock\". Check the response's errors and fail instead of guessing."
+        }
+      ]
+    },
+    {
+      "id": "chat-moderation",
+      "code": "@Configuration\n@EnableWebSocketMessageBroker\npublic class ChatConfig implements WebSocketMessageBrokerConfigurer {\n\n    @Override\n    public void configureMessageBroker(MessageBrokerRegistry registry) {\n        registry.enableSimpleBroker(\"/topic/rooms\");\n        registry.setApplicationDestinationPrefixes(\"/app\");\n    }\n\n    @Override\n    public void registerStompEndpoints(StompEndpointRegistry registry) {\n        registry.addEndpoint(\"/chat\").setAllowedOrigins(\"https://chat.example.com\");\n    }\n}\n\n@Component\npublic class ModerationClient {\n\n    private final RestClient rest;\n    private final ObjectMapper mapper = new ObjectMapper();\n\n    public ModerationClient(RestClient rest) {\n        this.rest = rest;\n    }\n\n    public Verdict check(String text) throws IOException {\n        String xml = \"<check><text>\" + text + \"</text></check>\";\n        String json = rest.post().uri(\"/moderation\")\n                .contentType(MediaType.APPLICATION_XML)\n                .accept(MediaType.APPLICATION_JSON)\n                .body(xml)\n                .retrieve()\n                .body(String.class);\n        return mapper.readValue(json, Verdict.class);\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            7
+          ],
+          "trap": "in-memory-broker",
+          "answer": "Each instance has its own in-memory broker: two people in the same room but connected to different instances never see each other's messages. Use a shared broker relay."
+        },
+        {
+          "lines": [
+            21
+          ],
+          "trap": "strict-unknown-fields",
+          "answer": "A new `ObjectMapper` with default settings throws on unknown fields, so a new field in the moderation response breaks every chat message. Use Spring's mapper or disable `FAIL_ON_UNKNOWN_PROPERTIES`."
+        },
+        {
+          "lines": [
+            28
+          ],
+          "trap": "hand-built-xml",
+          "answer": "Chat text goes into XML unescaped: a message with `<` or `&` breaks the request, and a crafted one can change the XML. Use an XML library (JAXB, Jackson XML) that escapes values."
+        }
+      ]
+    }
   ]
 }

@@ -182,5 +182,168 @@
         "code": "// WRONG\nregistry.addMapping(\"/api/**\").allowedOrigins(\"*\").allowCredentials(true);\n// IllegalArgumentException: When allowCredentials is true, allowedOrigins cannot contain the special value \"*\"\n\n// RIGHT\nregistry.addMapping(\"/api/**\").allowedOrigins(\"https://app.example.com\").allowCredentials(true);"
       }
     }
+  ],
+  "traps": [
+    {
+      "id": "verb-in-url",
+      "section": "rest"
+    },
+    {
+      "id": "error-200",
+      "section": "http-status-codes"
+    },
+    {
+      "id": "jwt-sensitive-data",
+      "section": "authentication-and-authorization"
+    },
+    {
+      "id": "get-changes-data",
+      "section": "http-methods-and-idempotency"
+    },
+    {
+      "id": "unbounded-page-size",
+      "section": "pagination-filtering-and-sorting"
+    },
+    {
+      "id": "leaked-exception-detail",
+      "section": "standard-errors-problem-details"
+    },
+    {
+      "id": "cors-wildcard-credentials",
+      "section": "cors"
+    }
+  ],
+  "drills": [
+    {
+      "id": "order-endpoints",
+      "code": "@RestController\npublic class OrderController {\n\n    private final OrderService orders;\n\n    public OrderController(OrderService orders) {\n        this.orders = orders;\n    }\n\n    @PostMapping(\"/getOrder\")\n    public OrderResponse getOrder(@RequestParam Long id) {\n        return orders.find(id);\n    }\n\n    @PostMapping(\"/createOrder\")\n    public ResponseEntity<Map<String, Object>> createOrder(@Valid @RequestBody CreateOrderRequest request) {\n        try {\n            return ResponseEntity.ok(Map.of(\"success\", true, \"order\", orders.create(request)));\n        } catch (OutOfStockException e) {\n            return ResponseEntity.ok(Map.of(\"success\", false, \"error\", e.getMessage()));\n        }\n    }\n\n    @GetMapping(\"/orders/{id}/cancel\")\n    public void cancel(@PathVariable Long id) {\n        orders.cancel(id);\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            10,
+            15
+          ],
+          "trap": "verb-in-url",
+          "answer": "Actions in the URL and `POST` for reading: the method no longer says what happens, so caches, retries and tools cannot rely on it. Use resources and methods: `GET /orders/{id}`, `POST /orders` returning `201 Created` with a `Location`."
+        },
+        {
+          "lines": [
+            20
+          ],
+          "trap": "error-200",
+          "answer": "A failure answered with `200 OK`: monitoring counts it as success, and every client must read the body to find out. Return a real status, such as `409 Conflict` (or `422`) with a Problem Details body."
+        },
+        {
+          "lines": [
+            24
+          ],
+          "trap": "get-changes-data",
+          "answer": "A `GET` that cancels an order: link prefetching, crawlers and proxies that retry `GET`s can cancel orders nobody asked to cancel. Use `POST /orders/{id}/cancellation` (or `DELETE` if cancelling means removing)."
+        }
+      ]
+    },
+    {
+      "id": "product-endpoints",
+      "code": "@RestController\n@RequestMapping(\"/products\")\npublic class ProductController {\n\n    private final ProductService products;\n\n    public ProductController(ProductService products) {\n        this.products = products;\n    }\n\n    @GetMapping\n    public List<ProductResponse> list(@RequestParam(defaultValue = \"0\") int page,\n                                      @RequestParam(defaultValue = \"20\") int size) {\n        return products.list(PageRequest.of(page, size));\n    }\n\n    @GetMapping(\"/{id}\")\n    public ResponseEntity<?> get(@PathVariable Long id) {\n        return products.find(id)\n                .<ResponseEntity<?>>map(ResponseEntity::ok)\n                .orElse(ResponseEntity.ok(Map.of(\"error\", \"Product not found\")));\n    }\n}\n\n@RestControllerAdvice\npublic class ApiErrors {\n\n    @ExceptionHandler(Exception.class)\n    public ProblemDetail unexpected(Exception e) {\n        return ProblemDetail.forStatusAndDetail(HttpStatus.INTERNAL_SERVER_ERROR, e.getMessage());\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            13
+          ],
+          "trap": "unbounded-page-size",
+          "answer": "The client picks any `size`: `size=1000000` loads the whole catalog in one request. Cap it (`Math.min(size, 100)`) or use `Pageable` with `spring.data.web.pageable.max-page-size: 100`."
+        },
+        {
+          "lines": [
+            21
+          ],
+          "trap": "error-200",
+          "answer": "\"Not found\" answered with `200 OK`. Return `404 Not Found` (`ResponseEntity.notFound().build()`, or throw an exception mapped to 404)."
+        },
+        {
+          "lines": [
+            30
+          ],
+          "trap": "leaked-exception-detail",
+          "answer": "The raw message of any exception goes to the client: SQL, table names, file paths, internal hosts. Log the exception with an error id and return a generic message with that id."
+        }
+      ]
+    },
+    {
+      "id": "token-service",
+      "code": "@Service\npublic class TokenService {\n\n    private final JwtEncoder encoder;\n\n    public TokenService(JwtEncoder encoder) {\n        this.encoder = encoder;\n    }\n\n    public String issue(User user) {\n        Instant now = Instant.now();\n        JwtClaimsSet claims = JwtClaimsSet.builder()\n                .subject(user.getId().toString())\n                .claim(\"taxId\", user.getTaxId())\n                .claim(\"creditLimit\", user.getCreditLimit())\n                .claim(\"scope\", \"orders:read orders:write\")\n                .issuedAt(now)\n                .expiresAt(now.plus(15, ChronoUnit.MINUTES))\n                .build();\n        return encoder.encode(JwtEncoderParameters.from(claims)).getTokenValue();\n    }\n}\n\n@RestControllerAdvice\npublic class AuthErrors {\n\n    @ExceptionHandler(DataAccessException.class)\n    public ProblemDetail database(DataAccessException e) {\n        return ProblemDetail.forStatusAndDetail(HttpStatus.INTERNAL_SERVER_ERROR,\n                \"Database error: \" + e.getMostSpecificCause().getMessage());\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            14,
+            15
+          ],
+          "trap": "jwt-sensitive-data",
+          "answer": "A JWT is signed, not encrypted: anyone holding the token (browser storage, logs, a proxy) can decode the tax id and credit limit. Keep only identifiers, scopes and expiry in the token, and look up the rest on the server."
+        },
+        {
+          "lines": [
+            30
+          ],
+          "trap": "leaked-exception-detail",
+          "answer": "The database driver's message goes to the client, often with SQL and table names. Log it and return a generic message with an error id."
+        }
+      ]
+    },
+    {
+      "id": "user-endpoints",
+      "code": "@RestController\npublic class UserController {\n\n    private final UserService users;\n\n    public UserController(UserService users) {\n        this.users = users;\n    }\n\n    @GetMapping(\"/users\")\n    public List<UserResponse> list(Pageable pageable) {\n        return users.list(pageable);\n    }\n\n    @PostMapping(\"/users/delete\")\n    public void delete(@RequestParam Long id) {\n        users.delete(id);\n    }\n\n    @GetMapping(\"/users/{id}/verify-email\")\n    public String verify(@PathVariable Long id, @RequestParam String token) {\n        users.verifyEmail(id, token);\n        return \"Email verified\";\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            11
+          ],
+          "trap": "unbounded-page-size",
+          "answer": "`Pageable` accepts the client's `size`, and Spring's default cap is 2000 rows per page. Set `spring.data.web.pageable.max-page-size` to what the screen needs (for example 100)."
+        },
+        {
+          "lines": [
+            15
+          ],
+          "trap": "verb-in-url",
+          "answer": "\"delete\" in the URL with `POST`. Use `DELETE /users/{id}`, so the method says what happens."
+        },
+        {
+          "lines": [
+            20
+          ],
+          "trap": "get-changes-data",
+          "answer": "The `GET` changes state: email security scanners and link previews open links to check them, which verifies the address (and burns the one-time token) before the user clicks. Have the link open a page, and do the verification with a `POST` from that page."
+        }
+      ]
+    },
+    {
+      "id": "web-config",
+      "code": "@Configuration\npublic class WebConfig implements WebMvcConfigurer {\n\n    @Override\n    public void addCorsMappings(CorsRegistry registry) {\n        registry.addMapping(\"/api/**\")\n                .allowedOriginPatterns(\"*\")\n                .allowedMethods(\"GET\", \"POST\", \"PUT\", \"DELETE\")\n                .allowCredentials(true);\n    }\n}\n\n@Component\npublic class LoginSuccessHandler implements AuthenticationSuccessHandler {\n\n    private final CustomerRepository customers;\n    private final TokenIssuer tokens;\n\n    public LoginSuccessHandler(CustomerRepository customers, TokenIssuer tokens) {\n        this.customers = customers;\n        this.tokens = tokens;\n    }\n\n    @Override\n    public void onAuthenticationSuccess(HttpServletRequest request, HttpServletResponse response,\n                                        Authentication authentication) throws IOException {\n        Customer customer = customers.findByEmail(authentication.getName()).orElseThrow();\n        String token = tokens.issue(Map.of(\n                \"sub\", customer.getId().toString(),\n                \"role\", customer.getRole(),\n                \"birthDate\", customer.getBirthDate().toString(),\n                \"homeAddress\", customer.getAddress()));\n        response.setContentType(\"application/json\");\n        response.getWriter().write(\"{\\\"token\\\":\\\"\" + token + \"\\\"}\");\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            7,
+            9
+          ],
+          "trap": "cors-wildcard-credentials",
+          "answer": "`allowedOrigins(\"*\")` with credentials is rejected by Spring, but `allowedOriginPatterns(\"*\")` is accepted and echoes back whatever origin asks, so any website can make credentialed calls with your users' cookies. List the real origins."
+        },
+        {
+          "lines": [
+            31,
+            32
+          ],
+          "trap": "jwt-sensitive-data",
+          "answer": "Birth date and home address in the token: readable by anyone who sees it, and copied into every request. Keep the id and role, and fetch personal data from the API when needed."
+        }
+      ]
+    },
+    {
+      "id": "order-api-control",
+      "code": "@RestController\n@RequestMapping(\"/orders\")\npublic class OrderController {\n\n    private final OrderService orders;\n\n    public OrderController(OrderService orders) {\n        this.orders = orders;\n    }\n\n    @GetMapping(\"/{id}\")\n    public OrderResponse get(@PathVariable Long id) {\n        return orders.get(id);\n    }\n\n    @GetMapping\n    public List<OrderResponse> list(@RequestParam(defaultValue = \"0\") int page,\n                                    @RequestParam(defaultValue = \"20\") int size) {\n        return orders.list(PageRequest.of(Math.max(page, 0), Math.clamp(size, 1, 100)));\n    }\n\n    @PostMapping\n    public ResponseEntity<OrderResponse> create(@Valid @RequestBody CreateOrderRequest request) {\n        OrderResponse created = orders.create(request);\n        return ResponseEntity.created(URI.create(\"/orders/\" + created.id())).body(created);\n    }\n\n    @PostMapping(\"/{id}/cancellation\")\n    @ResponseStatus(HttpStatus.ACCEPTED)\n    public void cancel(@PathVariable Long id) {\n        orders.cancel(id);\n    }\n}\n\n@RestControllerAdvice\npublic class ApiErrors {\n\n    private static final Logger log = LoggerFactory.getLogger(ApiErrors.class);\n\n    @ExceptionHandler(OrderNotFoundException.class)\n    public ProblemDetail notFound(OrderNotFoundException e) {\n        return ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, e.getMessage());\n    }\n\n    @ExceptionHandler(Exception.class)\n    public ProblemDetail unexpected(Exception e) {\n        String errorId = UUID.randomUUID().toString();\n        log.error(\"Unexpected error id={}\", errorId, e);\n        return ProblemDetail.forStatusAndDetail(HttpStatus.INTERNAL_SERVER_ERROR, \"Internal error. Code: \" + errorId);\n    }\n}",
+      "findings": [],
+      "note": "This is a control. Resources in the URL and actions in the method, `201 Created` with a location, a page size capped at 100, cancellation as a `POST` to a sub-resource, `404` for a missing order (a message we wrote), and unexpected errors logged with an id while the client gets a generic message."
+    }
   ]
 }

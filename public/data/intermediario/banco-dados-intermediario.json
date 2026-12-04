@@ -126,5 +126,135 @@
         "code": "// WRONG: the check never sees the stale screen\nProduct p = repository.findById(id).orElseThrow();   // version 7 now\np.setPrice(request.price());                         // the user edited version 5\nrepository.save(p);                                  // passes: the other admin's edit is lost\n\n// RIGHT\nif (!p.getVersion().equals(request.version())) {\n    throw new ConflictException(\"The product changed — reload and try again\");   // 409\n}"
       }
     }
+  ],
+  "traps": [
+    {
+      "id": "read-after-write-replica",
+      "section": "acid-and-base"
+    },
+    {
+      "id": "slow-call-in-transaction",
+      "section": "connection-pooling"
+    },
+    {
+      "id": "explain-analyze-delete",
+      "section": "indexes-and-execution-plans"
+    },
+    {
+      "id": "version-not-checked",
+      "section": "optimistic-and-pessimistic-locking"
+    }
+  ],
+  "drills": [
+    {
+      "id": "slow-query-investigation",
+      "code": "-- Production: why is the nightly cleanup slow?\nEXPLAIN ANALYZE\nDELETE FROM audit_log\nWHERE to_char(created_at, 'YYYY') < '2022';\n\n-- And the referral report?\nEXPLAIN\nSELECT a.id, a.email\nFROM accounts a\nWHERE a.id NOT IN (SELECT referrer_id FROM accounts);",
+      "findings": [
+        {
+          "lines": [
+            2,
+            3
+          ],
+          "trap": "explain-analyze-delete",
+          "answer": "`EXPLAIN ANALYZE` really runs the statement: this deletes the rows in production while you only wanted the plan. Wrap it in `BEGIN; ... ROLLBACK;`, or use plain `EXPLAIN` (no `ANALYZE`) for a first look."
+        },
+        {
+          "lines": [
+            4
+          ],
+          "trap": "function-on-indexed-column",
+          "answer": "`to_char(created_at, ...)` hides the column from its index (and compares dates as text). Use a range: `WHERE created_at < '2022-01-01'`."
+        },
+        {
+          "lines": [
+            10
+          ],
+          "trap": "not-in-null",
+          "answer": "`referrer_id` is `NULL` for accounts that nobody referred, so `NOT IN` returns no rows at all. Use `NOT EXISTS (SELECT 1 FROM accounts r WHERE r.referrer_id = a.id)`."
+        }
+      ]
+    },
+    {
+      "id": "checkout-service",
+      "code": "@Service\npublic class CheckoutService {\n\n    private final OrderRepository primaryOrders;\n    private final OrderReplicaRepository replicaOrders;\n    private final StockRepository stock;\n    private final PaymentGateway payments;\n\n    public CheckoutService(OrderRepository primaryOrders, OrderReplicaRepository replicaOrders,\n                           StockRepository stock, PaymentGateway payments) {\n        this.primaryOrders = primaryOrders;\n        this.replicaOrders = replicaOrders;\n        this.stock = stock;\n        this.payments = payments;\n    }\n\n    @Transactional\n    public OrderConfirmation checkout(Cart cart) {\n        Order order = primaryOrders.save(Order.from(cart));\n        Receipt receipt = payments.charge(order.getId(), order.getTotal());\n        order.markPaid(receipt.id());\n        return replicaOrders.findConfirmation(order.getId()).orElseThrow();\n    }\n\n    public void moveStock(Long productId, int quantity, Long fromWarehouse, Long toWarehouse) {\n        StockLevel source = stock.find(fromWarehouse, productId).orElseThrow();\n        StockLevel target = stock.find(toWarehouse, productId).orElseThrow();\n        stock.save(source.minus(quantity));\n        stock.save(target.plus(quantity));\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            20
+          ],
+          "trap": "slow-call-in-transaction",
+          "answer": "The payment call (an HTTP request that can take seconds) runs inside the transaction, holding a database connection the whole time. Under load the pool runs out and every request waits. Charge outside the transaction, then record the result in a short one."
+        },
+        {
+          "lines": [
+            22
+          ],
+          "trap": "read-after-write-replica",
+          "answer": "The order was just written on the primary, and not even committed yet, but the confirmation is read from a replica, which cannot see it: `orElseThrow` fails. Read what you just wrote from the primary (or build the confirmation from the `order` object)."
+        },
+        {
+          "lines": [
+            28,
+            29
+          ],
+          "trap": "split-transaction",
+          "answer": "Two saves, two transactions: if the second fails, stock disappears from one warehouse without arriving in the other. Make `moveStock` `@Transactional`."
+        }
+      ]
+    },
+    {
+      "id": "product-admin",
+      "code": "@Entity\npublic class Product {\n\n    @Id\n    @GeneratedValue\n    private Long id;\n\n    private String name;\n    private BigDecimal price;\n\n    @Version\n    private Long version;\n\n    @ManyToOne(fetch = FetchType.LAZY)\n    private Category category;\n\n    public void changePrice(BigDecimal price) { this.price = price; }\n    public String getName() { return name; }\n    public Category getCategory() { return category; }\n}\n\npublic record UpdatePriceRequest(BigDecimal price, long version) { }\n\n@Service\npublic class ProductAdminService {\n\n    private final ProductRepository products;\n    private final EntityManager em;\n\n    public ProductAdminService(ProductRepository products, EntityManager em) {\n        this.products = products;\n        this.em = em;\n    }\n\n    @Transactional\n    public void updatePrice(Long id, UpdatePriceRequest request) {\n        Product product = products.findById(id).orElseThrow();\n        product.changePrice(request.price());\n    }\n\n    @Transactional(readOnly = true)\n    public List<ProductRow> search(String term) {\n        List<Product> found = em.createQuery(\n                \"select p from Product p where lower(p.name) like '%\" + term.toLowerCase() + \"%'\", Product.class)\n                .getResultList();\n        return found.stream()\n                .map(p -> new ProductRow(p.getName(), p.getCategory().getName()))\n                .toList();\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            38
+          ],
+          "trap": "version-not-checked",
+          "answer": "The request carries the version the admin was editing, but it is ignored: the entity is loaded fresh, so `@Version` compares it with itself and always passes. Two admins editing the same product overwrite each other. Compare `request.version()` with `product.getVersion()` and return 409 when they differ."
+        },
+        {
+          "lines": [
+            44
+          ],
+          "trap": "sql-concatenation",
+          "answer": "The search term is concatenated into JPQL, so it can change the query. Use a parameter: `like :term` with `setParameter(\"term\", \"%\" + term.toLowerCase() + \"%\")`."
+        },
+        {
+          "lines": [
+            47
+          ],
+          "trap": "n-plus-one",
+          "answer": "Each product loads its lazy category with one more query. Fetch it in the same query (`join fetch p.category`) or select the two names into a DTO."
+        }
+      ]
+    },
+    {
+      "id": "profile-update",
+      "code": "public record ProfileForm(String name, byte[] avatar, long version) { }\n\n@Service\npublic class ProfileService {\n\n    private final UserRepository users;\n    private final UserReplicaRepository replicaUsers;\n    private final AvatarStorage avatars;\n\n    public ProfileService(UserRepository users, UserReplicaRepository replicaUsers, AvatarStorage avatars) {\n        this.users = users;\n        this.replicaUsers = replicaUsers;\n        this.avatars = avatars;\n    }\n\n    @Transactional\n    public void update(Long userId, ProfileForm form) {\n        User user = users.findById(userId).orElseThrow();\n        user.rename(form.name());\n        user.setAvatarUrl(avatars.uploadAndResize(userId, form.avatar()));\n    }\n\n    public ProfileView view(Long userId) {\n        return replicaUsers.findView(userId).orElseThrow();\n    }\n}\n\n@Controller\npublic class ProfileController {\n\n    private final ProfileService profiles;\n\n    public ProfileController(ProfileService profiles) {\n        this.profiles = profiles;\n    }\n\n    @PostMapping(\"/profile\")\n    public String save(@AuthenticationPrincipal AppUser me, ProfileForm form, Model model) {\n        profiles.update(me.id(), form);\n        model.addAttribute(\"profile\", profiles.view(me.id()));\n        return \"profile\";\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            19
+          ],
+          "trap": "version-not-checked",
+          "answer": "The form sends the version, but nothing compares it: an edit made from a stale screen overwrites a newer one. Check `form.version()` against the entity's version (or set it on the entity so `@Version` can do the check)."
+        },
+        {
+          "lines": [
+            20
+          ],
+          "trap": "slow-call-in-transaction",
+          "answer": "Uploading and resizing an image inside the transaction keeps a database connection busy for seconds. Do the upload first, outside the transaction, then save the URL in a short transaction."
+        },
+        {
+          "lines": [
+            40
+          ],
+          "trap": "read-after-write-replica",
+          "answer": "Right after saving, the page reads from the replica, which may not have the change yet: the user sees the old name and thinks the save failed. Read your own writes from the primary."
+        }
+      ]
+    }
   ]
 }

@@ -102,5 +102,160 @@
         "code": "#!/bin/sh\n# bisect-test.sh\n./mvnw -q compile || exit 125           # does not build: skip this commit\n./mvnw -q test -Dtest=CheckoutTest      # 0 = good, 1 = bad\n\ngit bisect run ./bisect-test.sh"
       }
     }
+  ],
+  "traps": [
+    {
+      "id": "plain-force",
+      "section": "interactive-rebase-squash-and-fixup"
+    },
+    {
+      "id": "hotfix-release-only",
+      "section": "cherry-pick-and-hotfixes"
+    },
+    {
+      "id": "reclone",
+      "section": "reflog-recovering-lost-work"
+    },
+    {
+      "id": "bisect-no-skip",
+      "section": "git-bisect"
+    }
+  ],
+  "drills": [
+    {
+      "id": "clean-up-branch",
+      "code": "git switch feature/checkout\ngit rebase -i origin/main\ngit push --force\n\n# the last commit on main broke the build; remove it\ngit switch main\ngit reset --hard HEAD~1\ngit push --force-with-lease\n\n# local changes in OrderService are a mess; start over\ngit restore .\n\n# \"detached HEAD\", \"rebase in progress\"... start fresh\ncd ..\nrm -rf shop-api && git clone git@github.com:shop/api.git",
+      "findings": [
+        {
+          "lines": [
+            3
+          ],
+          "trap": "plain-force",
+          "answer": "A plain `--force` overwrites whatever is on the remote branch, including commits a teammate pushed since your last fetch, without a warning. Use `--force-with-lease`."
+        },
+        {
+          "lines": [
+            7
+          ],
+          "trap": "reset-pushed",
+          "answer": "`--force-with-lease` is safer, but `main` is still shared: everyone who pulled has the removed commit. Revert it (`git revert <hash>`)."
+        },
+        {
+          "lines": [
+            11
+          ],
+          "trap": "restore-discard",
+          "answer": "Discarding all uncommitted changes cannot be undone. Stash them, or restore only the files you are sure about."
+        },
+        {
+          "lines": [
+            15
+          ],
+          "trap": "reclone",
+          "answer": "Deleting the folder throws away the reflog and any unpushed commits. A broken state can almost always be recovered: `git status`, `git rebase --abort`, `git reflog` and `git reset --hard HEAD@{n}`."
+        }
+      ]
+    },
+    {
+      "id": "hotfix-1-4",
+      "code": "cat > bisect-test.sh <<'EOF'\n#!/bin/sh\n./mvnw -q test -Dtest=TaxRoundingTest\nEOF\nchmod +x bisect-test.sh\ngit bisect start v1.4.2 v1.4.0\ngit bisect run ./bisect-test.sh\ngit bisect reset\n\n# found it: fix on the release branch and ship 1.4.3\ngit switch release/1.4\ngit commit -am \"fix(tax): round tax per line, not per order\"\ngit rebase -i HEAD~2\ngit push --force origin release/1.4",
+      "findings": [
+        {
+          "lines": [
+            3
+          ],
+          "trap": "bisect-no-skip",
+          "answer": "A commit that does not compile fails the test command too, so bisect marks it bad and blames the wrong commit. Compile first and `exit 125` when it fails, so bisect skips those commits."
+        },
+        {
+          "lines": [
+            12
+          ],
+          "trap": "hotfix-release-only",
+          "answer": "The fix lives only on `release/1.4`. The next release is cut from `main`, and the bug comes back. Fix on `main` first, then `git cherry-pick -x <hash>` onto the release branch (or merge the release branch back)."
+        },
+        {
+          "lines": [
+            14
+          ],
+          "trap": "plain-force",
+          "answer": "Force-pushing a shared release branch with `--force` can erase a colleague's commits. Do not rewrite release branches; if you must, use `--force-with-lease`."
+        }
+      ]
+    },
+    {
+      "id": "broken-repo",
+      "code": "# switching branches with half-done work, including a new PaymentRetry.java\ngit stash\ngit switch feature/payments\ngit rebase -i origin/main\n# a mistake in the rebase: commits seem gone\ngit push --force\ncd ..\nrm -rf payments-api\ngit clone git@github.com:shop/payments-api.git",
+      "findings": [
+        {
+          "lines": [
+            2
+          ],
+          "trap": "stash-untracked",
+          "answer": "The new file is untracked and not stashed; it follows to the other branch. `git stash push -u`."
+        },
+        {
+          "lines": [
+            6
+          ],
+          "trap": "plain-force",
+          "answer": "Pushing a rebase that went wrong with `--force` publishes the broken history and overwrites any newer remote commits. Fix the branch locally first, then `--force-with-lease`."
+        },
+        {
+          "lines": [
+            8
+          ],
+          "trap": "reclone",
+          "answer": "The \"gone\" commits are still in the local reflog, and deleting the folder destroys them for good. `git reflog`, find the state before the rebase, `git reset --hard HEAD@{n}`."
+        }
+      ]
+    },
+    {
+      "id": "find-the-regression",
+      "code": "cat > find-bug.sh <<'EOF'\n#!/bin/sh\n./mvnw -q -DskipTests=false test -Dtest=CheckoutTotalTest || exit 1\nEOF\nchmod +x find-bug.sh\ngit bisect start HEAD v5.2.0\ngit bisect run ./find-bug.sh\ngit bisect reset\n\ngit switch release/5.2\ngit cherry-pick -x 4f2c9e1\ngit push origin release/5.2\ngit switch release/5.3\ngit commit -am \"fix(checkout): keep the shipping cost when a coupon is applied\"\ngit push origin release/5.3",
+      "findings": [
+        {
+          "lines": [
+            3
+          ],
+          "trap": "bisect-no-skip",
+          "answer": "Every failure exits 1, including commits that do not compile, so bisect can blame a commit that simply does not build. `./mvnw -q compile || exit 125` first."
+        },
+        {
+          "lines": [
+            14
+          ],
+          "trap": "hotfix-release-only",
+          "answer": "The 5.2 fix was cherry-picked properly, but the 5.3 fix was written directly on the release branch and never reaches `main`. Fix on `main` and cherry-pick to each release."
+        }
+      ]
+    },
+    {
+      "id": "pricing-bug",
+      "code": "cat > check.sh <<'EOF'\n#!/bin/sh\n./mvnw -q verify\nEOF\ngit bisect start v7.1.0 v7.0.0\ngit bisect run sh check.sh\n\ngit switch release/7.1\ngit commit -am \"fix(pricing): apply the discount before tax\"\ngit push origin release/7.1\n\n# something went wrong with the local branches\ncd .. && rm -rf pricing && git clone git@github.com:shop/pricing.git",
+      "findings": [
+        {
+          "lines": [
+            3
+          ],
+          "trap": "bisect-no-skip",
+          "answer": "`verify` fails for any reason (a flaky integration test, a commit that does not build), and bisect treats all of them as \"bad\". Skip unbuildable commits with exit 125 and run only the test that shows the bug."
+        },
+        {
+          "lines": [
+            9
+          ],
+          "trap": "hotfix-release-only",
+          "answer": "The fix exists only on `release/7.1`; `main` still has the bug and so will 7.2. Fix on `main`, cherry-pick to the release."
+        },
+        {
+          "lines": [
+            13
+          ],
+          "trap": "reclone",
+          "answer": "Recloning loses the reflog and unpushed commits (the bisect results, local branches). Recover with `git reflog` instead."
+        }
+      ]
+    }
   ]
 }

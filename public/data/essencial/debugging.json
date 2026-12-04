@@ -142,5 +142,164 @@
         "code": "// WRONG: the symptom is gone, the bug is not\ntry {\n    order.applyCoupon(coupon);\n} catch (IllegalStateException e) {\n    // ignore\n}\n\n// RIGHT: find out why applyCoupon throws, fix that, and keep a test"
       }
     }
+  ],
+  "traps": [
+    {
+      "id": "root-cause-at-bottom",
+      "section": "reading-a-stack-trace"
+    },
+    {
+      "id": "debug-port-open",
+      "section": "remote-debugging"
+    },
+    {
+      "id": "root-debug",
+      "section": "logging-for-diagnosis"
+    },
+    {
+      "id": "swallowed-exception",
+      "section": "a-method-for-finding-bugs"
+    }
+  ],
+  "drills": [
+    {
+      "id": "production-dockerfile",
+      "code": "FROM eclipse-temurin:21-jre\nWORKDIR /app\nCOPY target/orders-api.jar app.jar\nEXPOSE 8080 5005\nENV JAVA_TOOL_OPTIONS=\"-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:5005\"\nUSER 1000\nENTRYPOINT [\"java\", \"-jar\", \"app.jar\"]",
+      "findings": [
+        {
+          "lines": [
+            4,
+            5
+          ],
+          "trap": "debug-port-open",
+          "answer": "The production image always starts with the debug agent listening on every interface. JDWP has no authentication: anyone who reaches port 5005 can run arbitrary code inside the JVM. Keep it out of the image; enable it only in a test environment and reach it through `kubectl port-forward` or an SSH tunnel."
+        }
+      ]
+    },
+    {
+      "id": "production-deployment",
+      "code": "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: orders-api\nspec:\n  replicas: 3\n  selector:\n    matchLabels:\n      app: orders-api\n  template:\n    metadata:\n      labels:\n        app: orders-api\n    spec:\n      containers:\n        - name: orders-api\n          image: registry.example.com/orders-api:2.4.1\n          env:\n            - name: LOGGING_LEVEL_ROOT\n              value: DEBUG\n            - name: JAVA_TOOL_OPTIONS\n              value: -agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:5005\n          ports:\n            - containerPort: 8080\n            - containerPort: 5005",
+      "findings": [
+        {
+          "lines": [
+            20
+          ],
+          "trap": "root-debug",
+          "answer": "DEBUG for every logger, permanently, in production: log volume (and the log bill) explodes, and debug lines often include request bodies with personal data. Raise one package for a limited time (for example through `/actuator/loggers/com.shop.orders`), then set it back."
+        },
+        {
+          "lines": [
+            22
+          ],
+          "trap": "debug-port-open",
+          "answer": "Every production pod runs the debug agent, open to anything that can reach the pod. Remove it from production; debug in a test environment through a port-forward."
+        }
+      ]
+    },
+    {
+      "id": "coupon-checkout",
+      "code": "@Service\npublic class CheckoutService {\n\n    private final OrderRepository orders;\n    private final CouponRepository coupons;\n\n    public CheckoutService(OrderRepository orders, CouponRepository coupons) {\n        this.orders = orders;\n        this.coupons = coupons;\n    }\n\n    @Transactional\n    public Order checkout(Cart cart, String couponCode) {\n        Order order = Order.from(cart);\n        if (couponCode != null) {\n            try {\n                order.applyCoupon(coupons.findByCode(couponCode).orElseThrow());\n            } catch (IllegalStateException e) {\n                // ignore\n            }\n        }\n        return orders.save(order);\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            18
+          ],
+          "trap": "swallowed-exception",
+          "answer": "The exception was making a test or a customer complaint fail, so it is caught and ignored: the error disappears, the order is saved without the discount (or in a half-applied state), and the failure resurfaces later, far from its cause. Find out why `applyCoupon` throws (expired coupon? already used?), answer the customer, and add a test."
+        }
+      ]
+    },
+    {
+      "id": "compose-prod",
+      "code": "services:\n  orders-api:\n    image: registry.example.com/orders-api:2.4.1\n    ports:\n      - \"8080:8080\"\n      - \"5005:5005\"\n    environment:\n      SPRING_PROFILES_ACTIVE: prod\n      LOGGING_LEVEL_ROOT: DEBUG\n      JAVA_TOOL_OPTIONS: -agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:5005",
+      "findings": [
+        {
+          "lines": [
+            6
+          ],
+          "trap": "debug-port-open",
+          "answer": "Port 5005 is published on the host, so the debug agent is reachable from the network: remote code execution for anyone who finds it. Do not publish it; for a test box, bind it to localhost and use an SSH tunnel."
+        },
+        {
+          "lines": [
+            9
+          ],
+          "trap": "root-debug",
+          "answer": "Root at DEBUG in production floods the logs and can leak personal data. Use INFO, and raise one package temporarily when investigating."
+        }
+      ]
+    },
+    {
+      "id": "startup-diagnostics",
+      "code": "@Component\npublic class Diagnostics {\n\n    private final LoggingSystem logging;\n\n    public Diagnostics(LoggingSystem logging) {\n        this.logging = logging;\n    }\n\n    @EventListener(ApplicationReadyEvent.class)\n    public void investigateTicket4821() {\n        logging.setLogLevel(LoggingSystem.ROOT_LOGGER_NAME, LogLevel.DEBUG);\n    }\n}\n\n@Component\npublic class PriceImporter {\n\n    private final PriceRepository prices;\n\n    public PriceImporter(PriceRepository prices) {\n        this.prices = prices;\n    }\n\n    public void importLine(String line) {\n        try {\n            String[] cols = line.split(\";\");\n            prices.save(new Price(cols[0], new BigDecimal(cols[1])));\n        } catch (Exception e) {\n            return;\n        }\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            12
+          ],
+          "trap": "root-debug",
+          "answer": "Every logger is switched to DEBUG at startup, in every environment and with no end date, \"for one ticket\". Change one package's level at runtime through the actuator while investigating, and set it back."
+        },
+        {
+          "lines": [
+            29
+          ],
+          "trap": "swallowed-exception",
+          "answer": "Any bad line (a comma instead of a dot, a missing column) is silently skipped, and the price list ends up incomplete with no trace. Log and count rejected lines, report them, and catch only the exceptions you expect."
+        }
+      ]
+    },
+    {
+      "id": "report-export",
+      "code": "@Service\npublic class ExportService {\n\n    private static final Logger log = LoggerFactory.getLogger(ExportService.class);\n\n    private final ReportRepository reports;\n    private final StorageClient storage;\n\n    public ExportService(ReportRepository reports, StorageClient storage) {\n        this.reports = reports;\n        this.storage = storage;\n    }\n\n    public URI export(Long reportId) {\n        Report report = reports.findById(reportId).orElseThrow();\n        try {\n            return storage.upload(\"reports/\" + reportId + \".csv\", report.toCsv());\n        } catch (StorageException e) {\n            log.debug(\"upload problem\");\n            return null;\n        }\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            18
+          ],
+          "trap": "swallowed-exception",
+          "answer": "The failure is hidden: a debug line with no exception, and `null` returned, so the caller fails later with a `NullPointerException` far from the real cause. Let the exception propagate (or wrap it with context), and let the caller decide."
+        }
+      ]
+    },
+    {
+      "id": "trace-order-save",
+      "code": "org.springframework.dao.DataIntegrityViolationException: could not execute statement; SQL [n/a]\n    at org.springframework.orm.jpa.vendor.HibernateJpaDialect.convertHibernateAccessException(HibernateJpaDialect.java:290)\n    at org.springframework.orm.jpa.JpaTransactionManager.doCommit(JpaTransactionManager.java:565)\n    at com.shop.orders.OrderService$$SpringCGLIB$$0.place(<generated>)\n    at com.shop.orders.OrderController.place(OrderController.java:41)\n    ... 87 more\nCaused by: org.hibernate.exception.ConstraintViolationException: could not execute statement\n    at org.hibernate.exception.internal.SQLStateConversionDelegate.convert(SQLStateConversionDelegate.java:97)\n    ... 12 more\nCaused by: org.postgresql.util.PSQLException: ERROR: null value in column \"customer_id\" of relation \"orders\" violates not-null constraint\n  Detail: Failing row contains (1042, null, NEW, 2024-05-10 14:32:01).\n    at org.postgresql.core.v3.QueryExecutorImpl.receiveErrorResponse(QueryExecutorImpl.java:2725)\n    ... 25 more",
+      "findings": [
+        {
+          "lines": [
+            10
+          ],
+          "trap": "root-cause-at-bottom",
+          "answer": "The top only says the statement failed; the last `Caused by` says why: `customer_id` was null. The request did not send the customer, and nothing validated it. Add `@NotNull` to the request field (a 400 instead of a 500) and a test."
+        }
+      ]
+    },
+    {
+      "id": "trace-startup",
+      "code": "org.springframework.beans.factory.UnsatisfiedDependencyException: Error creating bean with name 'orderController': Unsatisfied dependency expressed through constructor parameter 0\n    at org.springframework.beans.factory.support.ConstructorResolver.createArgumentArray(ConstructorResolver.java:795)\n    at org.springframework.boot.SpringApplication.run(SpringApplication.java:335)\n    at com.shop.OrdersApplication.main(OrdersApplication.java:10)\nCaused by: org.springframework.beans.factory.BeanCreationException: Error creating bean with name 'orderService': Unsatisfied dependency expressed through constructor parameter 1\n    ... 40 more\nCaused by: org.springframework.beans.factory.BeanCreationException: Error creating bean with name 'paymentClient': Invocation of init method failed\n    ... 52 more\nCaused by: java.lang.IllegalArgumentException: Could not resolve placeholder 'payments.api-key' in value \"${payments.api-key}\"\n    at org.springframework.util.PropertyPlaceholderHelper.parseStringValue(PropertyPlaceholderHelper.java:180)\n    ... 61 more",
+      "findings": [
+        {
+          "lines": [
+            9
+          ],
+          "trap": "root-cause-at-bottom",
+          "answer": "Three layers of \"error creating bean\" all come from the last cause: the property `payments.api-key` is not set in this environment. Provide it (environment variable `PAYMENTS_API_KEY` or the secret), not a change to the controller."
+        }
+      ]
+    },
+    {
+      "id": "trace-json",
+      "code": "org.springframework.http.converter.HttpMessageNotReadableException: JSON parse error: Cannot deserialize value of type `java.math.BigDecimal` from String \"12,50\": not a valid representation\n    at org.springframework.http.converter.json.AbstractJackson2HttpMessageConverter.readJavaType(AbstractJackson2HttpMessageConverter.java:406)\n    at org.springframework.web.servlet.mvc.method.annotation.RequestResponseBodyMethodProcessor.readWithMessageConverters(RequestResponseBodyMethodProcessor.java:189)\n    at org.springframework.web.servlet.DispatcherServlet.doDispatch(DispatcherServlet.java:1089)\n    ... 54 more\nCaused by: com.fasterxml.jackson.databind.exc.InvalidFormatException: Cannot deserialize value of type `java.math.BigDecimal` from String \"12,50\": not a valid representation\n at [Source: REDACTED; line: 1, column: 31] (through reference chain: com.shop.orders.CreateOrderRequest[\"items\"]->java.util.ArrayList[0]->com.shop.orders.ItemRequest[\"price\"])\n    at com.fasterxml.jackson.databind.DeserializationContext.weirdStringException(DeserializationContext.java:1958)\n    ... 31 more",
+      "findings": [
+        {
+          "lines": [
+            7
+          ],
+          "trap": "root-cause-at-bottom",
+          "answer": "The reference chain at the bottom pinpoints it: `items[0].price` arrived as the string `\"12,50\"`, with a comma. The client sends prices formatted for display; it must send a JSON number (`12.50`). It is a 400 for the client, not a server bug, so make sure your handler answers 400 with that detail."
+        }
+      ]
+    }
   ]
 }

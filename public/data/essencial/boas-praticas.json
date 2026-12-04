@@ -224,5 +224,215 @@
         "code": "// WRONG: authenticated is not the same as authorized\n@GetMapping(\"/orders/{id}\")\nOrderResponse get(@PathVariable Long id) {\n    return OrderResponse.from(repository.findById(id).orElseThrow());\n}\n// GET /orders/1, /orders/2, /orders/3 ... -> every customer's orders"
       }
     }
+  ],
+  "traps": [
+    {
+      "id": "utils-class",
+      "section": "code-organization"
+    },
+    {
+      "id": "false-dry",
+      "section": "design-principles-srp-dry-kiss-and-yagni"
+    },
+    {
+      "id": "select-star",
+      "section": "databases"
+    },
+    {
+      "id": "happy-path-only",
+      "section": "apis-and-testing"
+    },
+    {
+      "id": "side-effect-name",
+      "section": "meaningful-names"
+    },
+    {
+      "id": "log-and-rethrow",
+      "section": "logging-and-error-handling"
+    },
+    {
+      "id": "idor",
+      "section": "security-basics-owasp"
+    }
+  ],
+  "drills": [
+    {
+      "id": "order-endpoints",
+      "code": "@RestController\npublic class OrderController {\n\n    private static final Logger log = LoggerFactory.getLogger(OrderController.class);\n\n    private final OrderService orders;\n\n    public OrderController(OrderService orders) {\n        this.orders = orders;\n    }\n\n    @GetMapping(\"/orders/{id}\")\n    public OrderResponse get(@PathVariable Long id) {\n        try {\n            return orders.find(id);\n        } catch (OrderLookupException e) {\n            log.error(\"Request failed\", e);\n            throw e;\n        }\n    }\n}\n\n@Service\npublic class OrderService {\n\n    private static final Logger log = LoggerFactory.getLogger(OrderService.class);\n\n    private final JdbcTemplate jdbc;\n\n    public OrderService(JdbcTemplate jdbc) {\n        this.jdbc = jdbc;\n    }\n\n    public OrderResponse find(Long id) {\n        try {\n            return jdbc.queryForObject(\"SELECT * FROM orders WHERE id = ?\", OrderResponse.MAPPER, id);\n        } catch (DataAccessException e) {\n            log.error(\"Could not load order\", e);\n            throw new OrderLookupException(id, e);\n        }\n    }\n\n    public boolean checkCoupon(Order order, String code) {\n        Coupon coupon = coupons.findByCode(code).orElseThrow();\n        order.apply(coupon);\n        coupons.markUsed(coupon);\n        return true;\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            13
+          ],
+          "trap": "idor",
+          "answer": "Any logged-in user reads any order by changing the id in the URL. Check that the order belongs to the caller (`orders.find(id, currentUser)`, answering 404 otherwise)."
+        },
+        {
+          "lines": [
+            17,
+            38
+          ],
+          "trap": "log-and-rethrow",
+          "answer": "The service logs and rethrows, then the controller logs the same error again: one problem shows up twice (more with more layers). Rethrow with context, and log once where the error is handled (a `@RestControllerAdvice`)."
+        },
+        {
+          "lines": [
+            36
+          ],
+          "trap": "select-star",
+          "answer": "`SELECT *` fetches every column, including ones nobody uses, and the mapper breaks silently when a column is added or renamed. Name the columns the response needs."
+        },
+        {
+          "lines": [
+            43
+          ],
+          "trap": "side-effect-name",
+          "answer": "\"check\" sounds like a read, but it applies the coupon and marks it used. Name it for what it does (`applyCoupon`), or split the check from the change."
+        }
+      ]
+    },
+    {
+      "id": "fees-and-utils",
+      "code": "public class Utils {\n\n    public static String formatTaxId(String raw) {\n        return raw.replaceAll(\"(\\\\d{3})(\\\\d{3})(\\\\d{3})(\\\\d{2})\", \"$1.$2.$3-$4\");\n    }\n\n    public static BigDecimal fee(BigDecimal amount) {\n        return amount.multiply(new BigDecimal(\"0.02\")).setScale(2, RoundingMode.HALF_EVEN);\n    }\n\n    public static void sendWelcomeEmail(String to) {\n        Mailer.send(to, \"Welcome!\", Templates.welcome());\n    }\n}\n\n@Service\npublic class BillingService {\n\n    public BigDecimal cardFee(BigDecimal amount) {\n        return Utils.fee(amount);\n    }\n\n    public BigDecimal lateInterest(BigDecimal overdueAmount) {\n        return Utils.fee(overdueAmount);\n    }\n\n    public Customer getCustomer(Long id) {\n        Customer customer = customers.findById(id).orElseGet(() -> customers.save(new Customer(id)));\n        customer.setLastSeen(Instant.now());\n        return customers.save(customer);\n    }\n}\n\nclass BillingServiceTest {\n\n    private final BillingService billing = new BillingService();\n\n    @Test\n    void chargesTwoPercentCardFee() {\n        assertThat(billing.cardFee(new BigDecimal(\"100.00\"))).isEqualByComparingTo(\"2.00\");\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            1
+          ],
+          "trap": "utils-class",
+          "answer": "A catch-all `Utils`: tax-id formatting, money rules and email sending in one class that everything depends on, and nobody knows what is inside. Put each helper with its feature (`TaxIdFormatter`, `FeeCalculator`, `EmailSender`)."
+        },
+        {
+          "lines": [
+            7
+          ],
+          "trap": "false-dry",
+          "answer": "Card fees and late-payment interest share a formula today, so they were merged into one `fee`. When the interest rate changes, card fees change too. DRY is about the same knowledge: give each rule its own method."
+        },
+        {
+          "lines": [
+            27
+          ],
+          "trap": "side-effect-name",
+          "answer": "`getCustomer` creates customers and updates `lastSeen`: a getter that writes. Callers using it \"just to read\" change data. Split it (`findCustomer`, `recordVisit`), or name it for what it does."
+        },
+        {
+          "lines": [
+            39
+          ],
+          "trap": "happy-path-only",
+          "answer": "Only the success case is tested. Zero, negative and rounding cases (`0.005`) are where money bugs live: test them too."
+        }
+      ]
+    },
+    {
+      "id": "product-api-and-test",
+      "code": "@RestController\n@RequestMapping(\"/stores/{storeId}/products\")\npublic class StoreProductController {\n\n    private final JdbcTemplate jdbc;\n\n    public StoreProductController(JdbcTemplate jdbc) {\n        this.jdbc = jdbc;\n    }\n\n    @GetMapping(\"/{productId}\")\n    public ProductRow get(@PathVariable Long storeId, @PathVariable Long productId) {\n        return jdbc.queryForObject(\"SELECT * FROM products WHERE id = ?\", ProductRow.MAPPER, productId);\n    }\n\n    @DeleteMapping(\"/{productId}\")\n    @PreAuthorize(\"hasRole('STORE_OWNER')\")\n    public void delete(@PathVariable Long storeId, @PathVariable Long productId) {\n        jdbc.update(\"DELETE FROM products WHERE id = ?\", productId);\n    }\n}\n\n@WebMvcTest(StoreProductController.class)\nclass StoreProductControllerTest {\n\n    @Autowired MockMvc mvc;\n    @MockitoBean JdbcTemplate jdbc;\n\n    @Test\n    void returnsProduct() throws Exception {\n        when(jdbc.queryForObject(anyString(), any(RowMapper.class), eq(7L))).thenReturn(new ProductRow(7L, \"Mug\"));\n        mvc.perform(get(\"/stores/1/products/7\")).andExpect(status().isOk());\n    }\n}\n\npublic class Prices {\n\n    public static BigDecimal withMargin(BigDecimal cost) {\n        return cost.multiply(new BigDecimal(\"1.30\"));\n    }\n}\n\n// used by the retail price list and by the shipping quote for oversized items",
+      "findings": [
+        {
+          "lines": [
+            13
+          ],
+          "trap": "select-star",
+          "answer": "`SELECT *` loads columns the response does not use and breaks the mapper when the table changes. Name the columns. (The `storeId` is also ignored: a product of another store is returned.)"
+        },
+        {
+          "lines": [
+            19
+          ],
+          "trap": "idor",
+          "answer": "Any store owner can delete any store's product: the role is checked, but not that `productId` belongs to `storeId`, nor that the caller owns that store. Add both conditions (`WHERE id = ? AND store_id = ?`, plus an ownership check)."
+        },
+        {
+          "lines": [
+            30
+          ],
+          "trap": "happy-path-only",
+          "answer": "Only the success case is tested. The 404 for an unknown product and the 403 for another store are part of the contract and are what breaks unnoticed."
+        },
+        {
+          "lines": [
+            38
+          ],
+          "trap": "false-dry",
+          "answer": "Retail margin and the oversized-shipping surcharge are different rules that happen to be 30% today; sharing `withMargin` means a price change silently changes shipping quotes. Keep two methods."
+        }
+      ]
+    },
+    {
+      "id": "invoice-repository",
+      "code": "public final class CommonUtils {\n\n    public static String slug(String text) { return text.toLowerCase().replace(' ', '-'); }\n\n    public static boolean isWeekend(LocalDate date) { return date.getDayOfWeek().getValue() >= 6; }\n\n    public static BigDecimal percentOf(BigDecimal amount, String percent) {\n        return amount.multiply(new BigDecimal(percent)).divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_EVEN);\n    }\n}\n\n@Repository\npublic class InvoiceRepository {\n\n    private static final Logger log = LoggerFactory.getLogger(InvoiceRepository.class);\n\n    private final JdbcTemplate jdbc;\n\n    public InvoiceRepository(JdbcTemplate jdbc) {\n        this.jdbc = jdbc;\n    }\n\n    public List<InvoiceRow> overdue(LocalDate today) {\n        try {\n            return jdbc.query(\"SELECT * FROM invoices WHERE due_date < ? AND paid = false\",\n                    InvoiceRow.MAPPER, today);\n        } catch (DataAccessException e) {\n            log.error(\"DB error\", e);\n            throw new InvoiceException(\"Could not load overdue invoices\", e);\n        }\n    }\n}\n\n// used for the sales tax (percentOf(total, \"8.5\")) and for the agent commission (percentOf(total, \"8.5\"))",
+      "findings": [
+        {
+          "lines": [
+            1
+          ],
+          "trap": "utils-class",
+          "answer": "`CommonUtils` mixes text, dates and money: it grows forever and every module depends on it. Move each helper next to the code that uses it, in a class named for what it does."
+        },
+        {
+          "lines": [
+            7
+          ],
+          "trap": "false-dry",
+          "answer": "Sales tax and agent commission both use 8.5% through one helper. They change for different reasons (law vs contract): keep a `SalesTax` rule and a `Commission` rule, even if the formula is the same today."
+        },
+        {
+          "lines": [
+            25
+          ],
+          "trap": "select-star",
+          "answer": "Name the columns: `SELECT *` fetches everything (including large columns such as the PDF) and changes meaning when the table changes."
+        },
+        {
+          "lines": [
+            28
+          ],
+          "trap": "log-and-rethrow",
+          "answer": "Logged here and thrown with the cause: whoever handles it will log it again. Rethrow with context and let the handler log once."
+        }
+      ]
+    },
+    {
+      "id": "account-settings",
+      "code": "public class AccountUtils {\n\n    public static String maskEmail(String email) { return email.replaceAll(\"(?<=.).(?=[^@]*@)\", \"*\"); }\n\n    public static int age(LocalDate birthDate) { return Period.between(birthDate, LocalDate.now()).getYears(); }\n\n    public static void audit(String action) { AuditLog.write(action); }\n}\n\n@RestController\n@RequestMapping(\"/accounts\")\npublic class AccountController {\n\n    private static final Logger log = LoggerFactory.getLogger(AccountController.class);\n\n    private final AccountService accounts;\n\n    public AccountController(AccountService accounts) {\n        this.accounts = accounts;\n    }\n\n    @PutMapping(\"/{accountId}/email\")\n    public void changeEmail(@PathVariable Long accountId, @Valid @RequestBody ChangeEmail request) {\n        try {\n            accounts.changeEmail(accountId, request.email());\n        } catch (AccountException e) {\n            log.error(\"Email change failed for account {}\", accountId, e);\n            throw e;\n        }\n    }\n\n    @GetMapping(\"/{accountId}/verified\")\n    public boolean isVerified(@PathVariable Long accountId) {\n        return accounts.validateAccount(accountId);\n    }\n}\n\n@Service\npublic class AccountService {\n\n    public boolean validateAccount(Long accountId) {\n        Account account = repository.findById(accountId).orElseThrow();\n        if (!account.isVerified()) {\n            mailer.sendVerificationEmail(account.getEmail());\n        }\n        return account.isVerified();\n    }\n}\n\nclass AccountControllerTest {\n\n    @Test\n    void changesEmail() { /* PUT /accounts/1/email -> 204 */ }\n}",
+      "findings": [
+        {
+          "lines": [
+            1
+          ],
+          "trap": "utils-class",
+          "answer": "Masking, age calculation and auditing in one `AccountUtils`: unrelated helpers in one bag. Give each one a home with a meaningful name."
+        },
+        {
+          "lines": [
+            23
+          ],
+          "trap": "idor",
+          "answer": "Any authenticated user can change the email of any account by changing the id, which is account takeover (the attacker then resets the password). Take the account from the authenticated user, or verify ownership."
+        },
+        {
+          "lines": [
+            27
+          ],
+          "trap": "log-and-rethrow",
+          "answer": "Logged here and rethrown, so the central handler logs it again. Log once."
+        },
+        {
+          "lines": [
+            41
+          ],
+          "trap": "side-effect-name",
+          "answer": "`validateAccount`, called by a GET, sends an email every time the page polls it. Separate the query (`isVerified`) from the action (`resendVerification`)."
+        },
+        {
+          "lines": [
+            53
+          ],
+          "trap": "happy-path-only",
+          "answer": "Only the success case. Test the 400 for an invalid email, the 409 for an email already in use, and the 403/404 for someone else's account."
+        }
+      ]
+    }
   ]
 }

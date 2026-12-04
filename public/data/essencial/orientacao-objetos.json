@@ -215,5 +215,193 @@
         "code": "// WRONG: @Enumerated defaults to ORDINAL — the position is saved\n@Enumerated\nprivate OrderStatus status;\n// insert a new constant before PAID and every saved PAID order now reads as another status\n\n// RIGHT: save the name\n@Enumerated(EnumType.STRING)\nprivate OrderStatus status;"
       }
     }
+  ],
+  "traps": [
+    {
+      "id": "anemic-model",
+      "section": "what-is-object-oriented-programming"
+    },
+    {
+      "id": "type-switch",
+      "section": "polymorphism-with-interfaces"
+    },
+    {
+      "id": "setter-construction",
+      "section": "constructors"
+    },
+    {
+      "id": "setter-for-everything",
+      "section": "getters-and-setters"
+    },
+    {
+      "id": "overload-not-override",
+      "section": "overloading-vs-overriding"
+    },
+    {
+      "id": "self-assignment",
+      "section": "this-and-super"
+    },
+    {
+      "id": "mutable-record-component",
+      "section": "immutability-and-records"
+    },
+    {
+      "id": "ordinal-enum",
+      "section": "enums-with-behavior"
+    }
+  ],
+  "drills": [
+    {
+      "id": "account-transfer",
+      "code": "public class Account {\n\n    private Long id;\n    private String owner;\n    private BigDecimal balance;\n\n    public Account() {\n    }\n\n    public Long getId() { return id; }\n    public void setId(Long id) { this.id = id; }\n    public String getOwner() { return owner; }\n    public void setOwner(String owner) { this.owner = owner; }\n    public BigDecimal getBalance() { return balance; }\n    public void setBalance(BigDecimal balance) { this.balance = balance; }\n}\n\npublic class AccountService {\n\n    public Account open(String owner) {\n        Account account = new Account();\n        account.setOwner(owner);\n        return account;\n    }\n\n    public void transfer(Account from, Account to, BigDecimal amount) {\n        if (from.getBalance().compareTo(amount) < 0) {\n            throw new IllegalStateException(\"Insufficient funds\");\n        }\n        from.setBalance(from.getBalance().subtract(amount));\n        to.setBalance(to.getBalance().add(amount));\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            7,
+            21,
+            22
+          ],
+          "trap": "setter-construction",
+          "answer": "An empty constructor, then setters. `open` never sets the balance, so a new account has a `null` balance and its first transfer throws `NullPointerException`. Put the required data in the constructor (`new Account(owner)` starting at `BigDecimal.ZERO`) so an account can never exist half-built."
+        },
+        {
+          "lines": [
+            11,
+            15
+          ],
+          "trap": "setter-for-everything",
+          "answer": "Public setters for the id and the balance: any code can change an account's identity or set any balance, skipping every rule. Drop `setId`, and change the balance only through `deposit` and `withdraw`."
+        },
+        {
+          "lines": [
+            27,
+            30,
+            31
+          ],
+          "trap": "anemic-model",
+          "answer": "The rule lives outside the object: `Account` is a bag of data and the service does the checking and the arithmetic. Every other service that moves money must repeat it, and nothing checks that `amount` is positive (a negative transfer moves money the other way). Move it into the class: `from.withdraw(amount); to.deposit(amount);`, each validating its input."
+        }
+      ]
+    },
+    {
+      "id": "employee-payroll",
+      "code": "public class Employee {\n\n    private final Long id;\n    private String name;\n    private final String type;\n    private final BigDecimal monthlyPay;\n\n    public Employee(Long id, String name, String type, BigDecimal monthlyPay) {\n        this.id = id;\n        name = name;\n        this.type = type;\n        this.monthlyPay = monthlyPay;\n    }\n\n    public String getName() { return name; }\n    public String getType() { return type; }\n    public BigDecimal getMonthlyPay() { return monthlyPay; }\n\n    public boolean equals(Employee other) {\n        return id.equals(other.id);\n    }\n\n    @Override\n    public int hashCode() {\n        return id.hashCode();\n    }\n}\n\npublic class Payroll {\n\n    public BigDecimal monthlyCost(Employee employee) {\n        if (employee.getType().equals(\"FULL_TIME\")) {\n            return employee.getMonthlyPay().multiply(new BigDecimal(\"1.35\"));\n        } else if (employee.getType().equals(\"CONTRACTOR\")) {\n            return employee.getMonthlyPay();\n        }\n        throw new IllegalArgumentException(\"Unknown type: \" + employee.getType());\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            4,
+            10
+          ],
+          "trap": "self-assignment",
+          "answer": "`name = name` assigns the parameter to itself; the field stays `null` and every `getName()` returns `null`. Write `this.name = name`, and make the field `final` so the compiler catches this mistake."
+        },
+        {
+          "lines": [
+            19
+          ],
+          "trap": "overload-not-override",
+          "answer": "`equals(Employee)` is an overload, not an override of `equals(Object)`. `HashSet`, `HashMap` and `List.contains` call `equals(Object)`, which still compares references, so two objects for the same employee are never equal. Write `@Override public boolean equals(Object o)`; with `@Override` the compiler checks the signature."
+        },
+        {
+          "lines": [
+            32,
+            34
+          ],
+          "trap": "type-switch",
+          "answer": "The cost rule is decided outside the employee, by a string type. Every new kind of employee means editing this `if` chain, and a typo in the string only fails at runtime. Make the kinds types (`FullTime`, `Contractor` implementing `Employee` with `monthlyCost()`), or at least an enum with the cost as behavior."
+        }
+      ]
+    },
+    {
+      "id": "purchase-order-entity",
+      "code": "@Entity\npublic class PurchaseOrder {\n\n    @Id\n    @GeneratedValue\n    private Long id;\n\n    private String customer;\n    private BigDecimal total;\n\n    @Enumerated\n    private OrderStatus status;\n\n    public PurchaseOrder() {\n    }\n\n    public Long getId() { return id; }\n    public void setId(Long id) { this.id = id; }\n    public String getCustomer() { return customer; }\n    public void setCustomer(String customer) { this.customer = customer; }\n    public BigDecimal getTotal() { return total; }\n    public void setTotal(BigDecimal total) { this.total = total; }\n    public OrderStatus getStatus() { return status; }\n    public void setStatus(OrderStatus status) { this.status = status; }\n}\n\npublic enum OrderStatus { NEW, PAID, SHIPPED, CANCELLED }",
+      "findings": [
+        {
+          "lines": [
+            11
+          ],
+          "trap": "ordinal-enum",
+          "answer": "`@Enumerated` with no argument means `EnumType.ORDINAL`: the database stores 0, 1, 2... Add a constant in the middle (say `REFUNDED` after `PAID`) and every saved `SHIPPED` row now reads as another status. Use `@Enumerated(EnumType.STRING)`."
+        },
+        {
+          "lines": [
+            14
+          ],
+          "trap": "setter-construction",
+          "answer": "A public empty constructor lets any code create an order with no customer and no total. JPA needs a no-argument constructor, but it can be `protected`; give callers a public constructor that takes the required fields."
+        },
+        {
+          "lines": [
+            18,
+            24
+          ],
+          "trap": "setter-for-everything",
+          "answer": "`setId` lets code change the identity JPA manages, and `setStatus` allows any jump, such as `SHIPPED` back to `NEW` or `CANCELLED` to `PAID`. Remove `setId`, and replace `setStatus` with `pay()`, `ship()` and `cancel()`, which check the allowed transitions."
+        }
+      ]
+    },
+    {
+      "id": "invoice-and-tax",
+      "code": "public record Invoice(String number, List<InvoiceLine> lines) {\n\n    public BigDecimal total() {\n        return lines.stream().map(InvoiceLine::amount).reduce(BigDecimal.ZERO, BigDecimal::add);\n    }\n}\n\npublic record InvoiceLine(String description, BigDecimal amount) { }\n\npublic class Discount {\n\n    private final String code;\n    private final BigDecimal percent;\n\n    public Discount(String code, BigDecimal percent) {\n        this.code = code;\n        this.percent = percent;\n    }\n\n    public BigDecimal applyTo(BigDecimal amount) {\n        return amount.subtract(amount.multiply(percent).movePointLeft(2));\n    }\n\n    public boolean equals(Discount other) {\n        return code.equals(other.code);\n    }\n\n    @Override\n    public int hashCode() {\n        return code.hashCode();\n    }\n}\n\npublic class TaxCalculator {\n\n    public BigDecimal tax(Object item) {\n        if (item instanceof Book book) {\n            return book.price().multiply(new BigDecimal(\"0.05\"));\n        }\n        if (item instanceof Food food) {\n            return food.price().multiply(new BigDecimal(\"0.07\"));\n        }\n        throw new IllegalArgumentException(\"Unknown item: \" + item);\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            1
+          ],
+          "trap": "mutable-record-component",
+          "answer": "The record keeps the caller's list. Whoever created it can still add or remove lines after the invoice exists, and `total()` changes with it. Copy in the compact constructor: `public Invoice { lines = List.copyOf(lines); }`."
+        },
+        {
+          "lines": [
+            24
+          ],
+          "trap": "overload-not-override",
+          "answer": "`equals(Discount)` overloads instead of overriding `equals(Object)`, so sets and maps never use it: two equal discount codes are still different keys. Override `equals(Object)` with `@Override`."
+        },
+        {
+          "lines": [
+            37,
+            40
+          ],
+          "trap": "type-switch",
+          "answer": "Checking the type outside the object and deciding here: every new kind of item means editing this method, and an item nobody added fails at runtime. Give the items a common interface with `tax()` (each type knows its rate), or make them a sealed type so a pattern-matching `switch` is checked by the compiler."
+        }
+      ]
+    },
+    {
+      "id": "cart-and-coupon",
+      "code": "public record Cart(String customerId, List<CartItem> items) { }\n\npublic record CartItem(String sku, int quantity, BigDecimal unitPrice) { }\n\npublic class Coupon {\n\n    private final String code;\n    private BigDecimal percent;\n    private boolean used;\n\n    public Coupon(String code, BigDecimal percent) {\n        this.code = code;\n        percent = percent;\n    }\n\n    public String getCode() { return code; }\n    public BigDecimal getPercent() { return percent; }\n    public boolean isUsed() { return used; }\n    public void setUsed(boolean used) { this.used = used; }\n}\n\npublic class CheckoutService {\n\n    public BigDecimal total(Cart cart, Coupon coupon) {\n        BigDecimal total = cart.items().stream()\n                .map(item -> item.unitPrice().multiply(BigDecimal.valueOf(item.quantity())))\n                .reduce(BigDecimal.ZERO, BigDecimal::add);\n        if (coupon != null && !coupon.isUsed()) {\n            total = total.subtract(total.multiply(coupon.getPercent()).movePointLeft(2));\n            coupon.setUsed(true);\n        }\n        return total.setScale(2, RoundingMode.HALF_EVEN);\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            1
+          ],
+          "trap": "mutable-record-component",
+          "answer": "`Cart` holds the caller's list as is: items can be added or removed from outside after the cart is built. Copy it: `public Cart { items = List.copyOf(items); }`."
+        },
+        {
+          "lines": [
+            13
+          ],
+          "trap": "self-assignment",
+          "answer": "`percent = percent` assigns the parameter to itself; the field stays `null` and the first checkout with this coupon throws `NullPointerException`. Write `this.percent = percent` and make the field `final`."
+        },
+        {
+          "lines": [
+            28,
+            29,
+            30
+          ],
+          "trap": "anemic-model",
+          "answer": "The coupon's rules (can it be used, how much it takes off, marking it used) live in the checkout, and `setUsed` lets anyone reset a used coupon. Give `Coupon` the behavior: `BigDecimal redeem(BigDecimal total)`, which checks, applies and marks it used in one place."
+        }
+      ]
+    },
+    {
+      "id": "account-control",
+      "code": "public class Account {\n\n    private final AccountId id;\n    private final String owner;\n    private BigDecimal balance;\n\n    public Account(AccountId id, String owner) {\n        this.id = Objects.requireNonNull(id);\n        this.owner = Objects.requireNonNull(owner);\n        this.balance = BigDecimal.ZERO;\n    }\n\n    public void deposit(BigDecimal amount) {\n        requirePositive(amount);\n        balance = balance.add(amount);\n    }\n\n    public void withdraw(BigDecimal amount) {\n        requirePositive(amount);\n        if (balance.compareTo(amount) < 0) {\n            throw new InsufficientFundsException(id, amount);\n        }\n        balance = balance.subtract(amount);\n    }\n\n    public BigDecimal balance() {\n        return balance;\n    }\n\n    @Override\n    public boolean equals(Object o) {\n        return o instanceof Account other && id.equals(other.id);\n    }\n\n    @Override\n    public int hashCode() {\n        return id.hashCode();\n    }\n\n    private static void requirePositive(BigDecimal amount) {\n        if (amount.signum() <= 0) {\n            throw new IllegalArgumentException(\"Amount must be positive\");\n        }\n    }\n}\n\npublic record Statement(AccountId account, List<BigDecimal> movements) {\n    public Statement {\n        movements = List.copyOf(movements);\n    }\n}",
+      "findings": [],
+      "note": "This is a control. The constructor takes the required data and starts the balance at zero, there are no setters, the balance changes only through `deposit` and `withdraw`, which check their input, `equals` really overrides `equals(Object)` and matches `hashCode`, and the record copies its list."
+    }
   ]
 }

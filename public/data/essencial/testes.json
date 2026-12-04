@@ -214,5 +214,261 @@
         "code": "// WRONG: fails — same value, different scale\nassertEquals(new BigDecimal(\"10.00\"), new BigDecimal(\"10.0\"));\n\n// RIGHT\nassertThat(new BigDecimal(\"10.0\")).isEqualByComparingTo(\"10.00\");"
       }
     }
+  ],
+  "traps": [
+    {
+      "id": "no-assertion",
+      "section": "what-are-automated-tests"
+    },
+    {
+      "id": "testing-private",
+      "section": "unit-tests"
+    },
+    {
+      "id": "over-verification",
+      "section": "mocking-with-mockito"
+    },
+    {
+      "id": "shared-test-data",
+      "section": "integration-tests"
+    },
+    {
+      "id": "fixed-port",
+      "section": "api-tests-end-to-end"
+    },
+    {
+      "id": "dependent-scenarios",
+      "section": "api-tests-with-karate"
+    },
+    {
+      "id": "coverage-padding",
+      "section": "test-coverage"
+    },
+    {
+      "id": "many-behaviors",
+      "section": "good-practices-aaa-and-tdd"
+    },
+    {
+      "id": "loop-in-test",
+      "section": "parameterized-tests"
+    },
+    {
+      "id": "bigdecimal-equals",
+      "section": "expressive-assertions-with-assertj"
+    }
+  ],
+  "drills": [
+    {
+      "id": "order-service-test",
+      "code": "@ExtendWith(MockitoExtension.class)\nclass OrderServiceTest {\n\n    @Mock OrderRepository repository;\n    @Mock OrderMapper mapper;\n    @Mock PriceCalculator prices;\n    @InjectMocks OrderService service;\n\n    @Test\n    void createsOrder() {\n        when(prices.total(any())).thenReturn(new BigDecimal(\"90.00\"));\n        service.create(new CreateOrderRequest(1L, List.of(new Item(\"BOOK\", 2))));\n    }\n\n    @Test\n    void savesOrderWithTotal() {\n        when(prices.total(any())).thenReturn(new BigDecimal(\"90.0\"));\n        when(repository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));\n\n        Order order = service.create(new CreateOrderRequest(1L, List.of(new Item(\"BOOK\", 2))));\n\n        assertEquals(new BigDecimal(\"90.00\"), order.getTotal());\n        verify(prices).total(any());\n        verify(repository).save(any());\n        verify(mapper, never()).toResponse(any());\n        verifyNoMoreInteractions(repository, mapper, prices);\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            12
+          ],
+          "trap": "no-assertion",
+          "answer": "The test calls `create` and checks nothing, so it passes whatever the method returns. It only proves no exception was thrown. Assert the outcome: the returned order's status and total."
+        },
+        {
+          "lines": [
+            22
+          ],
+          "trap": "bigdecimal-equals",
+          "answer": "`assertEquals` on `BigDecimal` compares the scale too: `90.0` and `90.00` are \"different\", so this test fails although the value is right. Use `assertThat(order.getTotal()).isEqualByComparingTo(\"90.00\")`."
+        },
+        {
+          "lines": [
+            23,
+            24,
+            25,
+            26
+          ],
+          "trap": "over-verification",
+          "answer": "The test verifies every internal call, and that nothing else was called. Any refactor (caching the price, mapping in another place) breaks it while behavior stays the same. Assert the result; verify only interactions that are the behavior itself."
+        }
+      ]
+    },
+    {
+      "id": "discount-policy-test",
+      "code": "class DiscountPolicyTest {\n\n    private final DiscountPolicy policy = new DiscountPolicy();\n\n    @Test\n    void roundsDown() throws Exception {\n        Method round = DiscountPolicy.class.getDeclaredMethod(\"roundDown\", BigDecimal.class);\n        round.setAccessible(true);\n        assertThat((BigDecimal) round.invoke(policy, new BigDecimal(\"18.009\"))).isEqualByComparingTo(\"18.00\");\n    }\n\n    @Test\n    void rejectsInvalidCoupons() {\n        for (String code : List.of(\"\", \" \", \"OFF\", \"OFF-999\")) {\n            assertFalse(policy.isValidCoupon(code));\n        }\n    }\n\n    @Test\n    void policyWorks() {\n        assertThat(policy.discountFor(new BigDecimal(\"50.00\"))).isEqualByComparingTo(\"0\");\n        assertThat(policy.discountFor(new BigDecimal(\"180.00\"))).isEqualByComparingTo(\"18.00\");\n        assertTrue(policy.isValidCoupon(\"OFF10\"));\n        assertThrows(IllegalArgumentException.class, () -> policy.discountFor(new BigDecimal(\"-1\")));\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            7,
+            8
+          ],
+          "trap": "testing-private",
+          "answer": "Reflection into a private method ties the test to the implementation: rename or inline `roundDown` and the test breaks while the behavior is unchanged. Test the rounding through the public `discountFor`."
+        },
+        {
+          "lines": [
+            14
+          ],
+          "trap": "loop-in-test",
+          "answer": "A loop inside one test: the first failing code stops it, the other codes never run, and the report does not say which input failed. Use `@ParameterizedTest` with `@ValueSource(strings = {\"\", \" \", \"OFF\", \"OFF-999\"})`."
+        },
+        {
+          "lines": [
+            20
+          ],
+          "trap": "many-behaviors",
+          "answer": "One test for four unrelated behaviors: when it fails, the name says nothing about what broke, and the first failure hides the rest. Split it: `noDiscountBelow100`, `tenPercentAbove100`, `acceptsValidCoupon`, `rejectsNegativeAmounts`."
+        }
+      ]
+    },
+    {
+      "id": "user-api-test",
+      "code": "@SpringBootTest\nclass UserApiTest {\n\n    @Autowired UserRepository repository;\n\n    private final RestTemplate rest = new RestTemplate();\n\n    @Test\n    void createsUser() {\n        rest.postForEntity(\"http://localhost:8080/api/users\",\n                new CreateUserRequest(\"Ana\", \"ana@example.com\"), UserResponse.class);\n        assertEquals(1, repository.count());\n    }\n\n    @Test\n    void listsUsers() {\n        ResponseEntity<String> response =\n                rest.getForEntity(\"http://localhost:8080/api/users\", String.class);\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            10,
+            18
+          ],
+          "trap": "fixed-port",
+          "answer": "A hard-coded `localhost:8080`: it fails when the port is busy, two builds cannot run at once, and plain `@SpringBootTest` does not even start a server (the default is a mock environment). Use `webEnvironment = RANDOM_PORT` and the injected `TestRestTemplate` with relative URLs."
+        },
+        {
+          "lines": [
+            12
+          ],
+          "trap": "shared-test-data",
+          "answer": "`count() == 1` depends on what other tests left in the database: it passes alone and fails in the full suite. Clean up in `@BeforeEach`, or assert on the user this test created (find it by email)."
+        },
+        {
+          "lines": [
+            17
+          ],
+          "trap": "no-assertion",
+          "answer": "The response is stored and never checked: the test passes even on a 500. Assert the status and the body."
+        }
+      ]
+    },
+    {
+      "id": "invoice-tests",
+      "code": "class UserTest {\n\n    @Test\n    void getName() {\n        assertEquals(\"Ana\", new User(\"Ana\", \"ana@example.com\").getName());\n    }\n\n    @Test\n    void getEmail() {\n        assertEquals(\"ana@example.com\", new User(\"Ana\", \"ana@example.com\").getEmail());\n    }\n}\n\nclass InvoiceTest {\n\n    @Test\n    void invoiceWorks() {\n        Invoice invoice = new Invoice();\n        invoice.add(new Line(\"Book\", new BigDecimal(\"30.00\")));\n        assertEquals(1, invoice.lines().size());\n\n        invoice.applyDiscount(new BigDecimal(\"10\"));\n        assertEquals(new BigDecimal(\"27.0\"), invoice.total());\n\n        invoice.close();\n        assertThrows(IllegalStateException.class, () -> invoice.add(new Line(\"Pen\", BigDecimal.ONE)));\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            4,
+            9
+          ],
+          "trap": "coverage-padding",
+          "answer": "Tests for getters raise the coverage number and test nothing that can break. Spend the effort on rules and edge cases (discount limits, closed invoices, rounding)."
+        },
+        {
+          "lines": [
+            17
+          ],
+          "trap": "many-behaviors",
+          "answer": "Adding, discounting and closing in one test with three Acts: a failure in the first hides the others, and the name does not say what broke. One behavior per test."
+        },
+        {
+          "lines": [
+            23
+          ],
+          "trap": "bigdecimal-equals",
+          "answer": "`assertEquals` compares scale: if `total()` returns `27.00`, the test fails although the value is right. Use `isEqualByComparingTo(\"27.00\")`."
+        }
+      ]
+    },
+    {
+      "id": "customer-repository-test",
+      "code": "@DataJpaTest\n@TestMethodOrder(MethodOrderer.OrderAnnotation.class)\nclass CustomerRepositoryTest {\n\n    @Autowired CustomerRepository repository;\n\n    @Test\n    @Order(1)\n    void saves() {\n        repository.save(new Customer(\"Ana\", \"SP\"));\n        assertThat(repository.findAll()).hasSize(1);\n    }\n\n    @Test\n    @Order(2)\n    void findsByCity() {\n        assertThat(repository.findByCity(\"SP\"))\n                .extracting(Customer::getName)\n                .containsExactly(\"Ana\");\n    }\n\n    @Test\n    void normalizesCity() throws Exception {\n        Method normalize = CustomerService.class.getDeclaredMethod(\"normalizeCity\", String.class);\n        normalize.setAccessible(true);\n        for (String raw : List.of(\"sp\", \" SP \", \"Sp\")) {\n            assertEquals(\"SP\", normalize.invoke(null, raw));\n        }\n    }\n\n    @Test\n    void customerToString() {\n        assertThat(new Customer(\"Ana\", \"SP\").toString()).contains(\"Ana\");\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            2,
+            17
+          ],
+          "trap": "shared-test-data",
+          "answer": "`findsByCity` relies on the customer saved by the previous test. `@DataJpaTest` rolls back after each test, so Ana is gone and it fails, and ordering tests only hides the coupling. Each test saves the data it needs."
+        },
+        {
+          "lines": [
+            24
+          ],
+          "trap": "testing-private",
+          "answer": "Reaching into a private method of another class with reflection. Test city normalization through `CustomerService`'s public method that uses it."
+        },
+        {
+          "lines": [
+            26
+          ],
+          "trap": "loop-in-test",
+          "answer": "A loop hides which input failed and stops at the first one. Use `@ParameterizedTest` with `@ValueSource`."
+        },
+        {
+          "lines": [
+            32
+          ],
+          "trap": "coverage-padding",
+          "answer": "Testing `toString` only adds coverage. Drop it, or test a behavior that matters."
+        }
+      ]
+    },
+    {
+      "id": "refund-service-test",
+      "code": "@ExtendWith(MockitoExtension.class)\nclass RefundServiceTest {\n\n    @Mock PaymentGateway gateway;\n    @Mock RefundRepository refunds;\n    @Mock AuditLog audit;\n    @InjectMocks RefundService service;\n\n    @Test\n    void refundsHalf() {\n        when(gateway.refund(any(), any())).thenReturn(new Receipt(\"r1\"));\n\n        Refund refund = service.refundHalf(new Payment(\"p1\", new BigDecimal(\"100.00\")));\n\n        assertEquals(new BigDecimal(\"50.0\"), refund.amount());\n        verify(gateway).refund(eq(\"p1\"), any());\n        verify(refunds).save(any());\n        verify(audit).record(anyString());\n        verifyNoMoreInteractions(gateway, refunds, audit);\n    }\n\n    @Test\n    void rejectsBadAmounts() {\n        for (String amount : List.of(\"0\", \"-1\", \"100.01\")) {\n            assertThrows(IllegalArgumentException.class,\n                    () -> service.refund(new Payment(\"p1\", new BigDecimal(\"100.00\")), new BigDecimal(amount)));\n        }\n    }\n\n    @Test\n    void halvesWithRounding() throws Exception {\n        Method half = RefundService.class.getDeclaredMethod(\"half\", BigDecimal.class);\n        half.setAccessible(true);\n        assertThat((BigDecimal) half.invoke(service, new BigDecimal(\"0.03\"))).isEqualByComparingTo(\"0.02\");\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            15
+          ],
+          "trap": "bigdecimal-equals",
+          "answer": "`50.0` against a value probably computed with scale 2 (`50.00`): `assertEquals` fails on scale alone. Use `isEqualByComparingTo`."
+        },
+        {
+          "lines": [
+            17,
+            18,
+            19
+          ],
+          "trap": "over-verification",
+          "answer": "Verifying the gateway call is right: the refund is the behavior. Verifying the repository save, the audit call and \"no more interactions\" pins the implementation, so harmless refactors break the test."
+        },
+        {
+          "lines": [
+            24
+          ],
+          "trap": "loop-in-test",
+          "answer": "Three inputs in a loop: the first failure hides the rest and the report does not name the input. Use `@ParameterizedTest` with `@ValueSource(strings = {\"0\", \"-1\", \"100.01\"})`."
+        },
+        {
+          "lines": [
+            32
+          ],
+          "trap": "testing-private",
+          "answer": "Testing the private `half` by reflection. Test rounding through `refundHalf` with an odd amount (`0.03` refunds `0.02`)."
+        }
+      ]
+    },
+    {
+      "id": "checkout-test-control",
+      "code": "@ExtendWith(MockitoExtension.class)\nclass CheckoutServiceTest {\n\n    @Mock PaymentGateway gateway;\n    @Mock EmailSender email;\n    @InjectMocks CheckoutService service;\n\n    @Test\n    void chargesTheOrderTotal() {\n        when(gateway.charge(any())).thenReturn(new Receipt(\"r-1\"));\n\n        Receipt receipt = service.checkout(orderWithTotal(\"90.00\"));\n\n        assertThat(receipt.id()).isEqualTo(\"r-1\");\n        verify(gateway).charge(argThat(charge -> charge.amount().compareTo(new BigDecimal(\"90.00\")) == 0));\n    }\n\n    @Test\n    void sendsConfirmationEmail() {\n        when(gateway.charge(any())).thenReturn(new Receipt(\"r-1\"));\n\n        service.checkout(orderWithTotal(\"90.00\"));\n\n        verify(email).paymentConfirmed(\"ana@example.com\", \"r-1\");\n    }\n\n    @ParameterizedTest\n    @ValueSource(strings = {\"0.00\", \"-5.00\"})\n    void rejectsNonPositiveTotals(String total) {\n        assertThatThrownBy(() -> service.checkout(orderWithTotal(total)))\n                .isInstanceOf(IllegalArgumentException.class);\n    }\n\n    private static Order orderWithTotal(String total) {\n        return new Order(\"ana@example.com\", new BigDecimal(total));\n    }\n}",
+      "findings": [],
+      "note": "This is a control. One behavior per test, a parameterized test for the inputs, `compareTo` for money, and `verify` only where the interaction is the behavior (charging, sending the email). `sendsConfirmationEmail` has no `assert`, but the `verify` is its assertion."
+    },
+    {
+      "id": "customers-feature",
+      "code": "Feature: Customers API\n\n  Background:\n    * url baseUrl\n\n  Scenario: create a customer\n    Given path 'customers'\n    And request { name: 'Ana', email: 'ana@example.com' }\n    When method post\n    Then status 201\n    * def customerId = response.id\n\n  Scenario: find the customer\n    Given path 'customers', customerId\n    When method get\n    Then status 200\n    And match response.name == 'Ana'\n\n  Scenario: list customers\n    Given path 'customers'\n    When method get",
+      "findings": [
+        {
+          "lines": [
+            11,
+            14
+          ],
+          "trap": "dependent-scenarios",
+          "answer": "The second scenario uses `customerId` from the first. Karate scenarios are independent (and can run in parallel), so the variable does not exist there and the scenario fails, or passes only by luck of order. Create the customer inside the scenario that needs it, or in a called feature."
+        },
+        {
+          "lines": [
+            21
+          ],
+          "trap": "no-assertion",
+          "answer": "No `Then status` and no `match`: the scenario passes even if the API returns a 500. Assert the status and the shape of the list."
+        }
+      ]
+    }
   ]
 }

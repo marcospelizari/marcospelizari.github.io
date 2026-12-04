@@ -146,5 +146,118 @@
         "code": "# WRONG\nspring.datasource.hikari.connection-timeout=60000     # still refused, just slower\n\n# RIGHT: check what is listening, from the server\n$ ss -ltnp | grep 5432\nLISTEN 0 244 127.0.0.1:5432 ...     <- bound to localhost only: fix listen_addresses"
       }
     }
+  ],
+  "traps": [
+    {
+      "id": "hardcoded-ip",
+      "section": "ip-addresses-and-ports"
+    },
+    {
+      "id": "udp-critical",
+      "section": "tcp-and-udp"
+    },
+    {
+      "id": "get-with-body",
+      "section": "http-messages-on-the-wire"
+    },
+    {
+      "id": "plain-http-internal",
+      "section": "https-and-tls"
+    },
+    {
+      "id": "timeout-for-refused",
+      "section": "connection-refused-vs-timeout"
+    }
+  ],
+  "drills": [
+    {
+      "id": "prod-config",
+      "code": "# orders-api: application-prod.yml\nspring:\n  datasource:\n    url: jdbc:postgresql://10.0.4.27:5432/shop\n    hikari:\n      connection-timeout: 120000\n\npayments:\n  url: http://payments.internal:8080\n  api-key: ${PAYMENTS_API_KEY}\n\n# connection-timeout raised from 30000 after the \"Connection refused\" errors on startup",
+      "findings": [
+        {
+          "lines": [
+            4
+          ],
+          "trap": "hardcoded-ip",
+          "answer": "An IP address in configuration breaks as soon as the database moves or its container is recreated. Use a DNS name (`db.internal`, or the Kubernetes Service name)."
+        },
+        {
+          "lines": [
+            6
+          ],
+          "trap": "timeout-for-refused",
+          "answer": "\"Connection refused\" means nothing is listening on that port, so waiting two minutes changes nothing except how long startup takes to fail. Find out why the port is closed (database down, wrong port, bound to `127.0.0.1`)."
+        },
+        {
+          "lines": [
+            9
+          ],
+          "trap": "plain-http-internal",
+          "answer": "The API key travels in clear text between services. Internal networks get compromised too; use HTTPS (or mTLS through a mesh)."
+        }
+      ]
+    },
+    {
+      "id": "billing-client",
+      "code": "@Component\npublic class BillingClient {\n\n    private final RestClient rest = RestClient.builder()\n            .baseUrl(\"http://10.0.7.15:8080\")\n            .build();\n    private final StatsDClient statsd = new NonBlockingStatsDClient(\"billing\", \"metrics.internal\", 8125);\n\n    public List<Invoice> search(InvoiceFilter filter) {\n        return rest.method(HttpMethod.GET)\n                .uri(\"/invoices/search\")\n                .body(filter)\n                .retrieve()\n                .body(new ParameterizedTypeReference<>() { });\n    }\n\n    /** The monthly invoice to each merchant is built from this counter. */\n    public void recordCharge(String merchantId) {\n        statsd.increment(\"charges.\" + merchantId);\n    }\n\n    public URI portal() {\n        return URI.create(\"http://billing.internal/portal\");\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            5
+          ],
+          "trap": "hardcoded-ip",
+          "answer": "A fixed IP breaks when the billing service moves. Use its DNS or Service name."
+        },
+        {
+          "lines": [
+            10,
+            12
+          ],
+          "trap": "get-with-body",
+          "answer": "A body on a GET has no defined meaning in HTTP: proxies and gateways may drop it, and the server then searches with no filter at all. Use query parameters, or `POST /invoices/search` for complex filters."
+        },
+        {
+          "lines": [
+            19
+          ],
+          "trap": "udp-critical",
+          "answer": "StatsD sends over UDP: under load packets are dropped silently, so merchants are invoiced for fewer charges than they made. Money data goes through a reliable channel (database rows, or a Kafka topic with acknowledgements); metrics are only for monitoring."
+        },
+        {
+          "lines": [
+            23
+          ],
+          "trap": "plain-http-internal",
+          "answer": "The portal link uses plain HTTP inside the network: sessions and tokens can be read by anyone on the path. Use HTTPS."
+        }
+      ]
+    },
+    {
+      "id": "order-search-client",
+      "code": "@Component\npublic class OrderSearchClient {\n\n    private final HttpClient http = HttpClient.newBuilder()\n            .connectTimeout(Duration.ofSeconds(2))\n            .build();\n    private final DatagramSocket udp;\n    private final ObjectMapper mapper;\n\n    public OrderSearchClient(ObjectMapper mapper) throws SocketException {\n        this.mapper = mapper;\n        this.udp = new DatagramSocket();\n    }\n\n    public String search(String status, LocalDate from) throws Exception {\n        String filter = mapper.writeValueAsString(Map.of(\"status\", status, \"from\", from.toString()));\n        HttpRequest request = HttpRequest.newBuilder(URI.create(\"http://orders.internal:8080/orders\"))\n                .timeout(Duration.ofSeconds(5))\n                .header(\"Authorization\", \"Bearer \" + TokenHolder.current())\n                .header(\"Content-Type\", \"application/json\")\n                .method(\"GET\", HttpRequest.BodyPublishers.ofString(filter))\n                .build();\n        return http.send(request, HttpResponse.BodyHandlers.ofString()).body();\n    }\n\n    /** Audit trail of every refund, required by the auditors. */\n    public void auditRefund(String orderId, BigDecimal amount) throws IOException {\n        byte[] line = (orderId + \";\" + amount).getBytes(StandardCharsets.UTF_8);\n        udp.send(new DatagramPacket(line, line.length, InetAddress.getByName(\"audit.internal\"), 5140));\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            17
+          ],
+          "trap": "plain-http-internal",
+          "answer": "A bearer token over plain HTTP: anyone who can see internal traffic can reuse it. Use HTTPS."
+        },
+        {
+          "lines": [
+            21
+          ],
+          "trap": "get-with-body",
+          "answer": "The filter is sent as the body of a GET, which intermediaries may drop: the server then returns every order. Use `?status=PAID&from=2024-05-01`."
+        },
+        {
+          "lines": [
+            29
+          ],
+          "trap": "udp-critical",
+          "answer": "The audit trail goes over UDP syslog: lost packets are lost records, with no error anywhere. Write audit records reliably (a database table, or TCP/TLS syslog with acknowledgements)."
+        }
+      ]
+    }
   ]
 }

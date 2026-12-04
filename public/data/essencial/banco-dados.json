@@ -197,5 +197,223 @@
         "code": "// WRONG: 1 query for the orders + 1 per order for its user\nfor (Order o : orderRepository.findAll()) {\n    System.out.println(o.getUser().getName());\n}\n\n// RIGHT: orders and users in a single query\n@Query(\"select o from Order o join fetch o.user\")\nList<Order> findAllWithUser();"
       }
     }
+  ],
+  "traps": [
+    {
+      "id": "missing-where",
+      "section": "the-relational-model-and-sql"
+    },
+    {
+      "id": "business-key",
+      "section": "primary-and-foreign-keys"
+    },
+    {
+      "id": "current-price-history",
+      "section": "normalization"
+    },
+    {
+      "id": "left-join-where",
+      "section": "joins"
+    },
+    {
+      "id": "not-in-null",
+      "section": "subqueries-and-ctes"
+    },
+    {
+      "id": "function-on-indexed-column",
+      "section": "indexes"
+    },
+    {
+      "id": "split-transaction",
+      "section": "transactions"
+    },
+    {
+      "id": "sql-concatenation",
+      "section": "sql-injection"
+    },
+    {
+      "id": "n-plus-one",
+      "section": "orm-object-relational-mapping"
+    }
+  ],
+  "drills": [
+    {
+      "id": "shop-schema",
+      "code": "CREATE TABLE customers (\n  tax_id  VARCHAR(14)  PRIMARY KEY,\n  name    VARCHAR(100) NOT NULL,\n  email   VARCHAR(255) NOT NULL UNIQUE\n);\n\nCREATE TABLE products (\n  id     BIGSERIAL     PRIMARY KEY,\n  name   VARCHAR(100)  NOT NULL,\n  price  NUMERIC(10,2) NOT NULL\n);\n\nCREATE TABLE orders (\n  id               BIGSERIAL   PRIMARY KEY,\n  customer_tax_id  VARCHAR(14) NOT NULL REFERENCES customers(tax_id),\n  created_at       TIMESTAMPTZ NOT NULL DEFAULT now()\n);\n\nCREATE TABLE order_items (\n  order_id    BIGINT NOT NULL REFERENCES orders(id),\n  product_id  BIGINT NOT NULL REFERENCES products(id),\n  quantity    INT    NOT NULL CHECK (quantity > 0),\n  PRIMARY KEY (order_id, product_id)\n);\n\n-- Total of one order\nSELECT SUM(p.price * i.quantity) AS total\nFROM order_items i\nJOIN products p ON p.id = i.product_id\nWHERE i.order_id = :orderId;\n\n-- Login: find the customer by email, ignoring case\nSELECT tax_id, name\nFROM customers\nWHERE lower(email) = lower(:email);",
+      "findings": [
+        {
+          "lines": [
+            2,
+            15
+          ],
+          "trap": "business-key",
+          "answer": "The tax id is the primary key, and it spreads into `orders` as a foreign key. A typo fixed later, or a company that changes its id, means updating every table that references it. Use a generated `id BIGSERIAL PRIMARY KEY` and keep `tax_id` as `NOT NULL UNIQUE`."
+        },
+        {
+          "lines": [
+            27,
+            29
+          ],
+          "trap": "current-price-history",
+          "answer": "The order total uses the product's current price, so every past order changes value when a price changes. The price paid is a fact of the order: store `unit_price` in `order_items` at the time of purchase and sum that."
+        },
+        {
+          "lines": [
+            35
+          ],
+          "trap": "function-on-indexed-column",
+          "answer": "`lower(email)` cannot use the unique index on `email`, so every login scans the whole table. Create an index on the expression, `CREATE UNIQUE INDEX ON customers (lower(email))`, or store emails already lowercased."
+        }
+      ]
+    },
+    {
+      "id": "customer-report",
+      "code": "CREATE INDEX idx_orders_created_at ON orders (created_at);\n\n-- Every customer with their 2024 orders, including customers who bought nothing\nSELECT c.id, c.name, o.id AS order_id, o.total\nFROM customers c\nLEFT JOIN orders o ON o.customer_id = c.id\nWHERE o.created_at >= '2024-01-01'\n  AND o.created_at <  '2025-01-01'\nORDER BY c.name;\n\n-- Coupons that were never used (orders.coupon_id is optional)\nSELECT cp.code\nFROM coupons cp\nWHERE cp.id NOT IN (SELECT o.coupon_id FROM orders o);\n\n-- Orders placed today\nSELECT id, total\nFROM orders\nWHERE date(created_at) = current_date;",
+      "findings": [
+        {
+          "lines": [
+            7,
+            8
+          ],
+          "trap": "left-join-where",
+          "answer": "Filtering the right-side table in `WHERE` drops the customers with no orders: for them `o.created_at` is `NULL`, and the comparison removes the row, so the `LEFT JOIN` behaves like an `INNER JOIN`. Move the date conditions into the `ON` clause."
+        },
+        {
+          "lines": [
+            14
+          ],
+          "trap": "not-in-null",
+          "answer": "`orders.coupon_id` can be `NULL`. If any order has no coupon, `NOT IN` compares with `NULL`, which is never true, and the query returns no coupons at all. Use `NOT EXISTS (SELECT 1 FROM orders o WHERE o.coupon_id = cp.id)`."
+        },
+        {
+          "lines": [
+            19
+          ],
+          "trap": "function-on-indexed-column",
+          "answer": "`date(created_at)` hides the column from its index, so the query scans every order. Use a range on the bare column: `WHERE created_at >= current_date AND created_at < current_date + 1`."
+        }
+      ]
+    },
+    {
+      "id": "maintenance-script",
+      "code": "BEGIN;\n\n-- Remove coupons that were never used\nDELETE FROM coupons\nWHERE id NOT IN (SELECT coupon_id FROM orders);\n\n-- Close the sessions that expired\nUPDATE sessions SET active = false;\n\nCOMMIT;\n\n-- Inactivity report: every user with their logins in the last 90 days, including users with none\nSELECT u.id, u.email, l.logged_at\nFROM users u\nLEFT JOIN logins l ON l.user_id = u.id\nWHERE l.logged_at > now() - INTERVAL '90 days';",
+      "findings": [
+        {
+          "lines": [
+            5
+          ],
+          "trap": "not-in-null",
+          "answer": "`coupon_id` is optional, so the subquery returns `NULL`s and `NOT IN` matches nothing: the cleanup silently deletes no coupon. Use `NOT EXISTS`."
+        },
+        {
+          "lines": [
+            8
+          ],
+          "trap": "missing-where",
+          "answer": "No `WHERE`: this closes every session, logging out every user, not just the expired ones. Add the condition (`WHERE expires_at < now()`), and run a `SELECT` with the same `WHERE` first to see which rows it touches."
+        },
+        {
+          "lines": [
+            16
+          ],
+          "trap": "left-join-where",
+          "answer": "The condition on `logins` in `WHERE` removes the users with no recent login, which are exactly the ones the inactivity report is for. Put it in `ON`: `LEFT JOIN logins l ON l.user_id = u.id AND l.logged_at > now() - INTERVAL '90 days'`."
+        }
+      ]
+    },
+    {
+      "id": "subscription-schema",
+      "code": "CREATE TABLE plans (\n  id             BIGSERIAL     PRIMARY KEY,\n  name           VARCHAR(50)   NOT NULL,\n  monthly_price  NUMERIC(10,2) NOT NULL\n);\n\nCREATE TABLE users (\n  email       VARCHAR(255) PRIMARY KEY,\n  name        VARCHAR(100) NOT NULL,\n  created_at  TIMESTAMPTZ  NOT NULL DEFAULT now()\n);\n\nCREATE TABLE subscriptions (\n  id          BIGSERIAL    PRIMARY KEY,\n  user_email  VARCHAR(255) NOT NULL REFERENCES users(email),\n  plan_id     BIGINT       NOT NULL REFERENCES plans(id),\n  started_at  DATE         NOT NULL\n);\n\n-- Revenue of the subscriptions started each month\nSELECT date_trunc('month', s.started_at) AS month,\n       SUM(p.monthly_price) AS revenue\nFROM subscriptions s\nJOIN plans p ON p.id = s.plan_id\nGROUP BY 1\nORDER BY 1;\n\n-- Ana changed her email\nUPDATE users SET email = 'ana.silva@example.com';",
+      "findings": [
+        {
+          "lines": [
+            8,
+            15
+          ],
+          "trap": "business-key",
+          "answer": "Email as the primary key: users change their email, and then every subscription that references it must change too. Use a generated id and `email ... NOT NULL UNIQUE`."
+        },
+        {
+          "lines": [
+            22,
+            24
+          ],
+          "trap": "current-price-history",
+          "answer": "Past revenue is computed with today's plan price, so raising a price rewrites history. Store the price agreed on the subscription (`monthly_price` in `subscriptions`) and sum that."
+        },
+        {
+          "lines": [
+            29
+          ],
+          "trap": "missing-where",
+          "answer": "No `WHERE`: every user gets Ana's email (and with email as the primary key, the statement fails on the first duplicate, or worse, succeeds when there is one user). Always `WHERE id = ...`, checked with a `SELECT` first."
+        }
+      ]
+    },
+    {
+      "id": "account-service-jpa",
+      "code": "@Service\npublic class AccountService {\n\n    private final AccountRepository accounts;\n    private final EntityManager em;\n\n    public AccountService(AccountRepository accounts, EntityManager em) {\n        this.accounts = accounts;\n        this.em = em;\n    }\n\n    public void transfer(Long fromId, Long toId, BigDecimal amount) {\n        Account from = accounts.findById(fromId).orElseThrow();\n        Account to = accounts.findById(toId).orElseThrow();\n        from.withdraw(amount);\n        accounts.save(from);\n        to.deposit(amount);\n        accounts.save(to);\n    }\n\n    public List<Account> byOwner(String owner) {\n        return em.createQuery(\"select a from Account a where a.owner = '\" + owner + \"'\", Account.class)\n                .getResultList();\n    }\n\n    @Transactional(readOnly = true)\n    public List<String> branchReport() {\n        List<String> lines = new ArrayList<>();\n        for (Account account : accounts.findAll()) {\n            lines.add(account.getNumber() + \" \" + account.getBranch().getName());\n        }\n        return lines;\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            12,
+            16,
+            18
+          ],
+          "trap": "split-transaction",
+          "answer": "No `@Transactional`: each `save` is its own transaction. If the second one fails, the money has left one account and never arrived in the other. Make `transfer` `@Transactional` so both changes commit or roll back together."
+        },
+        {
+          "lines": [
+            22
+          ],
+          "trap": "sql-concatenation",
+          "answer": "JPQL built by concatenation is injectable like SQL: an owner such as `x' or '1'='1` returns every account. Use a parameter: `where a.owner = :owner` with `setParameter(\"owner\", owner)`."
+        },
+        {
+          "lines": [
+            29,
+            30
+          ],
+          "trap": "n-plus-one",
+          "answer": "One query for the accounts, then one per account to load its branch: 1 + N queries. Load them together with `join fetch a.branch`, or select only the two columns into a DTO."
+        }
+      ]
+    },
+    {
+      "id": "team-queries",
+      "code": "@Repository\npublic class UserQueries {\n\n    private static final RowMapper<UserRow> USER = (rs, n) ->\n            new UserRow(rs.getLong(\"id\"), rs.getString(\"name\"), rs.getString(\"email\"));\n\n    private final JdbcTemplate jdbc;\n\n    public UserQueries(JdbcTemplate jdbc) {\n        this.jdbc = jdbc;\n    }\n\n    public List<UserRow> byName(String prefix, String sortColumn) {\n        String sql = \"SELECT id, name, email FROM users WHERE name LIKE ? ORDER BY \" + sortColumn;\n        return jdbc.query(sql, USER, prefix + \"%\");\n    }\n}\n\n@Service\npublic class TeamService {\n\n    private final TeamRepository teams;\n    private final MembershipRepository memberships;\n\n    public TeamService(TeamRepository teams, MembershipRepository memberships) {\n        this.teams = teams;\n        this.memberships = memberships;\n    }\n\n    public void moveUser(Long userId, Long fromTeam, Long toTeam) {\n        Membership current = memberships.findByUserIdAndTeamId(userId, fromTeam).orElseThrow();\n        memberships.delete(current);\n        memberships.save(new Membership(userId, toTeam));\n    }\n\n    @Transactional(readOnly = true)\n    public Map<String, Integer> teamSizes() {\n        Map<String, Integer> sizes = new HashMap<>();\n        for (Team team : teams.findAll()) {\n            sizes.put(team.getName(), team.getMembers().size());\n        }\n        return sizes;\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            14
+          ],
+          "trap": "sql-concatenation",
+          "answer": "The name is a parameter, but the sort column is concatenated, and it comes from the request: `name; DROP TABLE users` is injected. A column name cannot be a `?` parameter, so map the allowed values: `Map.of(\"name\", \"name\", \"email\", \"email\")`, and reject anything else."
+        },
+        {
+          "lines": [
+            32,
+            33
+          ],
+          "trap": "split-transaction",
+          "answer": "Delete and insert in separate transactions: if `save` fails, the user has left the old team and joined no team. Put `@Transactional` on `moveUser`."
+        },
+        {
+          "lines": [
+            39,
+            40
+          ],
+          "trap": "n-plus-one",
+          "answer": "`getMembers().size()` loads each team's members with its own query: 1 + N queries, and all the members in memory just to count them. Count in the database: `select t.name, count(m) from Team t left join t.members m group by t.name`."
+        }
+      ]
+    },
+    {
+      "id": "transfer-control",
+      "code": "@Service\npublic class TransferService {\n\n    private final AccountRepository accounts;\n\n    public TransferService(AccountRepository accounts) {\n        this.accounts = accounts;\n    }\n\n    @Transactional\n    public void transfer(Long fromId, Long toId, BigDecimal amount) {\n        Account from = accounts.findById(fromId).orElseThrow();\n        Account to = accounts.findById(toId).orElseThrow();\n        from.withdraw(amount);\n        to.deposit(amount);\n    }\n\n    @Transactional(readOnly = true)\n    public List<AccountLine> linesFor(String owner) {\n        return accounts.findByOwnerWithBranch(owner).stream()\n                .map(a -> new AccountLine(a.getNumber(), a.getBranch().getName()))\n                .toList();\n    }\n}\n\npublic interface AccountRepository extends JpaRepository<Account, Long> {\n\n    @Query(\"select a from Account a join fetch a.branch where a.owner = :owner\")\n    List<Account> findByOwnerWithBranch(@Param(\"owner\") String owner);\n}",
+      "findings": [],
+      "note": "This is a control. Both changes run in one transaction (and the managed entities are saved at commit, so no `save` calls are needed), the query uses a named parameter, and the branch is fetched in the same query. `Account` has a `@Version` field, so two concurrent transfers on the same account fail instead of overwriting each other."
+    }
   ]
 }

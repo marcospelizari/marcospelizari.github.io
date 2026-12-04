@@ -67,5 +67,172 @@
       }
     }
   ],
-  "version": "Java 21"
+  "version": "Java 21",
+  "traps": [
+    {
+      "id": "leaky-adapter",
+      "section": "adapter-and-decorator"
+    },
+    {
+      "id": "listener-before-commit",
+      "section": "observer-and-domain-events"
+    },
+    {
+      "id": "primitive-obsession",
+      "section": "value-objects-and-a-rich-domain-model"
+    }
+  ],
+  "drills": [
+    {
+      "id": "stripe-payments",
+      "code": "public interface PaymentGateway {\n\n    com.stripe.model.Charge charge(\n            String customerId,\n            String cardToken,\n            long amountInCents) throws StripeException;\n}\n\n@Service\npublic class PaymentService {\n\n    private final PaymentGateway gateway;\n    private final OrderRepository orders;\n    private final ApplicationEventPublisher events;\n\n    public PaymentService(PaymentGateway gateway, OrderRepository orders, ApplicationEventPublisher events) {\n        this.gateway = gateway;\n        this.orders = orders;\n        this.events = events;\n    }\n\n    public String charge(Order order, String cardToken) throws StripeException {\n        return gateway.charge(cardToken, order.customerId(), order.totalInCents()).getId();\n    }\n\n    @Transactional\n    public void confirm(Long orderId, String chargeId) {\n        Order order = orders.findById(orderId).orElseThrow();\n        order.markPaid(chargeId);\n        events.publishEvent(new OrderPaid(orderId, order.customerEmail()));\n    }\n}\n\n@Component\npublic class PaymentConfirmationEmail {\n\n    private final EmailSender emailSender;\n\n    public PaymentConfirmationEmail(EmailSender emailSender) {\n        this.emailSender = emailSender;\n    }\n\n    @EventListener\n    public void onPaid(OrderPaid event) {\n        emailSender.paymentConfirmed(event.email());\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            3,
+            6
+          ],
+          "trap": "leaky-adapter",
+          "answer": "The port returns Stripe's `Charge` and throws `StripeException`, so every caller depends on the SDK and the adapter protects nothing: changing provider means changing the domain. Accept and return domain types (`Receipt charge(Order order, CardToken token)`) and translate SDK errors inside the adapter."
+        },
+        {
+          "lines": [
+            4,
+            5,
+            23
+          ],
+          "trap": "primitive-obsession",
+          "answer": "Two `String`s in a row: the call passes `cardToken` and `customerId` in the wrong order and it compiles. Value types (`CustomerId`, `CardToken`, `Money`) turn the swap into a compile error and keep cents-vs-units confusion out."
+        },
+        {
+          "lines": [
+            43
+          ],
+          "trap": "listener-before-commit",
+          "answer": "`@EventListener` runs inside the transaction, before the commit. If the commit then fails, the customer has an email for a payment the database never recorded. Use `@TransactionalEventListener` (after commit by default)."
+        }
+      ]
+    },
+    {
+      "id": "subscription-cancel",
+      "code": "@Entity\npublic class Subscription {\n\n    @Id\n    @GeneratedValue\n    private Long id;\n\n    private String customerEmail;\n    private String planCode;\n\n    @Enumerated\n    private SubscriptionStatus status;\n\n    public Subscription() {\n    }\n\n    public Long getId() { return id; }\n    public String getCustomerEmail() { return customerEmail; }\n    public void setCustomerEmail(String customerEmail) { this.customerEmail = customerEmail; }\n    public String getPlanCode() { return planCode; }\n    public void setPlanCode(String planCode) { this.planCode = planCode; }\n    public SubscriptionStatus getStatus() { return status; }\n    public void setStatus(SubscriptionStatus status) { this.status = status; }\n}\n\n@Service\npublic class SubscriptionService {\n\n    private final SubscriptionRepository repository;\n    private final ApplicationEventPublisher events;\n\n    public SubscriptionService(SubscriptionRepository repository, ApplicationEventPublisher events) {\n        this.repository = repository;\n        this.events = events;\n    }\n\n    @Transactional\n    public void cancel(Long id) {\n        Subscription subscription = repository.findById(id).orElseThrow();\n        if (subscription.getStatus() == SubscriptionStatus.CANCELLED) {\n            throw new IllegalStateException(\"Already cancelled\");\n        }\n        subscription.setStatus(SubscriptionStatus.CANCELLED);\n        events.publishEvent(new SubscriptionCancelled(id, subscription.getCustomerEmail()));\n    }\n}\n\n@Component\npublic class CancellationEmail {\n\n    private final Mailer mailer;\n\n    public CancellationEmail(Mailer mailer) {\n        this.mailer = mailer;\n    }\n\n    @EventListener\n    public void on(SubscriptionCancelled event) {\n        mailer.sendCancellationConfirmed(event.email());\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            8,
+            9
+          ],
+          "trap": "primitive-obsession",
+          "answer": "Email and plan code as plain `String`s: nothing checks that the email is valid or the plan exists, and every place that uses them re-validates or forgets to. Use value objects (`Email`, `PlanCode`) that validate once, when created."
+        },
+        {
+          "lines": [
+            11
+          ],
+          "trap": "ordinal-enum",
+          "answer": "`@Enumerated` defaults to `ORDINAL`. Add a status such as `PAUSED` before `CANCELLED` and every saved cancellation now reads as something else. Use `EnumType.STRING`."
+        },
+        {
+          "lines": [
+            14
+          ],
+          "trap": "setter-construction",
+          "answer": "A public empty constructor plus setters: a subscription can be saved with no email, no plan and no status. Keep a `protected` constructor for JPA and a public one with the required fields."
+        },
+        {
+          "lines": [
+            40,
+            43
+          ],
+          "trap": "anemic-model",
+          "answer": "The cancellation rule sits in the service, and `setStatus` lets any code skip it. Move it into the entity: `subscription.cancel()` checks the current status and changes it, and `setStatus` goes away."
+        },
+        {
+          "lines": [
+            57
+          ],
+          "trap": "listener-before-commit",
+          "answer": "The email goes out from inside the transaction. If the commit fails, the customer is told the subscription is cancelled while it is still active. Use `@TransactionalEventListener`."
+        }
+      ]
+    },
+    {
+      "id": "carrier-adapter",
+      "code": "public interface ShippingProvider {\n    CorreiosQuoteResponse quote(Shipment shipment);\n}\n\npublic class CorreiosShippingProvider implements ShippingProvider {\n\n    private final CorreiosClient client;\n\n    public CorreiosShippingProvider(CorreiosClient client) {\n        this.client = client;\n    }\n\n    @Override\n    public CorreiosQuoteResponse quote(Shipment shipment) {\n        return client.calcularPrecoPrazo(shipment.zipCode(), shipment.weightGrams());\n    }\n}\n\npublic record Shipment(String orderId, String zipCode, int weightGrams, List<String> items) { }\n\npublic class ShippingCost {\n\n    public BigDecimal surcharge(String carrier, BigDecimal base) {\n        if (carrier.equals(\"EXPRESS\")) {\n            return base.multiply(new BigDecimal(\"1.50\"));\n        } else if (carrier.equals(\"STANDARD\")) {\n            return base;\n        }\n        throw new IllegalArgumentException(carrier);\n    }\n}\n\n@Component\npublic class ShipmentBooking {\n\n    private final ShippingProvider provider;\n    private final ShipmentRepository shipments;\n\n    public ShipmentBooking(ShippingProvider provider, ShipmentRepository shipments) {\n        this.provider = provider;\n        this.shipments = shipments;\n    }\n\n    @EventListener\n    public void onOrderPaid(OrderPaid event) {\n        shipments.book(event.orderId(), provider.quote(shipments.forOrder(event.orderId())));\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            2
+          ],
+          "trap": "leaky-adapter",
+          "answer": "The port returns the carrier SDK's `CorreiosQuoteResponse`, so the domain depends on one carrier's types, and adding a second carrier changes every caller. Return a domain type (`Quote` with price and delivery days) and map inside the adapter."
+        },
+        {
+          "lines": [
+            19
+          ],
+          "trap": "mutable-record-component",
+          "answer": "The record keeps the caller's `items` list, so the shipment can change after it was quoted. Copy it in the compact constructor: `items = List.copyOf(items);`."
+        },
+        {
+          "lines": [
+            24,
+            26
+          ],
+          "trap": "type-switch",
+          "answer": "A string-based `if` chain that grows with every carrier. Make the carrier a type (an interface with `surcharge`, or an enum carrying its rate), so a new carrier is a new implementation and this code does not change."
+        },
+        {
+          "lines": [
+            44
+          ],
+          "trap": "listener-before-commit",
+          "answer": "The shipment is booked while the payment transaction is still open. If that transaction rolls back, a parcel is booked for an unpaid order. Book it with `@TransactionalEventListener` (after commit), and keep the remote call out of the transaction."
+        }
+      ]
+    },
+    {
+      "id": "crm-sync",
+      "code": "public class HubSpotCrmClient implements CrmClient {\n\n    private HubSpotApi api;\n\n    public HubSpotCrmClient(HubSpotApi api) {\n        api = api;\n    }\n\n    @Override\n    public SimplePublicObject upsertContact(\n            String email, String firstName, String lastName) {\n        return api.contacts().upsert(email, Map.of(\"firstname\", firstName, \"lastname\", lastName));\n    }\n}\n\npublic class Contact {\n\n    private Long id;\n    private String email;\n    private String firstName;\n    private String lastName;\n\n    public Long getId() { return id; }\n    public void setId(Long id) { this.id = id; }\n    public String getEmail() { return email; }\n    public void setEmail(String email) { this.email = email; }\n    public String getFirstName() { return firstName; }\n    public String getLastName() { return lastName; }\n\n    public boolean equals(Contact other) {\n        return email.equals(other.email);\n    }\n\n    @Override\n    public int hashCode() {\n        return email.hashCode();\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            3,
+            6
+          ],
+          "trap": "self-assignment",
+          "answer": "`api = api` assigns the parameter to itself, so the field stays `null` and the first `upsertContact` throws `NullPointerException`. Write `this.api = api` and make the field `final`, which turns this into a compile error."
+        },
+        {
+          "lines": [
+            10
+          ],
+          "trap": "leaky-adapter",
+          "answer": "`CrmClient` returns HubSpot's `SimplePublicObject`, so callers depend on HubSpot's SDK and switching CRM means rewriting them. Return a domain type, such as a `CrmContactId`."
+        },
+        {
+          "lines": [
+            11
+          ],
+          "trap": "primitive-obsession",
+          "answer": "Three `String`s in a row: swapping first and last name, or passing the name as the email, compiles. Take the domain `Contact` (or value types such as `Email` and `PersonName`)."
+        },
+        {
+          "lines": [
+            24,
+            26
+          ],
+          "trap": "setter-for-everything",
+          "answer": "Setters for `id` and `email`: identity can change after the contact is in a `HashSet`, so the set can no longer find it (`hashCode` uses the email). Remove `setId`, and change the email through a method that validates it, if at all."
+        },
+        {
+          "lines": [
+            30
+          ],
+          "trap": "overload-not-override",
+          "answer": "`equals(Contact)` is an overload; collections call `equals(Object)` and never see it. Override `equals(Object)` with `@Override`."
+        }
+      ]
+    }
+  ]
 }

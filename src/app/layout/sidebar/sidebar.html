@@ -52,8 +52,17 @@
     <nav aria-label="Topics" class="flex flex-col gap-space-lg">
       @for (group of groups; track group.label) {
         <div class="flex flex-col gap-space-xs">
-          <div class="px-space-sm py-1 text-outline text-label-ui uppercase tracking-wider">{{ group.label }}</div>
-          <div class="flex flex-col gap-0.5">
+          <button
+            type="button"
+            class="flex items-center justify-between px-space-sm py-1 rounded-lg text-outline text-label-ui uppercase tracking-wider hover:bg-surface-container-high hover:text-on-surface transition-colors"
+            [attr.aria-expanded]="!collapsed().has(group.label)"
+            [attr.aria-controls]="'group-' + $index"
+            (click)="toggle(group.label)"
+          >
+            {{ group.label }}
+            <span class="material-symbols-outlined text-[18px] transition-transform" [class.-rotate-90]="collapsed().has(group.label)" aria-hidden="true">expand_more</span>
+          </button>
+          <div [id]="'group-' + $index" class="flex flex-col gap-0.5" [hidden]="collapsed().has(group.label)">
             @for (topic of group.topics; track topic.slug) {
               <a
                 [routerLink]="['/', topic.slug]"

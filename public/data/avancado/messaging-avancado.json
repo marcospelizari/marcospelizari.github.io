@@ -125,5 +125,221 @@
         "code": "# WRONG: fires at night for a harmless backlog, silent for a slow topic\nalert: lag > 10000\n\n# RIGHT: how far behind in time\nalert: consumer time lag > 5m      (e.g. from a lag exporter, or the oldest record's timestamp)"
       }
     }
+  ],
+  "traps": [
+    {
+      "id": "side-effect-exactly-once",
+      "section": "delivery-guarantees"
+    },
+    {
+      "id": "retry-everything",
+      "section": "retries-and-dead-letter-topics"
+    },
+    {
+      "id": "retry-topic-ordering",
+      "section": "ordering-and-partition-keys"
+    },
+    {
+      "id": "ack-before-work",
+      "section": "offsets-and-commit-strategies"
+    },
+    {
+      "id": "rename-field",
+      "section": "schema-evolution"
+    },
+    {
+      "id": "lag-count-alert",
+      "section": "consumer-lag-and-monitoring"
+    }
+  ],
+  "drills": [
+    {
+      "id": "invoice-and-shipping-consumers",
+      "code": "@Component\npublic class InvoiceListener {\n\n    private final InvoiceService invoices;\n    private final EmailSender email;\n    private final ExecutorService executor = Executors.newFixedThreadPool(8);\n\n    public InvoiceListener(InvoiceService invoices, EmailSender email) {\n        this.invoices = invoices;\n        this.email = email;\n    }\n\n    @KafkaListener(topics = \"orders\", groupId = \"invoice-service\")\n    public void on(OrderPlaced event, Acknowledgment ack) {\n        ack.acknowledge();\n        executor.submit(() -> {\n            Invoice invoice = invoices.create(event.eventId(), event.orderId(), event.total());\n            email.invoiceIssued(event.customerEmail(), invoice);\n        });\n    }\n}\n\n@Component\npublic class ShippingListener {\n\n    private final CarrierClient carrier;\n    private final KafkaTemplate<String, Object> kafka;\n\n    public ShippingListener(CarrierClient carrier, KafkaTemplate<String, Object> kafka) {\n        this.carrier = carrier;\n        this.kafka = kafka;\n    }\n\n    @KafkaListener(topics = \"orders.paid\", groupId = \"shipping-service\")\n    @Transactional(\"kafkaTransactionManager\")\n    public void on(OrderPaid event) {\n        String pickupId = carrier.bookPickup(event.orderId());\n        kafka.send(\"shipments\", event.orderId().toString(), new PickupBooked(event.eventId(), event.orderId(), pickupId));\n    }\n}\n\n@Configuration\npublic class KafkaErrorConfig {\n\n    @Bean\n    public DefaultErrorHandler errorHandler(KafkaTemplate<Object, Object> template) {\n        return new DefaultErrorHandler(new DeadLetterPublishingRecoverer(template),\n                new FixedBackOff(30_000L, 10));\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            15,
+            16
+          ],
+          "trap": "ack-before-work",
+          "answer": "The offset is acknowledged, then the work runs on another thread. If the instance dies (or the invoice fails) after the ack, Kafka already considers the message processed and the invoice is never created. Do the work in the listener thread, then acknowledge."
+        },
+        {
+          "lines": [
+            37
+          ],
+          "trap": "side-effect-exactly-once",
+          "answer": "Kafka transactions make the read and the `send` atomic, but the carrier booking is an HTTP call outside Kafka: if the transaction aborts after it, the message is redelivered and a second pickup is booked. Make the call idempotent (send `event.eventId()` as an idempotency key) or record the event id before the call."
+        },
+        {
+          "lines": [
+            48
+          ],
+          "trap": "retry-everything",
+          "answer": "Every exception is retried 10 times with 30-second waits, including invalid messages that can never succeed: one bad record blocks its partition for 5 minutes. Mark permanent errors as not retryable (`addNotRetryableExceptions(ValidationException.class, ...)`) so they go to the dead-letter topic at once, and keep the backoff short."
+        }
+      ]
+    },
+    {
+      "id": "order-event-versions",
+      "code": "// orders-service, OrderPlaced version 2\npublic record OrderPlaced(String eventId, Long orderId, BigDecimal amount, Instant occurredAt) { }\n\n// invoice-service, its copy of OrderPlaced version 1\npublic record OrderPlaced(String eventId, Long orderId, BigDecimal total, Instant occurredAt) { }\n\n@Component\npublic class OrderPlacedListener {\n\n    private final InvoiceService invoices;\n\n    public OrderPlacedListener(InvoiceService invoices) {\n        this.invoices = invoices;\n    }\n\n    @KafkaListener(topics = \"orders\", groupId = \"invoice-service\")\n    public void on(OrderPlaced event) {\n        invoices.create(event.orderId(), event.total());\n    }\n}\n\n@Component\npublic class OrderStatusListener {\n\n    private final OrderViewRepository views;\n\n    public OrderStatusListener(OrderViewRepository views) {\n        this.views = views;\n    }\n\n    @RetryableTopic(attempts = \"4\", backoff = @Backoff(delay = 1_000, multiplier = 2))\n    @KafkaListener(topics = \"order-status\", groupId = \"order-view\")\n    public void on(OrderStatusChanged event) {\n        views.updateStatus(event.orderId(), event.status());\n    }\n}\n\n@Component\npublic class CancellationListener {\n\n    private final SmsSender sms;\n    private final KafkaTemplate<String, Object> kafka;\n\n    public CancellationListener(SmsSender sms, KafkaTemplate<String, Object> kafka) {\n        this.sms = sms;\n        this.kafka = kafka;\n    }\n\n    @KafkaListener(topics = \"orders.cancelled\", groupId = \"notification-service\")\n    @Transactional(\"kafkaTransactionManager\")\n    public void on(OrderCancelled event) {\n        sms.send(event.phone(), \"Your order \" + event.orderId() + \" was cancelled\");\n        kafka.send(\"notifications.sent\", event.orderId().toString(), new SmsSent(event.eventId()));\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            2,
+            18
+          ],
+          "trap": "rename-field",
+          "answer": "Version 2 renamed `total` to `amount`. The invoice service still reads `total`, which is now `null` (and new consumers could not read the old messages still in the topic). Add `amount` next to `total`, move every consumer, and only then remove `total`, or publish a new event version."
+        },
+        {
+          "lines": [
+            31
+          ],
+          "trap": "retry-topic-ordering",
+          "answer": "Status changes for one order must be applied in order. With a retry topic, a failed `PAID` waits on the retry topic while `SHIPPED` and `DELIVERED` for the same order go ahead on the main topic, and the retried `PAID` lands last: the view ends in the wrong status. Use blocking retries (`DefaultErrorHandler`), then the dead-letter topic."
+        },
+        {
+          "lines": [
+            52
+          ],
+          "trap": "side-effect-exactly-once",
+          "answer": "Exactly-once covers reading from and writing to Kafka, not the SMS: if the transaction aborts after `sms.send`, the event is redelivered and the customer gets the SMS twice. Record the event id before sending (or use the provider's idempotency key)."
+        }
+      ]
+    },
+    {
+      "id": "account-events-config",
+      "code": "@Configuration\npublic class KafkaConsumerConfig {\n\n    @Bean\n    public NewTopic accountEvents() {\n        return TopicBuilder.name(\"account-events\").partitions(1).replicas(3).build();\n    }\n\n    @Bean\n    public ConsumerFactory<String, AccountEvent> consumerFactory() {\n        Map<String, Object> config = Map.of(\n                ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, \"kafka:9092\",\n                ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class,\n                ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, JsonDeserializer.class,\n                JsonDeserializer.VALUE_DEFAULT_TYPE, AccountEvent.class);\n        return new DefaultKafkaConsumerFactory<>(config);\n    }\n\n    @Bean\n    public ConcurrentKafkaListenerContainerFactory<String, AccountEvent> kafkaListenerContainerFactory(\n            ConsumerFactory<String, AccountEvent> consumerFactory, DefaultErrorHandler errorHandler) {\n        ConcurrentKafkaListenerContainerFactory<String, AccountEvent> factory = new ConcurrentKafkaListenerContainerFactory<>();\n        factory.setConsumerFactory(consumerFactory);\n        factory.setConcurrency(4);\n        factory.getContainerProperties().setAckMode(ContainerProperties.AckMode.MANUAL_IMMEDIATE);\n        factory.setCommonErrorHandler(errorHandler);\n        return factory;\n    }\n\n    @Bean\n    public DefaultErrorHandler errorHandler(KafkaTemplate<Object, Object> template) {\n        return new DefaultErrorHandler(new DeadLetterPublishingRecoverer(template),\n                new ExponentialBackOff(1_000L, 2.0));\n    }\n}\n\n@Component\npublic class BalanceListener {\n\n    private final BalanceService balances;\n\n    public BalanceListener(BalanceService balances) {\n        this.balances = balances;\n    }\n\n    @RetryableTopic(attempts = \"5\")\n    @KafkaListener(topics = \"account-events\", groupId = \"balance-service\")\n    public void on(AccountEvent event, Acknowledgment ack) {\n        ack.acknowledge();\n        balances.apply(event);\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            6,
+            24
+          ],
+          "trap": "too-few-partitions",
+          "answer": "One partition with four consumer threads: three are always idle. Adding partitions later remaps account ids to partitions and breaks per-account ordering. Create the topic with the partitions you will need."
+        },
+        {
+          "lines": [
+            14
+          ],
+          "trap": "poison-pill",
+          "answer": "A plain `JsonDeserializer`: a malformed record fails before any handler can see it and blocks the partition. Wrap it in `ErrorHandlingDeserializer`."
+        },
+        {
+          "lines": [
+            33
+          ],
+          "trap": "retry-everything",
+          "answer": "`ExponentialBackOff` with no maximum elapsed time retries forever, and every exception counts, even ones that can never succeed: one bad event stops the partition for good. Set a limit (`setMaxElapsedTime`) and mark permanent errors as not retryable so they go to the dead-letter topic."
+        },
+        {
+          "lines": [
+            46
+          ],
+          "trap": "retry-topic-ordering",
+          "answer": "Account events must apply in order (deposit before withdrawal). A retry topic lets the following events of the same account overtake the failed one. Use blocking retries for ordered events."
+        },
+        {
+          "lines": [
+            49
+          ],
+          "trap": "ack-before-work",
+          "answer": "The offset is committed before `apply` runs: if the instance dies in between, the event is never applied. Acknowledge after the work."
+        }
+      ]
+    },
+    {
+      "id": "ledger-consumer-and-alerts",
+      "code": "# ledger-service: application.yml\nspring:\n  kafka:\n    bootstrap-servers: kafka:9092\n    consumer:\n      group-id: ledger-service\n      auto-offset-reset: earliest\n      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer\n      value-deserializer: org.springframework.kafka.support.serializer.JsonDeserializer\n    listener:\n      ack-mode: record\n---\n# prometheus: kafka-rules.yml\ngroups:\n  - name: kafka\n    rules:\n      - alert: LedgerConsumerBehind\n        expr: sum(kafka_consumergroup_lag{consumergroup=\"ledger-service\"}) > 10000\n        for: 5m\n        labels:\n          severity: page\n        annotations:\n          summary: Ledger consumer is behind\n      - alert: LedgerDeadLetters\n        expr: increase(kafka_topic_partition_current_offset{topic=\"ledger.DLT\"}[15m]) > 0\n        labels:\n          severity: ticket",
+      "findings": [
+        {
+          "lines": [
+            9
+          ],
+          "trap": "poison-pill",
+          "answer": "A plain `JsonDeserializer`: one malformed record is retried forever and the ledger stops at that offset. Use `ErrorHandlingDeserializer` with `spring.deserializer.value.delegate.class` set to the JSON deserializer."
+        },
+        {
+          "lines": [
+            18
+          ],
+          "trap": "lag-count-alert",
+          "answer": "Lag as a message count: 10,000 messages may be seconds for a busy topic and days for a quiet one, so this pages for harmless bursts and stays silent when a slow topic is badly behind. Alert on time lag, how old the oldest unprocessed message is (for example `> 5m`)."
+        }
+      ]
+    },
+    {
+      "id": "shipping-notifications",
+      "code": "// orders-service, OrderShipped version 2\npublic record OrderShipped(String eventId, Long orderId, String trackingCode, String phone) { }\n\n// notification-service, its copy of OrderShipped version 1\npublic record OrderShipped(String eventId, Long orderId, String trackingNumber, String phone) { }\n\n@Component\npublic class ShippedListener {\n\n    private final SmsSender sms;\n\n    public ShippedListener(SmsSender sms) {\n        this.sms = sms;\n    }\n\n    @KafkaListener(topics = \"orders.shipped\", groupId = \"notification-service\")\n    public void on(OrderShipped event, Acknowledgment ack) {\n        ack.acknowledge();\n        sms.send(event.phone(), \"Your order is on its way. Tracking: \" + event.trackingNumber());\n    }\n}\n\n@Component\npublic class DeliveredListener {\n\n    private final PushSender push;\n    private final KafkaTemplate<String, Object> kafka;\n\n    public DeliveredListener(PushSender push, KafkaTemplate<String, Object> kafka) {\n        this.push = push;\n        this.kafka = kafka;\n    }\n\n    @KafkaListener(topics = \"orders.delivered\", groupId = \"notification-service\")\n    @Transactional(\"kafkaTransactionManager\")\n    public void on(OrderDelivered event) {\n        push.send(event.deviceId(), \"Your order was delivered\");\n        kafka.send(\"notifications.sent\", event.orderId().toString(), new PushSent(event.eventId()));\n    }\n}\n\n@Component\npublic class LagWatchdog {\n\n    private final LagReader lag;\n    private final Pager pager;\n\n    public LagWatchdog(LagReader lag, Pager pager) {\n        this.lag = lag;\n        this.pager = pager;\n    }\n\n    @Scheduled(fixedRate = 60_000)\n    public void check() {\n        long behind = lag.totalLag(\"notification-service\");\n        if (behind > 5_000) {\n            pager.page(\"notification-service is \" + behind + \" messages behind\");\n        }\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            2,
+            5
+          ],
+          "trap": "rename-field",
+          "answer": "The producer renamed `trackingNumber` to `trackingCode`; the notification service still reads the old name and sends \"Tracking: null\". Add the new field next to the old one, migrate consumers, then remove the old one."
+        },
+        {
+          "lines": [
+            18
+          ],
+          "trap": "ack-before-work",
+          "answer": "Acknowledged before the SMS is sent: if the instance dies in between, the customer never gets it. Acknowledge after the work."
+        },
+        {
+          "lines": [
+            37
+          ],
+          "trap": "side-effect-exactly-once",
+          "answer": "The push is outside Kafka's transaction: an abort after `push.send` means redelivery and a second notification. Record the event id first, or use an idempotency key with the push provider."
+        },
+        {
+          "lines": [
+            56
+          ],
+          "trap": "lag-count-alert",
+          "answer": "5,000 messages means nothing on its own: on a busy day it is a few seconds of work. Page on time lag (how old the oldest unprocessed message is)."
+        }
+      ]
+    },
+    {
+      "id": "payment-status-consumer",
+      "code": "// payments-service, PaymentStatusChanged version 2\npublic record PaymentStatusChanged(String eventId, Long orderId, String state) { }\n\n// orders-service, its copy of PaymentStatusChanged version 1\npublic record PaymentStatusChanged(String eventId, Long orderId, String status) { }\n\n@Component\npublic class PaymentStatusListener {\n\n    private final OrderService orders;\n\n    public PaymentStatusListener(OrderService orders) {\n        this.orders = orders;\n    }\n\n    @RetryableTopic(attempts = \"3\", backoff = @Backoff(delay = 5_000))\n    @KafkaListener(topics = \"payment-status\", groupId = \"orders-service\")\n    public void on(PaymentStatusChanged event) {\n        orders.updatePaymentStatus(event.orderId(), event.status());\n    }\n}\n\n@Configuration\npublic class OrdersKafkaConfig {\n\n    @Bean\n    public DefaultErrorHandler errorHandler(KafkaTemplate<Object, Object> template) {\n        return new DefaultErrorHandler(new DeadLetterPublishingRecoverer(template),\n                new FixedBackOff(60_000L, 5));\n    }\n}\n\n@Component\npublic class LagReporter {\n\n    private final LagReader lag;\n    private final SlackClient slack;\n\n    public LagReporter(LagReader lag, SlackClient slack) {\n        this.lag = lag;\n        this.slack = slack;\n    }\n\n    @Scheduled(fixedRate = 300_000)\n    public void report() {\n        long behind = lag.totalLag(\"orders-service\");\n        if (behind > 50_000) {\n            slack.post(\"#payments-oncall\", \"orders-service is \" + behind + \" messages behind\");\n        }\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            2,
+            5
+          ],
+          "trap": "rename-field",
+          "answer": "`status` became `state` in the producer; the orders service still reads `status`, gets `null`, and every payment update writes a null status. Keep both fields during the transition."
+        },
+        {
+          "lines": [
+            16
+          ],
+          "trap": "retry-topic-ordering",
+          "answer": "Payment status changes must apply in order (`AUTHORIZED` then `CAPTURED` then `REFUNDED`). A retry topic lets later events of the same order overtake the failed one. Use blocking retries."
+        },
+        {
+          "lines": [
+            29
+          ],
+          "trap": "retry-everything",
+          "answer": "Five retries, a minute apart, for every exception, including permanent ones: an invalid event blocks its partition for 5 minutes. Mark permanent errors as not retryable so they go straight to the dead-letter topic."
+        },
+        {
+          "lines": [
+            47
+          ],
+          "trap": "lag-count-alert",
+          "answer": "A fixed message count does not say how late payments are. Alert on time lag instead."
+        }
+      ]
+    }
   ]
 }

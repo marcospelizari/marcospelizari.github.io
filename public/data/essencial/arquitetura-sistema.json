@@ -139,5 +139,196 @@
         "code": "# 3 instances, each with its own Caffeine cache\nupdatePrice(42) -> handled by instance 1 -> evicted on instance 1 only\nGET /products/42 -> instance 2 -> old price (until the TTL)\n\n# RIGHT\nspring.cache.type: redis       # one shared cache for every instance"
       }
     }
+  ],
+  "traps": [
+    {
+      "id": "cross-module-table",
+      "section": "monolithic-architecture"
+    },
+    {
+      "id": "shared-database",
+      "section": "microservices-architecture"
+    },
+    {
+      "id": "controller-repository",
+      "section": "layered-architecture"
+    },
+    {
+      "id": "dual-write",
+      "section": "synchronous-vs-asynchronous-communication"
+    },
+    {
+      "id": "instance-state",
+      "section": "scalability-and-stateless-services"
+    },
+    {
+      "id": "local-cache-multi",
+      "section": "caching"
+    }
+  ],
+  "drills": [
+    {
+      "id": "payments-module",
+      "code": "// payments module of the shop monolith\n@Service\npublic class SettlementService {\n\n    private final JdbcTemplate jdbc;\n    private final SettlementRepository settlements;\n    private final KafkaTemplate<String, Object> kafka;\n\n    public SettlementService(JdbcTemplate jdbc, SettlementRepository settlements, KafkaTemplate<String, Object> kafka) {\n        this.jdbc = jdbc;\n        this.settlements = settlements;\n        this.kafka = kafka;\n    }\n\n    @Transactional\n    public void settleDay(LocalDate day) {\n        List<Long> paidOrders = jdbc.queryForList(\n                \"SELECT id FROM orders WHERE status = 'PAID' AND paid_at::date = ?\", Long.class, day);\n        settlements.save(Settlement.of(day, paidOrders));\n        kafka.send(\"settlements\", day.toString(), new SettlementCreated(day, paidOrders.size()));\n    }\n}\n\n@RestController\npublic class RefundController {\n\n    private final RefundRepository refunds;\n\n    public RefundController(RefundRepository refunds) {\n        this.refunds = refunds;\n    }\n\n    @PostMapping(\"/refunds\")\n    public RefundResponse create(@Valid @RequestBody RefundRequest request) {\n        Refund refund = refunds.save(new Refund(request.paymentId(), request.amount()));\n        return RefundResponse.from(refund);\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            18
+          ],
+          "trap": "cross-module-table",
+          "answer": "The payments module reads the orders module's table directly. Any change to that table now breaks payments, and the two modules can never be separated. Ask the orders module through its public API (`orderQueries.paidOn(day)`)."
+        },
+        {
+          "lines": [
+            20
+          ],
+          "trap": "dual-write",
+          "answer": "Database and Kafka are two systems with no shared transaction: the event is sent before the commit, so a failed commit leaves an event for a settlement that does not exist (and a failed send loses it). Write the event to an outbox table in the same transaction and publish it from there."
+        },
+        {
+          "lines": [
+            35
+          ],
+          "trap": "controller-repository",
+          "answer": "The controller saves the refund straight through the repository, skipping the rules a refund service would apply: the refund may exceed the payment, or refund it twice, and the card is never refunded. Call a `RefundService` that owns those rules."
+        }
+      ]
+    },
+    {
+      "id": "cart-and-prices",
+      "code": "/** Runs as three instances behind a round-robin load balancer. */\n@RestController\npublic class ShopController {\n\n    private final ProductRepository products;\n    private final PriceService prices;\n\n    public ShopController(ProductRepository products, PriceService prices) {\n        this.products = products;\n        this.prices = prices;\n    }\n\n    @PostMapping(\"/cart/items\")\n    public Cart addItem(HttpSession session, @Valid @RequestBody AddItem item) {\n        Cart cart = (Cart) session.getAttribute(\"cart\");\n        if (cart == null) {\n            cart = new Cart();\n            session.setAttribute(\"cart\", cart);\n        }\n        cart.add(item.sku(), item.quantity(), prices.priceOf(item.sku()));\n        return cart;\n    }\n\n    @PutMapping(\"/admin/products/{sku}/price\")\n    public void changePrice(@PathVariable String sku, @RequestBody PriceChange change) {\n        Product product = products.findBySku(sku).orElseThrow();\n        product.setPrice(change.price());\n        products.save(product);\n    }\n}\n\n@Configuration\n@EnableCaching\npublic class CacheConfig {\n\n    @Bean\n    public CacheManager cacheManager() {\n        CaffeineCacheManager manager = new CaffeineCacheManager(\"prices\");\n        manager.setCaffeine(Caffeine.newBuilder().expireAfterWrite(Duration.ofHours(6)));\n        return manager;\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            15
+          ],
+          "trap": "instance-state",
+          "answer": "The cart lives in the instance's in-memory session. The next request may go to another instance, where the cart is empty. Keep the cart in a shared store (database or Redis, for example with Spring Session)."
+        },
+        {
+          "lines": [
+            28
+          ],
+          "trap": "controller-repository",
+          "answer": "The admin endpoint writes the price directly through the repository, bypassing `PriceService`, so its rules (validation, history) and its cache eviction never run. Go through the service."
+        },
+        {
+          "lines": [
+            39
+          ],
+          "trap": "local-cache-multi",
+          "answer": "Each of the three instances has its own Caffeine cache for six hours. A price change, even with `@CacheEvict`, clears only the instance that handled it; the others sell at the old price for up to six hours. Use a shared cache (Redis) or a short TTL."
+        }
+      ]
+    },
+    {
+      "id": "service-configs",
+      "code": "# orders-service: application.yml\nspring:\n  datasource:\n    url: jdbc:postgresql://db:5432/shop\n    username: orders\n  cache:\n    type: caffeine\n    caffeine:\n      spec: maximumSize=10000,expireAfterWrite=1h\n---\n# payments-service: application.yml\nspring:\n  datasource:\n    url: jdbc:postgresql://db:5432/shop\n    username: payments\n---\n# orders-service: deployment.yaml\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: orders-service\nspec:\n  replicas: 4\n  selector:\n    matchLabels:\n      app: orders-service\n  template:\n    metadata:\n      labels:\n        app: orders-service\n    spec:\n      containers:\n        - name: orders-service\n          image: registry.example.com/orders-service:2.3.0",
+      "findings": [
+        {
+          "lines": [
+            4,
+            14
+          ],
+          "trap": "shared-database",
+          "answer": "Two microservices on the same database: payments can read and write the orders tables, a column change in one breaks the other, and they must deploy together. That is a distributed monolith. Each service owns its data; others use its API or its events."
+        },
+        {
+          "lines": [
+            7
+          ],
+          "trap": "local-cache-multi",
+          "answer": "Four replicas, each with its own one-hour Caffeine cache of order data: an update evicts the entry on one replica only, and the other three serve stale data. Use a shared cache (Redis) for data that must be consistent, or a short TTL."
+        }
+      ]
+    },
+    {
+      "id": "order-placement",
+      "code": "// orders module of the shop monolith, deployed with several replicas\n@Service\npublic class OrderService {\n\n    private final Map<String, Long> processedRequests = new ConcurrentHashMap<>();\n    private final OrderRepository orders;\n    private final JdbcTemplate jdbc;\n    private final KafkaTemplate<String, OrderCreated> kafka;\n\n    public OrderService(OrderRepository orders, JdbcTemplate jdbc, KafkaTemplate<String, OrderCreated> kafka) {\n        this.orders = orders;\n        this.jdbc = jdbc;\n        this.kafka = kafka;\n    }\n\n    @Transactional\n    public Long place(String idempotencyKey, PlaceOrder command) {\n        Long existing = processedRequests.get(idempotencyKey);\n        if (existing != null) {\n            return existing;\n        }\n        BigDecimal creditLimit = jdbc.queryForObject(\n                \"SELECT credit_limit FROM billing_accounts WHERE customer_id = ?\",\n                BigDecimal.class, command.customerId());\n        if (command.total().compareTo(creditLimit) > 0) {\n            throw new CreditLimitExceededException(command.customerId());\n        }\n        Order order = orders.save(Order.place(command));\n        kafka.send(\"orders.created\", order.getId().toString(), OrderCreated.of(order));\n        processedRequests.put(idempotencyKey, order.getId());\n        return order.getId();\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            5
+          ],
+          "trap": "instance-state",
+          "answer": "The idempotency keys live in one instance's memory: a retry that reaches another replica (or arrives after a restart) is not recognized and the order is placed twice. Store the keys in the database with a unique constraint."
+        },
+        {
+          "lines": [
+            23
+          ],
+          "trap": "cross-module-table",
+          "answer": "The orders module queries the billing module's table. Ask billing through its public API (`billing.creditLimitOf(customerId)`), so billing can change its tables freely."
+        },
+        {
+          "lines": [
+            29
+          ],
+          "trap": "dual-write",
+          "answer": "The event is sent while the transaction is still open: if the commit fails, other services hear about an order that does not exist; if Kafka is down, they never hear about one that does. Use an outbox table written in the same transaction."
+        }
+      ]
+    },
+    {
+      "id": "payments-service",
+      "code": "// payments-service: its own deployable, separate from orders-service\n@Entity\n@Table(name = \"orders\")\npublic class OrderView {\n\n    @Id\n    private Long id;\n    private String status;\n    private BigDecimal total;\n\n    public void setStatus(String status) { this.status = status; }\n    public BigDecimal getTotal() { return total; }\n}\n\n@Service\npublic class PaymentService {\n\n    private final OrderViewRepository orderViews;\n    private final PaymentRepository payments;\n    private final RabbitTemplate rabbit;\n\n    public PaymentService(OrderViewRepository orderViews, PaymentRepository payments, RabbitTemplate rabbit) {\n        this.orderViews = orderViews;\n        this.payments = payments;\n        this.rabbit = rabbit;\n    }\n\n    @Transactional\n    public void confirm(Long orderId, String chargeId) {\n        OrderView order = orderViews.findById(orderId).orElseThrow();\n        order.setStatus(\"PAID\");\n        payments.save(new Payment(orderId, chargeId, order.getTotal()));\n        rabbit.convertAndSend(\"payments\", \"payment.confirmed\", new PaymentConfirmed(orderId, chargeId));\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            3,
+            31
+          ],
+          "trap": "shared-database",
+          "answer": "The payments service maps and updates the orders service's table. Orders can no longer change its schema or its status rules without breaking payments. Publish `PaymentConfirmed` and let the orders service update its own order."
+        },
+        {
+          "lines": [
+            33
+          ],
+          "trap": "dual-write",
+          "answer": "The message is sent before the database commit: if the commit fails, consumers act on a payment that was rolled back. Use an outbox in the same transaction."
+        }
+      ]
+    },
+    {
+      "id": "catalog-module",
+      "code": "// catalog module of the shop monolith, running on three instances\n@RestController\npublic class ProductAdminController {\n\n    private final ProductRepository products;\n\n    public ProductAdminController(ProductRepository products) {\n        this.products = products;\n    }\n\n    @PutMapping(\"/admin/products/{id}/name\")\n    public void rename(@PathVariable Long id, @RequestBody RenameProduct command) {\n        Product product = products.findById(id).orElseThrow();\n        product.setName(command.name());\n        products.save(product);\n    }\n}\n\n@Service\npublic class ProductService {\n\n    private final Map<Long, ProductView> views = new ConcurrentHashMap<>();\n    private final Map<String, Deque<Long>> recentlyViewedByUser = new ConcurrentHashMap<>();\n    private final ProductRepository products;\n    private final JdbcTemplate jdbc;\n\n    public ProductService(ProductRepository products, JdbcTemplate jdbc) {\n        this.products = products;\n        this.jdbc = jdbc;\n    }\n\n    public ProductView view(String user, Long id) {\n        recentlyViewedByUser.computeIfAbsent(user, u -> new ConcurrentLinkedDeque<>()).push(id);\n        return views.computeIfAbsent(id, this::load);\n    }\n\n    private ProductView load(Long id) {\n        Product product = products.findById(id).orElseThrow();\n        Integer available = jdbc.queryForObject(\n                \"SELECT available FROM warehouse_stock WHERE sku = ?\", Integer.class, product.getSku());\n        return new ProductView(product.getName(), product.getPrice(), available);\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            15
+          ],
+          "trap": "controller-repository",
+          "answer": "The controller changes the product through the repository: whatever `ProductService` does on a change (validation, refreshing its views) is skipped. Route the change through the service."
+        },
+        {
+          "lines": [
+            22
+          ],
+          "trap": "local-cache-multi",
+          "answer": "A per-instance map with no expiry: a renamed product, or its stock, is stale forever on every instance that cached it (and on three instances each has its own copy). Use a shared cache with a TTL, and evict on change."
+        },
+        {
+          "lines": [
+            23
+          ],
+          "trap": "instance-state",
+          "answer": "\"Recently viewed\" kept in one instance's memory: the next page view may hit another instance and show a different list, and a restart wipes it. Keep it in a shared store."
+        },
+        {
+          "lines": [
+            40
+          ],
+          "trap": "cross-module-table",
+          "answer": "The catalog reads the warehouse module's table. Use the warehouse module's API, so its tables stay private."
+        }
+      ]
+    },
+    {
+      "id": "layers-control",
+      "code": "@RestController\n@RequestMapping(\"/orders\")\npublic class OrderController {\n\n    private final OrderService orders;\n\n    public OrderController(OrderService orders) {\n        this.orders = orders;\n    }\n\n    @PostMapping\n    public ResponseEntity<OrderResponse> place(@Valid @RequestBody PlaceOrderRequest request) {\n        OrderResponse order = orders.place(request);\n        return ResponseEntity.created(URI.create(\"/orders/\" + order.id())).body(order);\n    }\n}\n\n@Service\npublic class OrderService {\n\n    private final OrderRepository orders;\n    private final BillingApi billing;\n    private final OutboxRepository outbox;\n\n    public OrderService(OrderRepository orders, BillingApi billing, OutboxRepository outbox) {\n        this.orders = orders;\n        this.billing = billing;\n        this.outbox = outbox;\n    }\n\n    @Transactional\n    public OrderResponse place(PlaceOrderRequest request) {\n        if (request.total().compareTo(billing.creditLimitOf(request.customerId())) > 0) {\n            throw new CreditLimitExceededException(request.customerId());\n        }\n        Order order = orders.save(Order.place(request));\n        outbox.save(OutboxEvent.of(\"orders.created\", order.getId().toString(), OrderCreated.of(order)));\n        return OrderResponse.from(order);\n    }\n}",
+      "findings": [],
+      "note": "This is a control. The controller only calls the service, billing is reached through its module API (not its tables), and the event goes into an outbox table in the same transaction as the order; a separate relay publishes it. No state is kept in the instance."
+    }
   ]
 }
