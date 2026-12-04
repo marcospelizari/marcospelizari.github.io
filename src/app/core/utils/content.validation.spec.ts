@@ -59,6 +59,14 @@ describe('validateTopic', () => {
     ]);
   });
 
+  it('accepts an interview answer only with its question', () => {
+    const answered = section({ explanation: { text: 'x', interviewQuestion: 'Why?', interviewAnswer: 'Because.' } });
+    const orphan = section({ id: 'streams', explanation: { text: 'x', interviewAnswer: 'Because.' } });
+    expect(validateTopic([topicFile('a.json', answered, orphan)])).toEqual([
+      'a.json: subsections[1] (streams) explanation: interviewAnswer needs an interviewQuestion',
+    ]);
+  });
+
   it('rejects a file without sections', () => {
     expect(validateTopic([topicFile('a.json')])).toEqual(['a.json: subsections: must be a non-empty list']);
   });

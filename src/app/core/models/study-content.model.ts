@@ -27,6 +27,8 @@ export interface ExplanationCard {
   text: string;
   code?: string;
   interviewQuestion?: string;
+  /** A short answer to say out loud; hidden until the learner opens it. Needs interviewQuestion. */
+  interviewAnswer?: string;
   references?: string[];
 }
 

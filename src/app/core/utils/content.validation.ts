@@ -11,7 +11,7 @@ const CATEGORY_IDS: string[] = CATEGORIES.map((c) => c.id);
 
 const TOPIC_KEYS = ['title', 'description', 'version', 'resumo', 'subsections', 'traps', 'drills'];
 const SECTION_KEYS = ['id', 'subtitle', 'description', 'category', 'explanation', 'mistake'];
-const EXPLANATION_KEYS = ['text', 'code', 'interviewQuestion', 'references'];
+const EXPLANATION_KEYS = ['text', 'code', 'interviewQuestion', 'interviewAnswer', 'references'];
 const MISTAKE_KEYS = ['text', 'code'];
 const TRAP_KEYS = ['id', 'section'];
 const DRILL_KEYS = ['id', 'code', 'findings', 'note'];
@@ -82,6 +82,10 @@ export function validateTopic(files: TopicFile[]): string[] {
         requireText(explanation, 'text', card, report);
         optionalText(explanation, 'code', card, report);
         optionalText(explanation, 'interviewQuestion', card, report);
+        optionalText(explanation, 'interviewAnswer', card, report);
+        if (explanation['interviewAnswer'] !== undefined && explanation['interviewQuestion'] === undefined) {
+          report(card, 'interviewAnswer needs an interviewQuestion');
+        }
         const references = explanation['references'];
         if (references !== undefined && !(isTextList(references) && references.every((r) => r.startsWith('https://')))) {
           report(card, 'references must be a list of https:// links');

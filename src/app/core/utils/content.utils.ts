@@ -13,6 +13,7 @@ export function matchesQuery(subsection: Subsection, query: string): boolean {
     subsection.description,
     subsection.explanation.text,
     subsection.explanation.interviewQuestion ?? '',
+    subsection.explanation.interviewAnswer ?? '',
     subsection.explanation.code ?? '',
     subsection.mistake?.text ?? '',
     subsection.mistake?.code ?? '',

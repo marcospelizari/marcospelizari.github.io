@@ -179,6 +179,7 @@ The topic then appears automatically in the sidebar, on the home page and in the
         "text": "**Problem:** ...\n\n**Concept:** ...\n\n**How it works:** ...",
         "code": "git init",
         "interviewQuestion": "An interview question about this section?",
+        "interviewAnswer": "A short answer you could say out loud.",
         "references": ["https://git-scm.com/doc"]
       },
       "mistake": {
@@ -203,7 +204,7 @@ The topic then appears automatically in the sidebar, on the home page and in the
 }
 ```
 
-- `version`, `resumo`, `mistake`, and inside `explanation` the `code`, `interviewQuestion` and `references` fields are optional. A `mistake` always has `code`.
+- `version`, `resumo`, `mistake`, and inside `explanation` the `code`, `interviewQuestion`, `interviewAnswer` and `references` fields are optional. A `mistake` always has `code`; an `interviewAnswer` needs an `interviewQuestion`, and the page shows it folded under **How to answer**.
 - `id` is the Section id: short kebab-case English, unique within the topic across all levels, and never changed after creation. Traps refer to sections by `id`, so renaming a section or moving it to another level keeps every link. Terms are defined in `CONTEXT.md`.
 - `traps` and `drills` are optional. A trap points at the Section id that teaches it (any level of the topic). Drill ids are kebab-case, unique within the topic across levels and never changed: the study record is keyed by them. `lines` are 1-based lines of `code`. A drill with no findings is a control; a drill has at most 6 findings, which is also how many lines a learner may mark in any drill. Each trap must appear in at least 3 drills, so no single example becomes the cue. Drill code must not contain hints such as `// WRONG` or comments next to the bug.
 - `category` drives the filters. Allowed values: `conceitos`, `pratica`, `boas-praticas`, `ferramentas`.
