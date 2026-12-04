@@ -148,6 +148,17 @@ export const TOPIC_GROUPS: TopicGroup[] = [
       },
     ],
   },
+  {
+    label: 'Career',
+    icon: 'record_voice_over',
+    topics: [
+      {
+        slug: 'behavioral',
+        label: 'Behavioral Interviews',
+        files: { essencial: 'essencial/behavioral.json' },
+      },
+    ],
+  },
 ];
 
 const ALL_TOPICS = TOPIC_GROUPS.flatMap((group) => group.topics.map((topic) => ({ group, topic })));
