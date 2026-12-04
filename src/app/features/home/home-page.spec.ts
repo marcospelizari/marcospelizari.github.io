@@ -8,15 +8,17 @@ import { ProgressService } from '../../core/services/progress.service';
 import { sectionKey } from '../../core/utils/content.utils';
 import { HomePage } from './home-page';
 
-/** Every file gets two sections: one with code + question, one without. */
-const content: StudyContent = {
-  title: 'T',
-  description: 'D',
-  subsections: [
-    { subtitle: 'A', description: '', examples: [{ title: 'E', explanation: 'x', code: 'git init', interview_question: 'Q?' }] },
-    { subtitle: 'B', description: '', examples: [{ title: 'E', explanation: 'y' }] },
-  ],
-};
+/** Every file gets two sections: one with code + question, one without; ids are unique per file. */
+function content(file: string): StudyContent {
+  return {
+    title: 'T',
+    description: 'D',
+    subsections: [
+      { id: `${file}-a`, subtitle: 'A', description: '', explanation: { text: 'x', code: 'git init', interviewQuestion: 'Q?' } },
+      { id: `${file}-b`, subtitle: 'B', description: '', explanation: { text: 'y' } },
+    ],
+  };
+}
 
 describe('HomePage', () => {
   beforeEach(() => localStorage.clear());
@@ -29,7 +31,7 @@ describe('HomePage', () => {
     TestBed.tick();
     const http = TestBed.inject(HttpTestingController);
     const requests = http.match((req) => req.url.startsWith('data/'));
-    requests.forEach((req) => req.flush(content));
+    requests.forEach((req) => req.flush(content(req.request.url.slice('data/'.length))));
     await fixture.whenStable();
     return { fixture, requests };
   }
@@ -53,10 +55,10 @@ describe('HomePage', () => {
 
   it('updates progress when sections are marked as studied', async () => {
     const { fixture } = await render();
-    const { topic, level } = TOPIC_FILES[0];
+    const { topic, file } = TOPIC_FILES[0];
     const progress = TestBed.inject(ProgressService);
-    progress.toggle(sectionKey(topic.slug, level, 'A'));
-    progress.toggle(sectionKey(topic.slug, level, 'B'));
+    progress.toggle(sectionKey(topic.slug, `${file}-a`));
+    progress.toggle(sectionKey(topic.slug, `${file}-b`));
     await fixture.whenStable();
 
     const el: HTMLElement = fixture.nativeElement;

@@ -12,117 +12,97 @@
   ],
   "subsections": [
     {
+      "id": "advanced-kubectl-output-filters-and-debugging",
       "subtitle": "Advanced kubectl: Output, Filters and Debugging",
-      "formerSubtitle": "kubectl Avançado: Saídas, Filtros e Debug",
       "description": "Extracting exactly the information you need.",
       "category": "ferramentas",
-      "examples": [
-        {
-          "title": "Explanation",
-          "explanation": "**Problem:** you need the image of every pod in the cluster, or the pods that are not running — and scrolling through `describe` output does not scale.\n\n**Concept:** `-o jsonpath` and `-o custom-columns` extract specific fields, great for scripts; `--field-selector` filters by fields such as `status.phase`; `--sort-by` sorts. `kubectl debug` adds an ephemeral container with tools to a running pod — essential for distroless images without a shell — or creates a debugging pod on a node. `kubectl auth can-i` checks permissions.\n\n**How it works:** `kubectl api-resources` lists every resource type the cluster knows, including custom ones.",
-          "code": "# Image of every pod\nkubectl get pods -o jsonpath='{range .items[*]}{.metadata.name}{\"\\t\"}{.spec.containers[0].image}{\"\\n\"}{end}'\n\n# Custom table\nkubectl get pods -o custom-columns=NAME:.metadata.name,RESTARTS:.status.containerStatuses[0].restartCount\n\nkubectl get pods --field-selector=status.phase!=Running -A\nkubectl get pods --sort-by=.status.containerStatuses[0].restartCount\n\n# Ephemeral container with tools in a distroless pod\nkubectl debug -it api-orders-7d9f8 --image=busybox:1.36 --target=api\n\nkubectl auth can-i delete pods -n orders\nkubectl api-resources",
-          "interview_question": "How do you extract specific information from many resources with kubectl?",
-          "references": [
-            "https://kubernetes.io/docs/reference/kubectl/jsonpath/",
-            "https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/"
-          ]
-        },
-        {
-          "title": "Common mistake",
-          "explanation": "Parsing kubectl's human output with `grep` and `awk` in scripts. The columns change between versions and with wide names, and the script breaks silently. Ask for structured output.",
-          "code": "# WRONG: depends on column positions\nkubectl get pods | grep -v NAME | awk '{print $1}'\n\n# RIGHT\nkubectl get pods -o jsonpath='{.items[*].metadata.name}'\nkubectl get pods -o name"
-        }
-      ]
+      "explanation": {
+        "text": "**Problem:** you need the image of every pod in the cluster, or the pods that are not running — and scrolling through `describe` output does not scale.\n\n**Concept:** `-o jsonpath` and `-o custom-columns` extract specific fields, great for scripts; `--field-selector` filters by fields such as `status.phase`; `--sort-by` sorts. `kubectl debug` adds an ephemeral container with tools to a running pod — essential for distroless images without a shell — or creates a debugging pod on a node. `kubectl auth can-i` checks permissions.\n\n**How it works:** `kubectl api-resources` lists every resource type the cluster knows, including custom ones.",
+        "code": "# Image of every pod\nkubectl get pods -o jsonpath='{range .items[*]}{.metadata.name}{\"\\t\"}{.spec.containers[0].image}{\"\\n\"}{end}'\n\n# Custom table\nkubectl get pods -o custom-columns=NAME:.metadata.name,RESTARTS:.status.containerStatuses[0].restartCount\n\nkubectl get pods --field-selector=status.phase!=Running -A\nkubectl get pods --sort-by=.status.containerStatuses[0].restartCount\n\n# Ephemeral container with tools in a distroless pod\nkubectl debug -it api-orders-7d9f8 --image=busybox:1.36 --target=api\n\nkubectl auth can-i delete pods -n orders\nkubectl api-resources",
+        "interviewQuestion": "How do you extract specific information from many resources with kubectl?",
+        "references": [
+          "https://kubernetes.io/docs/reference/kubectl/jsonpath/",
+          "https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/"
+        ]
+      },
+      "mistake": {
+        "text": "Parsing kubectl's human output with `grep` and `awk` in scripts. The columns change between versions and with wide names, and the script breaks silently. Ask for structured output.",
+        "code": "# WRONG: depends on column positions\nkubectl get pods | grep -v NAME | awk '{print $1}'\n\n# RIGHT\nkubectl get pods -o jsonpath='{.items[*].metadata.name}'\nkubectl get pods -o name"
+      }
     },
     {
+      "id": "troubleshooting-a-kubectl-playbook",
       "subtitle": "Troubleshooting: A kubectl Playbook",
-      "formerSubtitle": "Troubleshooting: Roteiro com kubectl",
       "description": "Diagnosing the most common pod failures.",
       "category": "pratica",
-      "examples": [
-        {
-          "title": "Explanation",
-          "explanation": "**Problem:** the pod is in `CrashLoopBackOff`, `ImagePullBackOff` or `Pending`, and the deploy is blocked.\n\n**Concept:** `CrashLoopBackOff` means the container starts and dies repeatedly, with growing waits between attempts: `describe` shows the reason and exit code, `logs --previous` the application's error — usually missing configuration, an unreachable database, or a liveness probe that is too aggressive. `ImagePullBackOff` means a wrong image or tag, or missing registry credentials. `Pending` means the scheduler found no node (not enough resources, taints, a volume that is not available). `OOMKilled` (exit code 137) means the memory limit was exceeded.\n\n**How it works:** follow the same order every time: `get`, `describe` (Last State, Reason, Events), `logs --previous`, events, then resource usage with `top`.",
-          "code": "kubectl get pods                                  # STATUS and RESTARTS\nkubectl describe pod <pod>                        # Last State, Reason, Exit Code, Events\nkubectl logs <pod> --previous                     # the error from the run that died\nkubectl get events -n orders --sort-by=.lastTimestamp\n\n# Common signatures\n# CrashLoopBackOff  -> logs --previous; config/env; liveness probe\n# ImagePullBackOff  -> image name/tag; imagePullSecrets\n# Pending           -> describe: \"Insufficient memory\", taints, PVC\n# OOMKilled (137)   -> raise the limit or adjust -XX:MaxRAMPercentage\nkubectl top pods                                  # real usage (needs metrics-server)",
-          "interview_question": "A pod is in CrashLoopBackOff. How do you investigate?",
-          "references": [
-            "https://kubernetes.io/docs/tasks/debug/debug-application/debug-pods/"
-          ]
-        },
-        {
-          "title": "Common mistake",
-          "explanation": "Reading `kubectl logs` without `--previous` on a crashing pod. You see the new container that just started — often empty — instead of the run that crashed.",
-          "code": "kubectl logs api-orders-7d9f8\n# (empty — the container restarted 2 seconds ago)\n\n# RIGHT\nkubectl logs api-orders-7d9f8 --previous\n# Caused by: java.net.UnknownHostException: db"
-        }
-      ]
+      "explanation": {
+        "text": "**Problem:** the pod is in `CrashLoopBackOff`, `ImagePullBackOff` or `Pending`, and the deploy is blocked.\n\n**Concept:** `CrashLoopBackOff` means the container starts and dies repeatedly, with growing waits between attempts: `describe` shows the reason and exit code, `logs --previous` the application's error — usually missing configuration, an unreachable database, or a liveness probe that is too aggressive. `ImagePullBackOff` means a wrong image or tag, or missing registry credentials. `Pending` means the scheduler found no node (not enough resources, taints, a volume that is not available). `OOMKilled` (exit code 137) means the memory limit was exceeded.\n\n**How it works:** follow the same order every time: `get`, `describe` (Last State, Reason, Events), `logs --previous`, events, then resource usage with `top`.",
+        "code": "kubectl get pods                                  # STATUS and RESTARTS\nkubectl describe pod <pod>                        # Last State, Reason, Exit Code, Events\nkubectl logs <pod> --previous                     # the error from the run that died\nkubectl get events -n orders --sort-by=.lastTimestamp\n\n# Common signatures\n# CrashLoopBackOff  -> logs --previous; config/env; liveness probe\n# ImagePullBackOff  -> image name/tag; imagePullSecrets\n# Pending           -> describe: \"Insufficient memory\", taints, PVC\n# OOMKilled (137)   -> raise the limit or adjust -XX:MaxRAMPercentage\nkubectl top pods                                  # real usage (needs metrics-server)",
+        "interviewQuestion": "A pod is in CrashLoopBackOff. How do you investigate?",
+        "references": [
+          "https://kubernetes.io/docs/tasks/debug/debug-application/debug-pods/"
+        ]
+      },
+      "mistake": {
+        "text": "Reading `kubectl logs` without `--previous` on a crashing pod. You see the new container that just started — often empty — instead of the run that crashed.",
+        "code": "kubectl logs api-orders-7d9f8\n# (empty — the container restarted 2 seconds ago)\n\n# RIGHT\nkubectl logs api-orders-7d9f8 --previous\n# Caused by: java.net.UnknownHostException: db"
+      }
     },
     {
+      "id": "statefulsets-jobs-and-cronjobs",
       "subtitle": "StatefulSets, Jobs and CronJobs",
-      "formerSubtitle": "StatefulSets, Jobs e CronJobs",
       "description": "Workloads beyond stateless APIs.",
       "category": "conceitos",
-      "examples": [
-        {
-          "title": "Explanation",
-          "explanation": "**Problem:** a database, a message broker, a nightly batch: not everything is an interchangeable stateless API.\n\n**Concept:** a Deployment treats pods as interchangeable. A StatefulSet gives each pod a stable identity (ordered names like `db-0`, `db-1`, and their own DNS) and its own persistent volume that follows it, creating and removing pods in order — what databases and brokers need. In production, managed databases are often simpler. A Job runs a task to completion (a migration, a batch); a CronJob schedules Jobs.\n\n**How it works:** a CronJob uses the controller's time zone (usually UTC) unless you set `timeZone`.",
-          "code": "apiVersion: batch/v1\nkind: CronJob\nmetadata:\n  name: clean-carts\nspec:\n  schedule: \"0 3 * * *\"          # every day at 3 a.m.\n  timeZone: \"America/Sao_Paulo\"  # without it, the controller's zone (usually UTC)\n  concurrencyPolicy: Forbid      # no overlapping runs\n  jobTemplate:\n    spec:\n      backoffLimit: 2\n      template:\n        spec:\n          restartPolicy: OnFailure\n          containers:\n            - name: job\n              image: ghcr.io/shop/jobs:1.2.0\n              args: [\"clean-carts\"]\n\nkubectl create job --from=cronjob/clean-carts manual-test   # run it now\nkubectl get jobs,cronjobs",
-          "interview_question": "When would you use a StatefulSet instead of a Deployment?",
-          "references": [
-            "https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/",
-            "https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/"
-          ]
-        },
-        {
-          "title": "Common mistake",
-          "explanation": "A CronJob whose runs can overlap. If one run takes longer than the interval, the next one starts alongside it, and both process the same data. Use `concurrencyPolicy: Forbid` (or `Replace`).",
-          "code": "# WRONG: the default (Allow) starts a new run even if the last one is still going\nspec:\n  schedule: \"*/10 * * * *\"\n\n# RIGHT\nspec:\n  schedule: \"*/10 * * * *\"\n  concurrencyPolicy: Forbid"
-        }
-      ]
+      "explanation": {
+        "text": "**Problem:** a database, a message broker, a nightly batch: not everything is an interchangeable stateless API.\n\n**Concept:** a Deployment treats pods as interchangeable. A StatefulSet gives each pod a stable identity (ordered names like `db-0`, `db-1`, and their own DNS) and its own persistent volume that follows it, creating and removing pods in order — what databases and brokers need. In production, managed databases are often simpler. A Job runs a task to completion (a migration, a batch); a CronJob schedules Jobs.\n\n**How it works:** a CronJob uses the controller's time zone (usually UTC) unless you set `timeZone`.",
+        "code": "apiVersion: batch/v1\nkind: CronJob\nmetadata:\n  name: clean-carts\nspec:\n  schedule: \"0 3 * * *\"          # every day at 3 a.m.\n  timeZone: \"America/Sao_Paulo\"  # without it, the controller's zone (usually UTC)\n  concurrencyPolicy: Forbid      # no overlapping runs\n  jobTemplate:\n    spec:\n      backoffLimit: 2\n      template:\n        spec:\n          restartPolicy: OnFailure\n          containers:\n            - name: job\n              image: ghcr.io/shop/jobs:1.2.0\n              args: [\"clean-carts\"]\n\nkubectl create job --from=cronjob/clean-carts manual-test   # run it now\nkubectl get jobs,cronjobs",
+        "interviewQuestion": "When would you use a StatefulSet instead of a Deployment?",
+        "references": [
+          "https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/",
+          "https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/"
+        ]
+      },
+      "mistake": {
+        "text": "A CronJob whose runs can overlap. If one run takes longer than the interval, the next one starts alongside it, and both process the same data. Use `concurrencyPolicy: Forbid` (or `Replace`).",
+        "code": "# WRONG: the default (Allow) starts a new run even if the last one is still going\nspec:\n  schedule: \"*/10 * * * *\"\n\n# RIGHT\nspec:\n  schedule: \"*/10 * * * *\"\n  concurrencyPolicy: Forbid"
+      }
     },
     {
+      "id": "rbac-and-serviceaccounts",
       "subtitle": "RBAC and ServiceAccounts",
-      "formerSubtitle": "RBAC e ServiceAccounts",
       "description": "Least privilege for people and applications.",
       "category": "boas-praticas",
-      "examples": [
-        {
-          "title": "Explanation",
-          "explanation": "**Problem:** the CI pipeline deploys with cluster-admin credentials: a leaked token gives full control of every namespace.\n\n**Concept:** RBAC links identities to permissions. A Role (in a namespace) or ClusterRole (cluster-wide) lists the allowed verbs on resources, and a RoleBinding or ClusterRoleBinding grants it to a user, group or ServiceAccount. Pods use ServiceAccounts to call the API; disable the token mount when the application does not need it.\n\n**How it works:** give CI only what it needs in the application's namespace, never cluster-admin, and check with `kubectl auth can-i --as`.",
-          "code": "apiVersion: rbac.authorization.k8s.io/v1\nkind: Role\nmetadata: { name: deployer, namespace: orders }\nrules:\n  - apiGroups: [\"apps\"]\n    resources: [\"deployments\"]\n    verbs: [\"get\", \"list\", \"patch\", \"update\"]\n---\napiVersion: rbac.authorization.k8s.io/v1\nkind: RoleBinding\nmetadata: { name: ci-deployer, namespace: orders }\nsubjects:\n  - kind: ServiceAccount\n    name: ci\n    namespace: orders\nroleRef: { kind: Role, name: deployer, apiGroup: rbac.authorization.k8s.io }\n\nkubectl auth can-i patch deployments -n orders --as=system:serviceaccount:orders:ci   # yes\nkubectl auth can-i delete secrets -n orders --as=system:serviceaccount:orders:ci      # no",
-          "interview_question": "How do you give a CI pipeline permission only to deploy to one namespace?",
-          "references": [
-            "https://kubernetes.io/docs/reference/access-authn-authz/rbac/"
-          ]
-        },
-        {
-          "title": "Common mistake",
-          "explanation": "Granting `get` on Secrets to read one configuration value. A Role cannot restrict to some keys, and `list` returns every Secret in the namespace. Use a ConfigMap for non-secret values, or `resourceNames` to restrict to one Secret.",
-          "code": "# WRONG: the app can read every secret in the namespace\nrules:\n  - apiGroups: [\"\"]\n    resources: [\"secrets\"]\n    verbs: [\"get\", \"list\"]\n\n# RIGHT: one named secret, read only\nrules:\n  - apiGroups: [\"\"]\n    resources: [\"secrets\"]\n    resourceNames: [\"api-feature-flags\"]\n    verbs: [\"get\"]"
-        }
-      ]
+      "explanation": {
+        "text": "**Problem:** the CI pipeline deploys with cluster-admin credentials: a leaked token gives full control of every namespace.\n\n**Concept:** RBAC links identities to permissions. A Role (in a namespace) or ClusterRole (cluster-wide) lists the allowed verbs on resources, and a RoleBinding or ClusterRoleBinding grants it to a user, group or ServiceAccount. Pods use ServiceAccounts to call the API; disable the token mount when the application does not need it.\n\n**How it works:** give CI only what it needs in the application's namespace, never cluster-admin, and check with `kubectl auth can-i --as`.",
+        "code": "apiVersion: rbac.authorization.k8s.io/v1\nkind: Role\nmetadata: { name: deployer, namespace: orders }\nrules:\n  - apiGroups: [\"apps\"]\n    resources: [\"deployments\"]\n    verbs: [\"get\", \"list\", \"patch\", \"update\"]\n---\napiVersion: rbac.authorization.k8s.io/v1\nkind: RoleBinding\nmetadata: { name: ci-deployer, namespace: orders }\nsubjects:\n  - kind: ServiceAccount\n    name: ci\n    namespace: orders\nroleRef: { kind: Role, name: deployer, apiGroup: rbac.authorization.k8s.io }\n\nkubectl auth can-i patch deployments -n orders --as=system:serviceaccount:orders:ci   # yes\nkubectl auth can-i delete secrets -n orders --as=system:serviceaccount:orders:ci      # no",
+        "interviewQuestion": "How do you give a CI pipeline permission only to deploy to one namespace?",
+        "references": [
+          "https://kubernetes.io/docs/reference/access-authn-authz/rbac/"
+        ]
+      },
+      "mistake": {
+        "text": "Granting `get` on Secrets to read one configuration value. A Role cannot restrict to some keys, and `list` returns every Secret in the namespace. Use a ConfigMap for non-secret values, or `resourceNames` to restrict to one Secret.",
+        "code": "# WRONG: the app can read every secret in the namespace\nrules:\n  - apiGroups: [\"\"]\n    resources: [\"secrets\"]\n    verbs: [\"get\", \"list\"]\n\n# RIGHT: one named secret, read only\nrules:\n  - apiGroups: [\"\"]\n    resources: [\"secrets\"]\n    resourceNames: [\"api-feature-flags\"]\n    verbs: [\"get\"]"
+      }
     },
     {
+      "id": "networkpolicy-and-poddisruptionbudget",
       "subtitle": "NetworkPolicy and PodDisruptionBudget",
-      "formerSubtitle": "NetworkPolicy e PodDisruptionBudget",
       "description": "Isolating traffic and protecting availability.",
       "category": "boas-praticas",
-      "examples": [
-        {
-          "title": "Explanation",
-          "explanation": "**Problem:** any pod can reach the database, and a node upgrade evicts every replica of the API at once.\n\n**Concept:** by default every pod can talk to every other; NetworkPolicies restrict traffic — for example, only the API may reach the database — as long as the network plugin supports them. A PodDisruptionBudget limits how many pods of an application may be unavailable during voluntary disruptions, such as `kubectl drain` during node upgrades, so not all replicas are removed together.\n\n**How it works:** start with a policy that denies by default in the namespace, then allow each flow explicitly.",
-          "code": "apiVersion: policy/v1\nkind: PodDisruptionBudget\nmetadata: { name: api-orders }\nspec:\n  minAvailable: 2\n  selector:\n    matchLabels: { app: api-orders }\n---\napiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\nmetadata: { name: db-only-from-api }\nspec:\n  podSelector:\n    matchLabels: { app: postgres }\n  ingress:\n    - from:\n        - podSelector:\n            matchLabels: { app: api-orders }\n      ports:\n        - port: 5432\n\nkubectl drain node-1 --ignore-daemonsets --delete-emptydir-data   # respects the PDB\nkubectl uncordon node-1",
-          "interview_question": "How do you keep an application available while cluster nodes are maintained?",
-          "references": [
-            "https://kubernetes.io/docs/concepts/workloads/pods/disruptions/",
-            "https://kubernetes.io/docs/concepts/services-networking/network-policies/"
-          ]
-        },
-        {
-          "title": "Common mistake",
-          "explanation": "A PDB that can never be satisfied — for example `minAvailable: 2` on a Deployment with 2 replicas. No pod may ever be evicted, so `kubectl drain` hangs forever and node upgrades stall.",
-          "code": "# WRONG: 2 replicas, minAvailable 2 -> drain waits forever\nspec:\n  minAvailable: 2\n\n# RIGHT: allow one pod at a time to go\nspec:\n  maxUnavailable: 1"
-        }
-      ]
+      "explanation": {
+        "text": "**Problem:** any pod can reach the database, and a node upgrade evicts every replica of the API at once.\n\n**Concept:** by default every pod can talk to every other; NetworkPolicies restrict traffic — for example, only the API may reach the database — as long as the network plugin supports them. A PodDisruptionBudget limits how many pods of an application may be unavailable during voluntary disruptions, such as `kubectl drain` during node upgrades, so not all replicas are removed together.\n\n**How it works:** start with a policy that denies by default in the namespace, then allow each flow explicitly.",
+        "code": "apiVersion: policy/v1\nkind: PodDisruptionBudget\nmetadata: { name: api-orders }\nspec:\n  minAvailable: 2\n  selector:\n    matchLabels: { app: api-orders }\n---\napiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\nmetadata: { name: db-only-from-api }\nspec:\n  podSelector:\n    matchLabels: { app: postgres }\n  ingress:\n    - from:\n        - podSelector:\n            matchLabels: { app: api-orders }\n      ports:\n        - port: 5432\n\nkubectl drain node-1 --ignore-daemonsets --delete-emptydir-data   # respects the PDB\nkubectl uncordon node-1",
+        "interviewQuestion": "How do you keep an application available while cluster nodes are maintained?",
+        "references": [
+          "https://kubernetes.io/docs/concepts/workloads/pods/disruptions/",
+          "https://kubernetes.io/docs/concepts/services-networking/network-policies/"
+        ]
+      },
+      "mistake": {
+        "text": "A PDB that can never be satisfied — for example `minAvailable: 2` on a Deployment with 2 replicas. No pod may ever be evicted, so `kubectl drain` hangs forever and node upgrades stall.",
+        "code": "# WRONG: 2 replicas, minAvailable 2 -> drain waits forever\nspec:\n  minAvailable: 2\n\n# RIGHT: allow one pod at a time to go\nspec:\n  maxUnavailable: 1"
+      }
     }
   ]
 }

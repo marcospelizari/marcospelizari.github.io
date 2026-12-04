@@ -12,96 +12,81 @@
   ],
   "subsections": [
     {
+      "id": "jvm-memory-heap-stack-and-metaspace",
       "subtitle": "JVM Memory: Heap, Stack and Metaspace",
-      "formerSubtitle": "Memória da JVM: Heap, Stack e Metaspace",
       "description": "Where everything lives at runtime.",
       "category": "conceitos",
-      "examples": [
-        {
-          "title": "Explanation",
-          "explanation": "**Problem:** production dies with `OutOfMemoryError` at 3 a.m., or a recursive method throws `StackOverflowError`. To fix either, you need to know where things live in memory.\n\n**Concept:** every thread has its own stack, with one frame per method call holding local variables and references; endless recursion overflows it (`StackOverflowError`). Objects live on the heap, shared by all threads and managed by the garbage collector; when it cannot free enough space you get `OutOfMemoryError: Java heap space` — usually a leak (a static collection that only grows, a cache without a limit) or a heap that is too small. Class metadata lives in Metaspace, outside the heap.\n\n**How it works:** in a container, the memory limit must hold the heap plus Metaspace, thread stacks, direct buffers and the JIT's code cache. A heap dump taken at the moment of failure shows what was filling the heap.",
-          "code": "// StackOverflowError: recursion without a base case\nint factorial(int n) { return n * factorial(n - 1); }\n\n// Leak: a static collection that only grows\nclass BadCache {\n    static final Map<String, byte[]> DATA = new HashMap<>();\n}\n\n// Diagnosis: write a heap dump when the heap runs out\n// java -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=/tmp -jar app.jar",
-          "interview_question": "What is the difference between StackOverflowError and OutOfMemoryError?",
-          "references": [
-            "https://docs.oracle.com/en/java/javase/21/gctuning/introduction-garbage-collection-tuning.html",
-            "https://docs.oracle.com/en/java/javase/21/troubleshoot/"
-          ]
-        },
-        {
-          "title": "Common mistake",
-          "explanation": "Setting the heap equal to the container limit. Metaspace, threads and buffers no longer fit, the kernel kills the container (`OOMKilled`, exit code 137), and there is no Java error in the logs. Leave room outside the heap.",
-          "code": "# WRONG\nresources.limits.memory: 1Gi\nJAVA_OPTS: -Xmx1g             # -> OOMKilled (exit 137), nothing in the Java logs\n\n# RIGHT\nJAVA_OPTS: -XX:MaxRAMPercentage=75"
-        }
-      ]
+      "explanation": {
+        "text": "**Problem:** production dies with `OutOfMemoryError` at 3 a.m., or a recursive method throws `StackOverflowError`. To fix either, you need to know where things live in memory.\n\n**Concept:** every thread has its own stack, with one frame per method call holding local variables and references; endless recursion overflows it (`StackOverflowError`). Objects live on the heap, shared by all threads and managed by the garbage collector; when it cannot free enough space you get `OutOfMemoryError: Java heap space` — usually a leak (a static collection that only grows, a cache without a limit) or a heap that is too small. Class metadata lives in Metaspace, outside the heap.\n\n**How it works:** in a container, the memory limit must hold the heap plus Metaspace, thread stacks, direct buffers and the JIT's code cache. A heap dump taken at the moment of failure shows what was filling the heap.",
+        "code": "// StackOverflowError: recursion without a base case\nint factorial(int n) { return n * factorial(n - 1); }\n\n// Leak: a static collection that only grows\nclass BadCache {\n    static final Map<String, byte[]> DATA = new HashMap<>();\n}\n\n// Diagnosis: write a heap dump when the heap runs out\n// java -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=/tmp -jar app.jar",
+        "interviewQuestion": "What is the difference between StackOverflowError and OutOfMemoryError?",
+        "references": [
+          "https://docs.oracle.com/en/java/javase/21/gctuning/introduction-garbage-collection-tuning.html",
+          "https://docs.oracle.com/en/java/javase/21/troubleshoot/"
+        ]
+      },
+      "mistake": {
+        "text": "Setting the heap equal to the container limit. Metaspace, threads and buffers no longer fit, the kernel kills the container (`OOMKilled`, exit code 137), and there is no Java error in the logs. Leave room outside the heap.",
+        "code": "# WRONG\nresources.limits.memory: 1Gi\nJAVA_OPTS: -Xmx1g             # -> OOMKilled (exit 137), nothing in the Java logs\n\n# RIGHT\nJAVA_OPTS: -XX:MaxRAMPercentage=75"
+      }
     },
     {
+      "id": "garbage-collection-and-tuning",
       "subtitle": "Garbage Collection and Tuning",
-      "formerSubtitle": "Garbage Collection e Tuning",
       "description": "G1, ZGC and the cost of pauses.",
       "category": "conceitos",
-      "examples": [
-        {
-          "title": "Explanation",
-          "explanation": "**Problem:** latency spikes every few minutes, or throughput drops under load — and the cause may be the garbage collector.\n\n**Concept:** the JVM collects by generations: most objects die young, so the young generation is collected often and cheaply, and survivors are promoted. G1 (the default) splits the heap into regions and aims for predictable pauses. ZGC keeps pauses under a millisecond even on large heaps, at a small cost in throughput.\n\n**How it works:** measure before changing flags: GC logs and pause metrics show whether the collector is really the problem. In containers, the JVM only picks G1 if it sees at least 2 CPUs and about 1792 MB; below that it silently uses SerialGC, so set the collector explicitly.",
-          "code": "# Fixed heap avoids resizing; GC logs for analysis\njava -XX:+UseG1GC -Xms512m -Xmx512m -Xlog:gc*:file=gc.log -jar app.jar\n\n# Low latency with generational ZGC (Java 21; from 23 on it is the default mode)\njava -XX:+UseZGC -XX:+ZGenerational -Xmx4g -jar app.jar\n\n# In containers, size the heap as a share of the container memory\njava -XX:MaxRAMPercentage=75 -jar app.jar",
-          "interview_question": "How can the garbage collector affect latency and throughput?",
-          "references": [
-            "https://docs.oracle.com/en/java/javase/21/gctuning/garbage-first-g1-garbage-collector1.html",
-            "https://docs.oracle.com/en/java/javase/21/gctuning/z-garbage-collector.html"
-          ]
-        },
-        {
-          "title": "Common mistake",
-          "explanation": "Calling `System.gc()` to \"help\". It forces a full collection — usually a long pause — and the JVM is better at deciding when to collect. Leave it to the collector, and measure with GC logs.",
-          "code": "// WRONG\nSystem.gc();\n\n// RIGHT: measure first\njava -Xlog:gc*:file=gc.log -jar app.jar"
-        }
-      ]
+      "explanation": {
+        "text": "**Problem:** latency spikes every few minutes, or throughput drops under load — and the cause may be the garbage collector.\n\n**Concept:** the JVM collects by generations: most objects die young, so the young generation is collected often and cheaply, and survivors are promoted. G1 (the default) splits the heap into regions and aims for predictable pauses. ZGC keeps pauses under a millisecond even on large heaps, at a small cost in throughput.\n\n**How it works:** measure before changing flags: GC logs and pause metrics show whether the collector is really the problem. In containers, the JVM only picks G1 if it sees at least 2 CPUs and about 1792 MB; below that it silently uses SerialGC, so set the collector explicitly.",
+        "code": "# Fixed heap avoids resizing; GC logs for analysis\njava -XX:+UseG1GC -Xms512m -Xmx512m -Xlog:gc*:file=gc.log -jar app.jar\n\n# Low latency with generational ZGC (Java 21; from 23 on it is the default mode)\njava -XX:+UseZGC -XX:+ZGenerational -Xmx4g -jar app.jar\n\n# In containers, size the heap as a share of the container memory\njava -XX:MaxRAMPercentage=75 -jar app.jar",
+        "interviewQuestion": "How can the garbage collector affect latency and throughput?",
+        "references": [
+          "https://docs.oracle.com/en/java/javase/21/gctuning/garbage-first-g1-garbage-collector1.html",
+          "https://docs.oracle.com/en/java/javase/21/gctuning/z-garbage-collector.html"
+        ]
+      },
+      "mistake": {
+        "text": "Calling `System.gc()` to \"help\". It forces a full collection — usually a long pause — and the JVM is better at deciding when to collect. Leave it to the collector, and measure with GC logs.",
+        "code": "// WRONG\nSystem.gc();\n\n// RIGHT: measure first\njava -Xlog:gc*:file=gc.log -jar app.jar"
+      }
     },
     {
+      "id": "virtual-threads-java-21",
       "subtitle": "Virtual Threads (Java 21)",
       "description": "Thousands of blocking tasks at low cost.",
       "category": "conceitos",
-      "examples": [
-        {
-          "title": "Explanation",
-          "explanation": "**Problem:** a thread-per-request server with 200 platform threads stalls when 200 requests are waiting on slow calls; going reactive means rewriting the code.\n\n**Concept:** virtual threads are lightweight threads managed by the JVM and mounted on a few operating-system (carrier) threads. When a virtual thread blocks on I/O (HTTP, JDBC), it is unmounted and the carrier runs another task. That keeps the simple thread-per-request style with very high concurrency, without reactive programming. They do not speed up CPU-bound work.\n\n**How it works:** in Spring Boot 3.2+, `spring.threads.virtual.enabled=true` runs requests on virtual threads. On Java 21–23, blocking inside `synchronized` pins the carrier thread; Java 24 removed that limitation (JEP 491).",
-          "code": "try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {\n    List<Future<String>> responses = urls.stream()\n        .map(url -> executor.submit(() -> httpClient.get(url)))   // one virtual thread per call\n        .toList();\n}\n\nThread.ofVirtual().start(() -> System.out.println(\"running on a virtual thread\"));\n\n# Spring Boot 3.2+\nspring.threads.virtual.enabled=true",
-          "interview_question": "What are virtual threads, and when do they help?",
-          "references": [
-            "https://docs.oracle.com/en/java/javase/21/core/virtual-threads.html",
-            "https://openjdk.org/jeps/444",
-            "https://openjdk.org/jeps/491"
-          ]
-        },
-        {
-          "title": "Common mistake",
-          "explanation": "Pooling virtual threads to limit load. A pool defeats their purpose, and the real limit you need is on the scarce resource — database connections, a rate-limited API. Use one virtual thread per task and a `Semaphore` around the resource.",
-          "code": "// WRONG: a fixed pool of virtual threads\nExecutors.newFixedThreadPool(50, Thread.ofVirtual().factory());\n\n// RIGHT: unlimited virtual threads, limited access to the database\nSemaphore dbPermits = new Semaphore(20);\nexecutor.submit(() -> {\n    dbPermits.acquire();\n    try { return query(); } finally { dbPermits.release(); }\n});"
-        }
-      ]
+      "explanation": {
+        "text": "**Problem:** a thread-per-request server with 200 platform threads stalls when 200 requests are waiting on slow calls; going reactive means rewriting the code.\n\n**Concept:** virtual threads are lightweight threads managed by the JVM and mounted on a few operating-system (carrier) threads. When a virtual thread blocks on I/O (HTTP, JDBC), it is unmounted and the carrier runs another task. That keeps the simple thread-per-request style with very high concurrency, without reactive programming. They do not speed up CPU-bound work.\n\n**How it works:** in Spring Boot 3.2+, `spring.threads.virtual.enabled=true` runs requests on virtual threads. On Java 21–23, blocking inside `synchronized` pins the carrier thread; Java 24 removed that limitation (JEP 491).",
+        "code": "try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {\n    List<Future<String>> responses = urls.stream()\n        .map(url -> executor.submit(() -> httpClient.get(url)))   // one virtual thread per call\n        .toList();\n}\n\nThread.ofVirtual().start(() -> System.out.println(\"running on a virtual thread\"));\n\n# Spring Boot 3.2+\nspring.threads.virtual.enabled=true",
+        "interviewQuestion": "What are virtual threads, and when do they help?",
+        "references": [
+          "https://docs.oracle.com/en/java/javase/21/core/virtual-threads.html",
+          "https://openjdk.org/jeps/444",
+          "https://openjdk.org/jeps/491"
+        ]
+      },
+      "mistake": {
+        "text": "Pooling virtual threads to limit load. A pool defeats their purpose, and the real limit you need is on the scarce resource — database connections, a rate-limited API. Use one virtual thread per task and a `Semaphore` around the resource.",
+        "code": "// WRONG: a fixed pool of virtual threads\nExecutors.newFixedThreadPool(50, Thread.ofVirtual().factory());\n\n// RIGHT: unlimited virtual threads, limited access to the database\nSemaphore dbPermits = new Semaphore(20);\nexecutor.submit(() -> {\n    dbPermits.acquire();\n    try { return query(); } finally { dbPermits.release(); }\n});"
+      }
     },
     {
+      "id": "jvm-diagnostics",
       "subtitle": "JVM Diagnostics",
-      "formerSubtitle": "Diagnóstico da JVM",
       "description": "The JDK's own tools for investigating production.",
       "category": "ferramentas",
-      "examples": [
-        {
-          "title": "Explanation",
-          "explanation": "**Problem:** the application is at 100% CPU, or hangs, and restarting it destroys the evidence.\n\n**Concept:** the JDK ships the tools: `jcmd` lists Java processes and takes thread dumps and heap dumps. A thread dump shows what every thread is doing; several dumps a few seconds apart reveal loops, contention and deadlocks. Java Flight Recorder (JFR) records CPU, allocation, GC and lock events with low overhead, and JDK Mission Control analyzes the recordings.\n\n**How it works:** for high CPU or a hang, take three thread dumps five seconds apart, or a JFR recording, before restarting.",
-          "code": "jcmd                                    # list Java processes\njcmd <pid> Thread.print > threads.txt   # thread dump\njcmd <pid> GC.heap_dump /tmp/heap.hprof\njcmd <pid> JFR.start duration=60s filename=/tmp/app.jfr",
-          "interview_question": "How do you investigate a Java application with high CPU, or one that hangs?",
-          "references": [
-            "https://docs.oracle.com/en/java/javase/21/troubleshoot/diagnostic-tools.html",
-            "https://docs.oracle.com/en/java/javase/21/docs/specs/man/jcmd.html"
-          ]
-        },
-        {
-          "title": "Common mistake",
-          "explanation": "Taking a heap dump of a large heap on a live instance at peak time. It pauses the JVM, the file is about the size of the heap, and it can fill the disk. Take it from an instance removed from the load balancer, to a volume with space — and for CPU or lock problems, prefer thread dumps or JFR, which are much lighter.",
-          "code": "# WRONG: a 16 GB heap dump on the pod's small disk, at peak\njcmd <pid> GC.heap_dump /tmp/heap.hprof    # long pause; the disk fills up\n\n# RIGHT: an instance out of rotation, a volume with space\njcmd <pid> GC.heap_dump /dumps/heap.hprof"
-        }
-      ]
+      "explanation": {
+        "text": "**Problem:** the application is at 100% CPU, or hangs, and restarting it destroys the evidence.\n\n**Concept:** the JDK ships the tools: `jcmd` lists Java processes and takes thread dumps and heap dumps. A thread dump shows what every thread is doing; several dumps a few seconds apart reveal loops, contention and deadlocks. Java Flight Recorder (JFR) records CPU, allocation, GC and lock events with low overhead, and JDK Mission Control analyzes the recordings.\n\n**How it works:** for high CPU or a hang, take three thread dumps five seconds apart, or a JFR recording, before restarting.",
+        "code": "jcmd                                    # list Java processes\njcmd <pid> Thread.print > threads.txt   # thread dump\njcmd <pid> GC.heap_dump /tmp/heap.hprof\njcmd <pid> JFR.start duration=60s filename=/tmp/app.jfr",
+        "interviewQuestion": "How do you investigate a Java application with high CPU, or one that hangs?",
+        "references": [
+          "https://docs.oracle.com/en/java/javase/21/troubleshoot/diagnostic-tools.html",
+          "https://docs.oracle.com/en/java/javase/21/docs/specs/man/jcmd.html"
+        ]
+      },
+      "mistake": {
+        "text": "Taking a heap dump of a large heap on a live instance at peak time. It pauses the JVM, the file is about the size of the heap, and it can fill the disk. Take it from an instance removed from the load balancer, to a volume with space — and for CPU or lock problems, prefer thread dumps or JFR, which are much lighter.",
+        "code": "# WRONG: a 16 GB heap dump on the pod's small disk, at peak\njcmd <pid> GC.heap_dump /tmp/heap.hprof    # long pause; the disk fills up\n\n# RIGHT: an instance out of rotation, a volume with space\njcmd <pid> GC.heap_dump /dumps/heap.hprof"
+      }
     }
   ]
 }

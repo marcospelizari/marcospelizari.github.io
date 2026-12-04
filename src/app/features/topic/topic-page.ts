@@ -81,11 +81,6 @@ export class TopicPage {
       const data = this.content.hasValue() ? this.content.value() : undefined;
       title.setTitle(data ? `${data.title} · ${SITE_CONFIG.name}` : SITE_CONFIG.name);
     });
-    effect(() => {
-      if (this.content.hasValue()) {
-        this.progress.migrate(this.slug(), this.level(), this.content.value().subsections);
-      }
-    });
   }
 
   protected clearFilters(): void {
@@ -93,8 +88,8 @@ export class TopicPage {
     this.search.query.set('');
   }
 
-  protected key(subtitle: string): string {
-    return sectionKey(this.slug(), this.level(), subtitle);
+  protected key(id: string): string {
+    return sectionKey(this.slug(), id);
   }
 
   protected sectionId(index: number): string {

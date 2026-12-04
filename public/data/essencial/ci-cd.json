@@ -12,180 +12,150 @@
   ],
   "subsections": [
     {
+      "id": "what-is-ci-cd",
       "subtitle": "What Is CI/CD?",
-      "formerSubtitle": "O que é CI/CD?",
       "description": "Automating the path from commit to production.",
       "category": "conceitos",
-      "examples": [
-        {
-          "title": "Explanation",
-          "explanation": "**Problem:** without automation, integrations are rare and big, conflicts pile up, tests get skipped, and every manual deploy is a risky event.\n\n**Concept:** CI (Continuous Integration) means integrating code into the main branch often, with an automatic build and tests on every change. CD means the software is always ready to release (Continuous Delivery) or is released automatically (Continuous Deployment). Both run in a pipeline: a scripted sequence of steps that every change goes through.\n\n**How it works:** each change is small, checked the same way every time, and can go to production safely several times a day. The result is fast feedback and less risk per release.",
-          "code": "commit -> push -> [CI: build + tests + quality] -> artifact (Docker image)\n       -> [CD: deploy to staging -> tests -> approval?] -> production",
-          "interview_question": "What problem does CI/CD solve?",
-          "references": [
-            "https://martinfowler.com/articles/continuousIntegration.html"
-          ]
-        },
-        {
-          "title": "Common mistake",
-          "explanation": "Having a pipeline but living with a red build. Every new commit lands on top of a failure, nobody knows which change broke what, and the pipeline stops protecting anything. A red main is the team's first priority: fix it or revert within minutes.",
-          "code": "main: build FAILED 3 days ago — \"it's just a flaky test\"\nevery commit since then lands on a red build\n\nRIGHT: fix or revert immediately; a red main blocks new merges"
-        }
-      ]
+      "explanation": {
+        "text": "**Problem:** without automation, integrations are rare and big, conflicts pile up, tests get skipped, and every manual deploy is a risky event.\n\n**Concept:** CI (Continuous Integration) means integrating code into the main branch often, with an automatic build and tests on every change. CD means the software is always ready to release (Continuous Delivery) or is released automatically (Continuous Deployment). Both run in a pipeline: a scripted sequence of steps that every change goes through.\n\n**How it works:** each change is small, checked the same way every time, and can go to production safely several times a day. The result is fast feedback and less risk per release.",
+        "code": "commit -> push -> [CI: build + tests + quality] -> artifact (Docker image)\n       -> [CD: deploy to staging -> tests -> approval?] -> production",
+        "interviewQuestion": "What problem does CI/CD solve?",
+        "references": [
+          "https://martinfowler.com/articles/continuousIntegration.html"
+        ]
+      },
+      "mistake": {
+        "text": "Having a pipeline but living with a red build. Every new commit lands on top of a failure, nobody knows which change broke what, and the pipeline stops protecting anything. A red main is the team's first priority: fix it or revert within minutes.",
+        "code": "main: build FAILED 3 days ago — \"it's just a flaky test\"\nevery commit since then lands on a red build\n\nRIGHT: fix or revert immediately; a red main blocks new merges"
+      }
     },
     {
+      "id": "continuous-integration",
       "subtitle": "Continuous Integration",
       "description": "Integrate early and often.",
       "category": "conceitos",
-      "examples": [
-        {
-          "title": "Explanation",
-          "explanation": "**Problem:** a CI server alone is not CI. Branches that live for weeks still end in painful merges, even with a pipeline configured.\n\n**Concept:** continuous integration means merging into the main branch at least daily, from short branches; an automatic build and tests on every change; a fast build (ideally under 10 minutes); and a broken build treated as the team's top priority.\n\n**How it works:** run the pipeline on every push and every pull request, so problems show up before the merge, not after.",
-          "code": "CI checklist:\n[x] Every push and pull request runs the pipeline\n[x] Reproducible build (Maven Wrapper, pinned versions)\n[x] Automatic unit and integration tests\n[x] Feedback in under 10 minutes\n[x] main always green; a broken build is fixed right away",
-          "interview_question": "Which practices define real continuous integration?",
-          "references": [
-            "https://martinfowler.com/articles/continuousIntegration.html"
-          ]
-        },
-        {
-          "title": "Common mistake",
-          "explanation": "Running CI only on main. Pull requests are not checked, so broken code is discovered after it was merged. Trigger on pull requests too.",
-          "code": "# WRONG: PRs are not checked\non:\n  push:\n    branches: [main]\n\n# RIGHT\non:\n  push:\n    branches: [main]\n  pull_request:"
-        }
-      ]
+      "explanation": {
+        "text": "**Problem:** a CI server alone is not CI. Branches that live for weeks still end in painful merges, even with a pipeline configured.\n\n**Concept:** continuous integration means merging into the main branch at least daily, from short branches; an automatic build and tests on every change; a fast build (ideally under 10 minutes); and a broken build treated as the team's top priority.\n\n**How it works:** run the pipeline on every push and every pull request, so problems show up before the merge, not after.",
+        "code": "CI checklist:\n[x] Every push and pull request runs the pipeline\n[x] Reproducible build (Maven Wrapper, pinned versions)\n[x] Automatic unit and integration tests\n[x] Feedback in under 10 minutes\n[x] main always green; a broken build is fixed right away",
+        "interviewQuestion": "Which practices define real continuous integration?",
+        "references": [
+          "https://martinfowler.com/articles/continuousIntegration.html"
+        ]
+      },
+      "mistake": {
+        "text": "Running CI only on main. Pull requests are not checked, so broken code is discovered after it was merged. Trigger on pull requests too.",
+        "code": "# WRONG: PRs are not checked\non:\n  push:\n    branches: [main]\n\n# RIGHT\non:\n  push:\n    branches: [main]\n  pull_request:"
+      }
     },
     {
+      "id": "continuous-delivery-vs-continuous-deployment",
       "subtitle": "Continuous Delivery vs Continuous Deployment",
       "description": "Who presses the final button?",
       "category": "conceitos",
-      "examples": [
-        {
-          "title": "Explanation",
-          "explanation": "**Problem:** both are called \"CD\", but one has a human approval before production and the other does not — and that changes what the team needs.\n\n**Concept:** in Continuous Delivery, every artifact that passes the pipeline is ready for production, but the final deploy waits for a manual approval — common with release windows or compliance rules. In Continuous Deployment there is no human step: everything that passes the tests goes straight to production.\n\n**How it works:** continuous deployment needs very reliable tests, monitoring and automatic rollback, because nobody looks before it goes out.",
-          "code": "Continuous Delivery:   CI -> staging (automatic) -> [manual approval] -> production\nContinuous Deployment: CI -> staging (automatic) -> production (automatic, with rollback)",
-          "interview_question": "What is the difference between Continuous Delivery and Continuous Deployment?",
-          "references": [
-            "https://continuousdelivery.com/"
-          ]
-        },
-        {
-          "title": "Common mistake",
-          "explanation": "Deploying automatically to production without alerts or automatic rollback. A bad change reaches every user, and nobody notices until customers complain. Add monitoring and a rollback path before removing the approval.",
-          "code": "WRONG: tests pass -> production, nothing watching afterwards\n\nRIGHT: tests pass -> production -> error rate and latency watched\n       -> rollback automatically if they get worse"
-        }
-      ]
+      "explanation": {
+        "text": "**Problem:** both are called \"CD\", but one has a human approval before production and the other does not — and that changes what the team needs.\n\n**Concept:** in Continuous Delivery, every artifact that passes the pipeline is ready for production, but the final deploy waits for a manual approval — common with release windows or compliance rules. In Continuous Deployment there is no human step: everything that passes the tests goes straight to production.\n\n**How it works:** continuous deployment needs very reliable tests, monitoring and automatic rollback, because nobody looks before it goes out.",
+        "code": "Continuous Delivery:   CI -> staging (automatic) -> [manual approval] -> production\nContinuous Deployment: CI -> staging (automatic) -> production (automatic, with rollback)",
+        "interviewQuestion": "What is the difference between Continuous Delivery and Continuous Deployment?",
+        "references": [
+          "https://continuousdelivery.com/"
+        ]
+      },
+      "mistake": {
+        "text": "Deploying automatically to production without alerts or automatic rollback. A bad change reaches every user, and nobody notices until customers complain. Add monitoring and a rollback path before removing the approval.",
+        "code": "WRONG: tests pass -> production, nothing watching afterwards\n\nRIGHT: tests pass -> production -> error rate and latency watched\n       -> rollback automatically if they get worse"
+      }
     },
     {
+      "id": "anatomy-of-a-pipeline",
       "subtitle": "Anatomy of a Pipeline",
-      "formerSubtitle": "Anatomia de um Pipeline",
       "description": "Stages, jobs, steps, runners and artifacts.",
       "category": "conceitos",
-      "examples": [
-        {
-          "title": "Explanation",
-          "explanation": "**Problem:** you need to read and change a pipeline at work, and the vocabulary — stages, jobs, runners, artifacts — gets in the way.\n\n**Concept:** a pipeline is split into stages that run in sequence or in parallel: checkout, build and tests (`mvn verify`), quality and security analysis, building and publishing the Docker image, deploy to staging, smoke tests, promotion to production. Each stage runs on a runner (a machine or container) and passes artifacts along — the JAR or the image — instead of rebuilding them.\n\n**How it works:** order the stages from fastest to slowest, so a typo fails in seconds rather than after twenty minutes of tests.",
-          "code": "1. Checkout        actions/checkout\n2. Build & tests   mvn -B verify (JDK 21)\n3. Quality         coverage (JaCoCo), static analysis, dependency scan\n4. Image           docker build + push to the registry (tag = commit SHA)\n5. Staging         automatic deploy + smoke tests\n6. Production      approval (delivery) or automatic (deployment)",
-          "interview_question": "What are the typical stages of a pipeline for a Spring Boot API?",
-          "references": [
-            "https://docs.github.com/en/actions/about-github-actions/understanding-github-actions"
-          ]
-        },
-        {
-          "title": "Common mistake",
-          "explanation": "Slow checks first. If the integration tests run before the compile and the linter, a missing semicolon costs twenty minutes. Fail fast: cheap checks first, independent ones in parallel.",
-          "code": "WRONG:  integration tests (15 min) -> compile -> lint      -> typo found after 15 minutes\nRIGHT:  compile + lint (1 min) -> unit tests -> integration tests"
-        }
-      ]
+      "explanation": {
+        "text": "**Problem:** you need to read and change a pipeline at work, and the vocabulary — stages, jobs, runners, artifacts — gets in the way.\n\n**Concept:** a pipeline is split into stages that run in sequence or in parallel: checkout, build and tests (`mvn verify`), quality and security analysis, building and publishing the Docker image, deploy to staging, smoke tests, promotion to production. Each stage runs on a runner (a machine or container) and passes artifacts along — the JAR or the image — instead of rebuilding them.\n\n**How it works:** order the stages from fastest to slowest, so a typo fails in seconds rather than after twenty minutes of tests.",
+        "code": "1. Checkout        actions/checkout\n2. Build & tests   mvn -B verify (JDK 21)\n3. Quality         coverage (JaCoCo), static analysis, dependency scan\n4. Image           docker build + push to the registry (tag = commit SHA)\n5. Staging         automatic deploy + smoke tests\n6. Production      approval (delivery) or automatic (deployment)",
+        "interviewQuestion": "What are the typical stages of a pipeline for a Spring Boot API?",
+        "references": [
+          "https://docs.github.com/en/actions/about-github-actions/understanding-github-actions"
+        ]
+      },
+      "mistake": {
+        "text": "Slow checks first. If the integration tests run before the compile and the linter, a missing semicolon costs twenty minutes. Fail fast: cheap checks first, independent ones in parallel.",
+        "code": "WRONG:  integration tests (15 min) -> compile -> lint      -> typo found after 15 minutes\nRIGHT:  compile + lint (1 min) -> unit tests -> integration tests"
+      }
     },
     {
+      "id": "github-actions-in-practice",
       "subtitle": "GitHub Actions in Practice",
-      "formerSubtitle": "GitHub Actions na Prática",
       "description": "A CI workflow for a Maven project.",
       "category": "pratica",
-      "examples": [
-        {
-          "title": "Explanation",
-          "explanation": "**Problem:** you want every push and pull request to build and test the project automatically, without a CI server to maintain.\n\n**Concept:** workflows are YAML files in `.github/workflows`. The trigger (`on`) says when they run; each job runs on a runner, with steps executed in order. The `setup-java` action installs the JDK and caches the Maven repository, and `./mvnw -B verify` compiles, tests and runs the checks. Jobs can run in parallel and depend on each other with `needs`.\n\n**How it works:** use the Maven Wrapper (`./mvnw`), so CI uses exactly the same Maven version as every developer.",
-          "code": "# .github/workflows/ci.yml\nname: CI\n\non:\n  push:\n    branches: [main]\n  pull_request:\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n\n      - uses: actions/setup-java@v4\n        with:\n          distribution: temurin\n          java-version: '21'\n          cache: maven\n\n      - name: Build and test\n        run: ./mvnw -B verify",
-          "interview_question": "How do you set up a CI pipeline for a Maven project in GitHub Actions?",
-          "references": [
-            "https://docs.github.com/en/actions/use-cases-and-examples/building-and-testing/building-and-testing-java-with-maven"
-          ]
-        },
-        {
-          "title": "Common mistake",
-          "explanation": "`./mvnw: Permission denied`. The wrapper was committed from Windows without the executable bit, so it fails on the Linux runner. Mark it executable in Git.",
-          "code": "# CI log\n./mvnw: Permission denied\nError: Process completed with exit code 126.\n\n# RIGHT\ngit update-index --chmod=+x mvnw\ngit commit -m \"chore: make mvnw executable\""
-        }
-      ]
+      "explanation": {
+        "text": "**Problem:** you want every push and pull request to build and test the project automatically, without a CI server to maintain.\n\n**Concept:** workflows are YAML files in `.github/workflows`. The trigger (`on`) says when they run; each job runs on a runner, with steps executed in order. The `setup-java` action installs the JDK and caches the Maven repository, and `./mvnw -B verify` compiles, tests and runs the checks. Jobs can run in parallel and depend on each other with `needs`.\n\n**How it works:** use the Maven Wrapper (`./mvnw`), so CI uses exactly the same Maven version as every developer.",
+        "code": "# .github/workflows/ci.yml\nname: CI\n\non:\n  push:\n    branches: [main]\n  pull_request:\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n\n      - uses: actions/setup-java@v4\n        with:\n          distribution: temurin\n          java-version: '21'\n          cache: maven\n\n      - name: Build and test\n        run: ./mvnw -B verify",
+        "interviewQuestion": "How do you set up a CI pipeline for a Maven project in GitHub Actions?",
+        "references": [
+          "https://docs.github.com/en/actions/use-cases-and-examples/building-and-testing/building-and-testing-java-with-maven"
+        ]
+      },
+      "mistake": {
+        "text": "`./mvnw: Permission denied`. The wrapper was committed from Windows without the executable bit, so it fails on the Linux runner. Mark it executable in Git.",
+        "code": "# CI log\n./mvnw: Permission denied\nError: Process completed with exit code 126.\n\n# RIGHT\ngit update-index --chmod=+x mvnw\ngit commit -m \"chore: make mvnw executable\""
+      }
     },
     {
+      "id": "building-the-image-and-the-registry",
       "subtitle": "Building the Image and the Registry",
-      "formerSubtitle": "Build da Imagem e Registry",
       "description": "Publishing an immutable, traceable artifact.",
       "category": "pratica",
-      "examples": [
-        {
-          "title": "Explanation",
-          "explanation": "**Problem:** production runs an image tagged `latest`. Which code is that? Nobody knows, and rolling back to \"the previous latest\" is impossible.\n\n**Concept:** tag every image with the commit SHA (or the semantic version for releases). That makes it immutable and traceable: you know exactly what runs in each environment. The same image is then promoted from staging to production without rebuilding.\n\n**How it works:** the pipeline builds once and pushes to a registry — here, the GitHub Container Registry, using the workflow's own token.",
-          "code": "docker:\n  needs: build\n  runs-on: ubuntu-latest\n  permissions:\n    contents: read\n    packages: write\n  steps:\n    - uses: actions/checkout@v4\n    - uses: docker/login-action@v3\n      with:\n        registry: ghcr.io\n        username: ${{ github.actor }}\n        password: ${{ secrets.GITHUB_TOKEN }}\n    - uses: docker/build-push-action@v6\n      with:\n        push: true\n        tags: ghcr.io/${{ github.repository }}:${{ github.sha }}",
-          "interview_question": "Why tag images with the commit SHA instead of \"latest\"?",
-          "references": [
-            "https://docs.docker.com/build/ci/github-actions/"
-          ]
-        },
-        {
-          "title": "Common mistake",
-          "explanation": "Tagging with `latest` only. Each push overwrites the previous image, so there is nothing to roll back to and no way to tell environments apart.",
-          "code": "# WRONG\ntags: ghcr.io/shop/api:latest\n\n# RIGHT: unique per commit (and a version tag for releases)\ntags: |\n  ghcr.io/shop/api:${{ github.sha }}\n  ghcr.io/shop/api:1.4.0"
-        }
-      ]
+      "explanation": {
+        "text": "**Problem:** production runs an image tagged `latest`. Which code is that? Nobody knows, and rolling back to \"the previous latest\" is impossible.\n\n**Concept:** tag every image with the commit SHA (or the semantic version for releases). That makes it immutable and traceable: you know exactly what runs in each environment. The same image is then promoted from staging to production without rebuilding.\n\n**How it works:** the pipeline builds once and pushes to a registry — here, the GitHub Container Registry, using the workflow's own token.",
+        "code": "docker:\n  needs: build\n  runs-on: ubuntu-latest\n  permissions:\n    contents: read\n    packages: write\n  steps:\n    - uses: actions/checkout@v4\n    - uses: docker/login-action@v3\n      with:\n        registry: ghcr.io\n        username: ${{ github.actor }}\n        password: ${{ secrets.GITHUB_TOKEN }}\n    - uses: docker/build-push-action@v6\n      with:\n        push: true\n        tags: ghcr.io/${{ github.repository }}:${{ github.sha }}",
+        "interviewQuestion": "Why tag images with the commit SHA instead of \"latest\"?",
+        "references": [
+          "https://docs.docker.com/build/ci/github-actions/"
+        ]
+      },
+      "mistake": {
+        "text": "Tagging with `latest` only. Each push overwrites the previous image, so there is nothing to roll back to and no way to tell environments apart.",
+        "code": "# WRONG\ntags: ghcr.io/shop/api:latest\n\n# RIGHT: unique per commit (and a version tag for releases)\ntags: |\n  ghcr.io/shop/api:${{ github.sha }}\n  ghcr.io/shop/api:1.4.0"
+      }
     },
     {
+      "id": "tests-and-quality-gates",
       "subtitle": "Tests and Quality Gates",
-      "formerSubtitle": "Testes e Quality Gates",
       "description": "Automatic criteria a change must meet before merging.",
       "category": "boas-praticas",
-      "examples": [
-        {
-          "title": "Explanation",
-          "explanation": "**Problem:** code with failing tests, no tests at all, or a known vulnerability still gets merged, because nothing stops it.\n\n**Concept:** a quality gate is a set of criteria the pipeline requires before a change can be merged: all tests pass, minimum coverage on new code, no critical bugs or vulnerabilities in static analysis, no serious CVEs in dependencies. If a criterion fails, the pull request cannot be merged.\n\n**How it works:** focus the coverage rule on new code, so legacy projects are not blocked. JaCoCo can fail the build when coverage drops below a threshold.",
-          "code": "<!-- pom.xml: fail the build if line coverage drops below 80% -->\n<plugin>\n  <groupId>org.jacoco</groupId>\n  <artifactId>jacoco-maven-plugin</artifactId>\n  <version>0.8.12</version>\n  <executions>\n    <execution><goals><goal>prepare-agent</goal></goals></execution>\n    <execution>\n      <id>check</id>\n      <goals><goal>check</goal></goals>\n      <configuration>\n        <rules>\n          <rule>\n            <limits>\n              <limit><counter>LINE</counter><value>COVEREDRATIO</value><minimum>0.80</minimum></limit>\n            </limits>\n          </rule>\n        </rules>\n      </configuration>\n    </execution>\n  </executions>\n</plugin>",
-          "interview_question": "What is a quality gate, and what should it check?",
-          "references": [
-            "https://www.eclemma.org/jacoco/trunk/doc/maven.html",
-            "https://docs.sonarsource.com/sonarqube-server/latest/quality-standards-administration/managing-quality-gates/introduction-to-quality-gates/"
-          ]
-        },
-        {
-          "title": "Common mistake",
-          "explanation": "Chasing the coverage number with tests that assert nothing. Coverage only proves the code ran, not that its result was checked; the gate passes and bugs still get through. Review the assertions, not only the percentage (mutation testing, in the advanced level, measures this).",
-          "code": "// WRONG: 100% coverage of calculate(), zero verification\n@Test\nvoid calculatesTotal() {\n    service.calculate(order);\n}\n\n// RIGHT\n@Test\nvoid calculatesTotal() {\n    assertThat(service.calculate(order)).isEqualByComparingTo(\"55.00\");\n}"
-        }
-      ]
+      "explanation": {
+        "text": "**Problem:** code with failing tests, no tests at all, or a known vulnerability still gets merged, because nothing stops it.\n\n**Concept:** a quality gate is a set of criteria the pipeline requires before a change can be merged: all tests pass, minimum coverage on new code, no critical bugs or vulnerabilities in static analysis, no serious CVEs in dependencies. If a criterion fails, the pull request cannot be merged.\n\n**How it works:** focus the coverage rule on new code, so legacy projects are not blocked. JaCoCo can fail the build when coverage drops below a threshold.",
+        "code": "<!-- pom.xml: fail the build if line coverage drops below 80% -->\n<plugin>\n  <groupId>org.jacoco</groupId>\n  <artifactId>jacoco-maven-plugin</artifactId>\n  <version>0.8.12</version>\n  <executions>\n    <execution><goals><goal>prepare-agent</goal></goals></execution>\n    <execution>\n      <id>check</id>\n      <goals><goal>check</goal></goals>\n      <configuration>\n        <rules>\n          <rule>\n            <limits>\n              <limit><counter>LINE</counter><value>COVEREDRATIO</value><minimum>0.80</minimum></limit>\n            </limits>\n          </rule>\n        </rules>\n      </configuration>\n    </execution>\n  </executions>\n</plugin>",
+        "interviewQuestion": "What is a quality gate, and what should it check?",
+        "references": [
+          "https://www.eclemma.org/jacoco/trunk/doc/maven.html",
+          "https://docs.sonarsource.com/sonarqube-server/latest/quality-standards-administration/managing-quality-gates/introduction-to-quality-gates/"
+        ]
+      },
+      "mistake": {
+        "text": "Chasing the coverage number with tests that assert nothing. Coverage only proves the code ran, not that its result was checked; the gate passes and bugs still get through. Review the assertions, not only the percentage (mutation testing, in the advanced level, measures this).",
+        "code": "// WRONG: 100% coverage of calculate(), zero verification\n@Test\nvoid calculatesTotal() {\n    service.calculate(order);\n}\n\n// RIGHT\n@Test\nvoid calculatesTotal() {\n    assertThat(service.calculate(order)).isEqualByComparingTo(\"55.00\");\n}"
+      }
     },
     {
+      "id": "pipeline-best-practices",
       "subtitle": "Pipeline Best Practices",
-      "formerSubtitle": "Boas Práticas de Pipeline",
       "description": "Fast, reliable and easy to maintain.",
       "category": "boas-praticas",
-      "examples": [
-        {
-          "title": "Explanation",
-          "explanation": "**Problem:** a slow or flaky pipeline makes the team work around it: skipping checks, re-running until green, merging without waiting.\n\n**Concept:** cache dependencies; run the fastest checks first (fail fast); run independent jobs in parallel; pin versions of actions and images; keep builds reproducible; use the same commands locally and in CI (Maven Wrapper); treat the pipeline as code, reviewed in pull requests.\n\n**How it works:** `concurrency` cancels outdated runs of the same branch, so only the latest commit is built.",
-          "code": "Fast pipeline:\n  - cache ~/.m2 (setup-java cache: maven)\n  - lint and unit tests before integration tests\n  - parallel jobs: tests | static analysis | dependency scan\n  - concurrency: cancel older runs of the same branch\n\nconcurrency:\n  group: ci-${{ github.ref }}\n  cancel-in-progress: true",
-          "interview_question": "Which practices make a CI/CD pipeline efficient?",
-          "references": [
-            "https://docs.github.com/en/actions/writing-workflows/choosing-what-your-workflow-does/caching-dependencies-to-speed-up-workflows",
-            "https://docs.github.com/en/actions/writing-workflows/choosing-what-your-workflow-does/control-the-concurrency-of-workflows-and-jobs"
-          ]
-        },
-        {
-          "title": "Common mistake",
-          "explanation": "Deploys without concurrency control. Two merges in a row start two deploys at the same time, and the older one may finish last, leaving production on the previous version. Queue deploys — and do not cancel one that is running.",
-          "code": "# WRONG: two deploys can run in parallel\n\n# RIGHT: one deploy at a time, the next one waits\nconcurrency:\n  group: deploy-production\n  cancel-in-progress: false"
-        }
-      ]
+      "explanation": {
+        "text": "**Problem:** a slow or flaky pipeline makes the team work around it: skipping checks, re-running until green, merging without waiting.\n\n**Concept:** cache dependencies; run the fastest checks first (fail fast); run independent jobs in parallel; pin versions of actions and images; keep builds reproducible; use the same commands locally and in CI (Maven Wrapper); treat the pipeline as code, reviewed in pull requests.\n\n**How it works:** `concurrency` cancels outdated runs of the same branch, so only the latest commit is built.",
+        "code": "Fast pipeline:\n  - cache ~/.m2 (setup-java cache: maven)\n  - lint and unit tests before integration tests\n  - parallel jobs: tests | static analysis | dependency scan\n  - concurrency: cancel older runs of the same branch\n\nconcurrency:\n  group: ci-${{ github.ref }}\n  cancel-in-progress: true",
+        "interviewQuestion": "Which practices make a CI/CD pipeline efficient?",
+        "references": [
+          "https://docs.github.com/en/actions/writing-workflows/choosing-what-your-workflow-does/caching-dependencies-to-speed-up-workflows",
+          "https://docs.github.com/en/actions/writing-workflows/choosing-what-your-workflow-does/control-the-concurrency-of-workflows-and-jobs"
+        ]
+      },
+      "mistake": {
+        "text": "Deploys without concurrency control. Two merges in a row start two deploys at the same time, and the older one may finish last, leaving production on the previous version. Queue deploys — and do not cancel one that is running.",
+        "code": "# WRONG: two deploys can run in parallel\n\n# RIGHT: one deploy at a time, the next one waits\nconcurrency:\n  group: deploy-production\n  cancel-in-progress: false"
+      }
     }
   ]
 }

@@ -11,119 +11,100 @@
   ],
   "subsections": [
     {
+      "id": "graphql-vs-rest",
       "subtitle": "GraphQL vs REST",
       "description": "Choosing by how the API is consumed.",
       "category": "conceitos",
-      "examples": [
-        {
-          "title": "Explanation",
-          "explanation": "**Problem:** several apps and screens need different shapes of the same data, and the REST API either grows an endpoint per screen or returns too much.\n\n**Concept:** GraphQL lets the client ask for exactly the fields it needs in one call, solving over- and under-fetching for complex UIs with many screens and clients. In exchange, HTTP caching gets harder (everything is a POST to one endpoint), deep queries can be expensive (limit depth and complexity), and naive resolvers cause N+1 (use DataLoader or batching). REST stays simpler for CRUD and public APIs.\n\n**How it works:** with Spring for GraphQL, `@QueryMapping` methods resolve the schema's queries, and `@BatchMapping` loads related data in batches.",
-          "code": "# One request brings the order, the customer and the items, with the chosen fields\nquery {\n  order(id: 123) {\n    total\n    customer { name }\n    items { product { name } quantity }\n  }\n}\n\n// Spring for GraphQL\n@Controller\nclass OrderGraphQlController {\n    @QueryMapping\n    Order order(@Argument Long id) { return service.find(id); }\n\n    @BatchMapping                      // one call for all orders' customers: no N+1\n    Map<Order, Customer> customer(List<Order> orders) { return customers.forOrders(orders); }\n}",
-          "interview_question": "When is GraphQL a better fit than REST?",
-          "references": [
-            "https://graphql.org/learn/",
-            "https://docs.spring.io/spring-graphql/reference/"
-          ]
-        },
-        {
-          "title": "Common mistake",
-          "explanation": "No limit on query depth. A client — or an attacker — can nest relationships many levels deep and make one request cost thousands of queries. Limit depth and complexity.",
-          "code": "# WRONG: allowed with no limits\nquery { user(id: 1) { friends { friends { friends { friends { orders { items { product { name } } } } } } } } }\n\n// RIGHT: reject queries deeper than a limit (graphql-java instrumentation)\n@Bean\nInstrumentation maxDepth() { return new MaxQueryDepthInstrumentation(10); }"
-        }
-      ]
+      "explanation": {
+        "text": "**Problem:** several apps and screens need different shapes of the same data, and the REST API either grows an endpoint per screen or returns too much.\n\n**Concept:** GraphQL lets the client ask for exactly the fields it needs in one call, solving over- and under-fetching for complex UIs with many screens and clients. In exchange, HTTP caching gets harder (everything is a POST to one endpoint), deep queries can be expensive (limit depth and complexity), and naive resolvers cause N+1 (use DataLoader or batching). REST stays simpler for CRUD and public APIs.\n\n**How it works:** with Spring for GraphQL, `@QueryMapping` methods resolve the schema's queries, and `@BatchMapping` loads related data in batches.",
+        "code": "# One request brings the order, the customer and the items, with the chosen fields\nquery {\n  order(id: 123) {\n    total\n    customer { name }\n    items { product { name } quantity }\n  }\n}\n\n// Spring for GraphQL\n@Controller\nclass OrderGraphQlController {\n    @QueryMapping\n    Order order(@Argument Long id) { return service.find(id); }\n\n    @BatchMapping                      // one call for all orders' customers: no N+1\n    Map<Order, Customer> customer(List<Order> orders) { return customers.forOrders(orders); }\n}",
+        "interviewQuestion": "When is GraphQL a better fit than REST?",
+        "references": [
+          "https://graphql.org/learn/",
+          "https://docs.spring.io/spring-graphql/reference/"
+        ]
+      },
+      "mistake": {
+        "text": "No limit on query depth. A client — or an attacker — can nest relationships many levels deep and make one request cost thousands of queries. Limit depth and complexity.",
+        "code": "# WRONG: allowed with no limits\nquery { user(id: 1) { friends { friends { friends { friends { orders { items { product { name } } } } } } } } }\n\n// RIGHT: reject queries deeper than a limit (graphql-java instrumentation)\n@Bean\nInstrumentation maxDepth() { return new MaxQueryDepthInstrumentation(10); }"
+      }
     },
     {
+      "id": "grpc-and-streaming",
       "subtitle": "gRPC and Streaming",
-      "formerSubtitle": "gRPC e Streaming",
       "description": "Binary, typed contracts for fast service-to-service calls.",
       "category": "conceitos",
-      "examples": [
-        {
-          "title": "Explanation",
-          "explanation": "**Problem:** internal services exchange millions of JSON messages per minute; serialization and HTTP/1.1 overhead become a real cost.\n\n**Concept:** gRPC uses Protocol Buffers — binary, compact and strongly typed — over HTTP/2, with multiplexing and four call types: unary, server streaming, client streaming and bidirectional streaming. The `.proto` contract generates clients and servers in many languages.\n\n**How it works:** use it for high-volume communication between internal services; for browsers and public APIs, REST and JSON remain more accessible.",
-          "code": "// order.proto\nsyntax = \"proto3\";\n\nservice OrderService {\n  rpc Find (FindOrderRequest) returns (Order);\n  rpc FollowStatus (FindOrderRequest) returns (stream StatusUpdate);   // server streaming\n}\n\nmessage FindOrderRequest { int64 id = 1; }\nmessage Order { int64 id = 1; string status = 2; int64 total_cents = 3; }   // money: never double\nmessage StatusUpdate { string status = 1; }",
-          "interview_question": "When would you prefer gRPC to REST?",
-          "references": [
-            "https://grpc.io/docs/what-is-grpc/introduction/",
-            "https://protobuf.dev/programming-guides/proto3/"
-          ]
-        },
-        {
-          "title": "Common mistake",
-          "explanation": "Changing or reusing field numbers. The number, not the name, identifies a field on the wire, so old clients read the new field as the old one. Never renumber; mark removed numbers as `reserved`.",
-          "code": "// WRONG: field 3 used to be total_cents; old clients now read \"discount\" as the total\nmessage Order { int64 id = 1; string status = 2; int64 discount_cents = 3; }\n\n// RIGHT\nmessage Order {\n  reserved 3;                     // never reuse\n  int64 id = 1;\n  string status = 2;\n  int64 total_cents = 4;\n  int64 discount_cents = 5;\n}"
-        }
-      ]
+      "explanation": {
+        "text": "**Problem:** internal services exchange millions of JSON messages per minute; serialization and HTTP/1.1 overhead become a real cost.\n\n**Concept:** gRPC uses Protocol Buffers — binary, compact and strongly typed — over HTTP/2, with multiplexing and four call types: unary, server streaming, client streaming and bidirectional streaming. The `.proto` contract generates clients and servers in many languages.\n\n**How it works:** use it for high-volume communication between internal services; for browsers and public APIs, REST and JSON remain more accessible.",
+        "code": "// order.proto\nsyntax = \"proto3\";\n\nservice OrderService {\n  rpc Find (FindOrderRequest) returns (Order);\n  rpc FollowStatus (FindOrderRequest) returns (stream StatusUpdate);   // server streaming\n}\n\nmessage FindOrderRequest { int64 id = 1; }\nmessage Order { int64 id = 1; string status = 2; int64 total_cents = 3; }   // money: never double\nmessage StatusUpdate { string status = 1; }",
+        "interviewQuestion": "When would you prefer gRPC to REST?",
+        "references": [
+          "https://grpc.io/docs/what-is-grpc/introduction/",
+          "https://protobuf.dev/programming-guides/proto3/"
+        ]
+      },
+      "mistake": {
+        "text": "Changing or reusing field numbers. The number, not the name, identifies a field on the wire, so old clients read the new field as the old one. Never renumber; mark removed numbers as `reserved`.",
+        "code": "// WRONG: field 3 used to be total_cents; old clients now read \"discount\" as the total\nmessage Order { int64 id = 1; string status = 2; int64 discount_cents = 3; }\n\n// RIGHT\nmessage Order {\n  reserved 3;                     // never reuse\n  int64 id = 1;\n  string status = 2;\n  int64 total_cents = 4;\n  int64 discount_cents = 5;\n}"
+      }
     },
     {
+      "id": "oauth2-oidc-and-scopes",
       "subtitle": "OAuth2, OIDC and Scopes",
-      "formerSubtitle": "OAuth2, OIDC e Escopos",
       "description": "Delegated access and identity.",
       "category": "conceitos",
-      "examples": [
-        {
-          "title": "Explanation",
-          "explanation": "**Problem:** a mobile app, a web app and partner systems must all call the API on behalf of users — without ever seeing their passwords.\n\n**Concept:** OAuth2 is an authorization framework: it issues access tokens that let a client access resources on behalf of a user, limited by scopes. OpenID Connect (OIDC) adds authentication on top, with the ID token and the userinfo endpoint, saying who the user is. For web and mobile apps use the Authorization Code flow with PKCE; between services, Client Credentials.\n\n**How it works:** short-lived access tokens with refresh tokens reduce the impact of a leak; scopes such as `orders:read` limit what each token can do.",
-          "code": "# Authorization Code + PKCE (summary)\n1. The app redirects: /authorize?response_type=code&client_id=app&scope=openid orders:read&code_challenge=...\n2. The user signs in at the provider; the app receives ?code=abc\n3. The app exchanges the code: POST /token (code + code_verifier)\n4. It receives: access_token (short-lived), refresh_token, id_token (OIDC)\n5. It calls the API: Authorization: Bearer <access_token>",
-          "interview_question": "What is the difference between OAuth2 and OIDC for an API?",
-          "references": [
-            "https://oauth.net/2/",
-            "https://openid.net/developers/how-connect-works/",
-            "https://oauth.net/2/pkce/"
-          ]
-        },
-        {
-          "title": "Common mistake",
-          "explanation": "Sending the ID token to the API. The ID token tells the client who logged in; it is not meant for the API, and its audience is the client, not the API. The API accepts access tokens.",
-          "code": "# WRONG\nAuthorization: Bearer <id_token>\n\n# RIGHT\nAuthorization: Bearer <access_token>      # audience = the API, with scopes"
-        }
-      ]
+      "explanation": {
+        "text": "**Problem:** a mobile app, a web app and partner systems must all call the API on behalf of users — without ever seeing their passwords.\n\n**Concept:** OAuth2 is an authorization framework: it issues access tokens that let a client access resources on behalf of a user, limited by scopes. OpenID Connect (OIDC) adds authentication on top, with the ID token and the userinfo endpoint, saying who the user is. For web and mobile apps use the Authorization Code flow with PKCE; between services, Client Credentials.\n\n**How it works:** short-lived access tokens with refresh tokens reduce the impact of a leak; scopes such as `orders:read` limit what each token can do.",
+        "code": "# Authorization Code + PKCE (summary)\n1. The app redirects: /authorize?response_type=code&client_id=app&scope=openid orders:read&code_challenge=...\n2. The user signs in at the provider; the app receives ?code=abc\n3. The app exchanges the code: POST /token (code + code_verifier)\n4. It receives: access_token (short-lived), refresh_token, id_token (OIDC)\n5. It calls the API: Authorization: Bearer <access_token>",
+        "interviewQuestion": "What is the difference between OAuth2 and OIDC for an API?",
+        "references": [
+          "https://oauth.net/2/",
+          "https://openid.net/developers/how-connect-works/",
+          "https://oauth.net/2/pkce/"
+        ]
+      },
+      "mistake": {
+        "text": "Sending the ID token to the API. The ID token tells the client who logged in; it is not meant for the API, and its audience is the client, not the API. The API accepts access tokens.",
+        "code": "# WRONG\nAuthorization: Bearer <id_token>\n\n# RIGHT\nAuthorization: Bearer <access_token>      # audience = the API, with scopes"
+      }
     },
     {
+      "id": "rate-limiting-and-abuse-protection",
       "subtitle": "Rate Limiting and Abuse Protection",
-      "formerSubtitle": "Rate Limiting e Proteção contra Abuso",
       "description": "Keeping the API available for everyone.",
       "category": "boas-praticas",
-      "examples": [
-        {
-          "title": "Explanation",
-          "explanation": "**Problem:** one client in a loop — or a bot — sends thousands of requests per second and the API slows down for everyone.\n\n**Concept:** rate limiting caps requests per client (API key, user or IP) in a time window, usually with a token bucket. Over the limit, answer 429 Too Many Requests with `Retry-After`. Apply it in the API gateway or with a library such as Bucket4j, together with payload size limits, mandatory pagination and timeouts.\n\n**How it works:** limit by the most specific identity you have: API key or user before IP.",
-          "code": "HTTP/1.1 429 Too Many Requests\nRetry-After: 30\nRateLimit-Limit: 100\nRateLimit-Remaining: 0\nRateLimit-Reset: 30\n\n# Spring Cloud Gateway: limit per user with Redis\nspring:\n  cloud:\n    gateway:\n      routes:\n        - id: api\n          uri: http://api-orders:8080\n          predicates: [\"Path=/api/**\"]\n          filters:\n            - name: RequestRateLimiter\n              args:\n                redis-rate-limiter.replenishRate: 10\n                redis-rate-limiter.burstCapacity: 20\n                key-resolver: \"#{@userKeyResolver}\"   # a KeyResolver bean that extracts the user",
-          "interview_question": "How do you protect a public API from abuse and traffic spikes?",
-          "references": [
-            "https://docs.spring.io/spring-cloud-gateway/reference/spring-cloud-gateway-server-webflux/gatewayfilter-factories/requestratelimiter-factory.html",
-            "https://bucket4j.com/"
-          ]
-        },
-        {
-          "title": "Common mistake",
-          "explanation": "Limiting by IP behind a load balancer or proxy. Every request then comes from the proxy's address, so all clients share one limit — or, if you trust `X-Forwarded-For` blindly, anyone can fake a new IP per request. Use the real client identity, and trust forwarded headers only from your own proxies.",
-          "code": "# WRONG: the key is the remote address — behind the load balancer, it is always 10.0.0.5\nkey = request.getRemoteAddr()\n\n# RIGHT: API key or authenticated user; IP only from trusted forwarded headers\nkey = apiKey != null ? apiKey : userId"
-        }
-      ]
+      "explanation": {
+        "text": "**Problem:** one client in a loop — or a bot — sends thousands of requests per second and the API slows down for everyone.\n\n**Concept:** rate limiting caps requests per client (API key, user or IP) in a time window, usually with a token bucket. Over the limit, answer 429 Too Many Requests with `Retry-After`. Apply it in the API gateway or with a library such as Bucket4j, together with payload size limits, mandatory pagination and timeouts.\n\n**How it works:** limit by the most specific identity you have: API key or user before IP.",
+        "code": "HTTP/1.1 429 Too Many Requests\nRetry-After: 30\nRateLimit-Limit: 100\nRateLimit-Remaining: 0\nRateLimit-Reset: 30\n\n# Spring Cloud Gateway: limit per user with Redis\nspring:\n  cloud:\n    gateway:\n      routes:\n        - id: api\n          uri: http://api-orders:8080\n          predicates: [\"Path=/api/**\"]\n          filters:\n            - name: RequestRateLimiter\n              args:\n                redis-rate-limiter.replenishRate: 10\n                redis-rate-limiter.burstCapacity: 20\n                key-resolver: \"#{@userKeyResolver}\"   # a KeyResolver bean that extracts the user",
+        "interviewQuestion": "How do you protect a public API from abuse and traffic spikes?",
+        "references": [
+          "https://docs.spring.io/spring-cloud-gateway/reference/spring-cloud-gateway-server-webflux/gatewayfilter-factories/requestratelimiter-factory.html",
+          "https://bucket4j.com/"
+        ]
+      },
+      "mistake": {
+        "text": "Limiting by IP behind a load balancer or proxy. Every request then comes from the proxy's address, so all clients share one limit — or, if you trust `X-Forwarded-For` blindly, anyone can fake a new IP per request. Use the real client identity, and trust forwarded headers only from your own proxies.",
+        "code": "# WRONG: the key is the remote address — behind the load balancer, it is always 10.0.0.5\nkey = request.getRemoteAddr()\n\n# RIGHT: API key or authenticated user; IP only from trusted forwarded headers\nkey = apiKey != null ? apiKey : userId"
+      }
     },
     {
+      "id": "api-contracts-with-openapi",
       "subtitle": "API Contracts with OpenAPI",
-      "formerSubtitle": "Contrato com OpenAPI",
       "description": "Living documentation and generated clients.",
       "category": "ferramentas",
-      "examples": [
-        {
-          "title": "Explanation",
-          "explanation": "**Problem:** the frontend and the backend teams wait for each other, and a field renamed in the code quietly breaks the contract.\n\n**Concept:** with code-first, springdoc-openapi generates the specification from controllers and annotations — quick to start. With contract-first, the OpenAPI file is written and reviewed first, and openapi-generator generates interfaces and clients, so frontend and backend can work in parallel.\n\n**How it works:** either way, keep the specification in the repository and check in CI that changes are backward compatible.",
-          "code": "<!-- pom.xml (code-first) -->\n<dependency>\n  <groupId>org.springdoc</groupId>\n  <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>\n  <version>2.6.0</version>   <!-- springdoc 2.x for Spring Boot 3 -->\n</dependency>\n<!-- Swagger UI at /swagger-ui.html and the spec at /v3/api-docs -->\n\n# contract-first: generate Spring interfaces from the spec\nopenapi-generator-cli generate -i api.yaml -g spring -o generated/",
-          "interview_question": "What is the difference between code-first and contract-first with OpenAPI?",
-          "references": [
-            "https://springdoc.org/",
-            "https://openapi-generator.tech/"
-          ]
-        },
-        {
-          "title": "Common mistake",
-          "explanation": "No breaking-change check. With code-first, renaming a field in a DTO changes the published contract silently, and clients find out in production. Compare the new spec with the released one in CI.",
-          "code": "# WRONG: the spec changes with every refactor, nobody notices\n\n# RIGHT: fail the pipeline on breaking changes\noasdiff breaking released/api.yaml target/api.yaml --fail-on ERR"
-        }
-      ]
+      "explanation": {
+        "text": "**Problem:** the frontend and the backend teams wait for each other, and a field renamed in the code quietly breaks the contract.\n\n**Concept:** with code-first, springdoc-openapi generates the specification from controllers and annotations — quick to start. With contract-first, the OpenAPI file is written and reviewed first, and openapi-generator generates interfaces and clients, so frontend and backend can work in parallel.\n\n**How it works:** either way, keep the specification in the repository and check in CI that changes are backward compatible.",
+        "code": "<!-- pom.xml (code-first) -->\n<dependency>\n  <groupId>org.springdoc</groupId>\n  <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>\n  <version>2.6.0</version>   <!-- springdoc 2.x for Spring Boot 3 -->\n</dependency>\n<!-- Swagger UI at /swagger-ui.html and the spec at /v3/api-docs -->\n\n# contract-first: generate Spring interfaces from the spec\nopenapi-generator-cli generate -i api.yaml -g spring -o generated/",
+        "interviewQuestion": "What is the difference between code-first and contract-first with OpenAPI?",
+        "references": [
+          "https://springdoc.org/",
+          "https://openapi-generator.tech/"
+        ]
+      },
+      "mistake": {
+        "text": "No breaking-change check. With code-first, renaming a field in a DTO changes the published contract silently, and clients find out in production. Compare the new spec with the released one in CI.",
+        "code": "# WRONG: the spec changes with every refactor, nobody notices\n\n# RIGHT: fail the pipeline on breaking changes\noasdiff breaking released/api.yaml target/api.yaml --fail-on ERR"
+      }
     }
   ],
   "version": "HTTP/1.1, OpenAPI 3.1"

@@ -30,15 +30,11 @@ export class HomePage {
       forkJoin(
         TOPIC_FILES.map((entry) =>
           this.http.get<StudyContent>(`data/${entry.file}`).pipe(
-            map((content) => {
-              this.progress.migrate(entry.topic.slug, entry.level, content.subsections);
-              return content;
-            }),
             map((content) => ({
               ...entry,
-              keys: content.subsections.map((s) => sectionKey(entry.topic.slug, entry.level, s.subtitle)),
-              snippets: content.subsections.flatMap((s) => s.examples).filter((e) => e.code).length,
-              questions: content.subsections.flatMap((s) => s.examples).filter((e) => e.interview_question).length,
+              keys: content.subsections.map((s) => sectionKey(entry.topic.slug, s.id)),
+              snippets: content.subsections.reduce((n, s) => n + (s.explanation.code ? 1 : 0) + (s.mistake ? 1 : 0), 0),
+              questions: content.subsections.filter((s) => s.explanation.interviewQuestion).length,
             })),
           ),
         ),

@@ -12,95 +12,79 @@
   ],
   "subsections": [
     {
+      "id": "advanced-conflict-resolution",
       "subtitle": "Advanced Conflict Resolution",
-      "formerSubtitle": "Resolução de Conflitos Avançada",
       "description": "Tools for complex and repeated conflicts.",
       "category": "boas-praticas",
-      "examples": [
-        {
-          "title": "Explanation",
-          "explanation": "**Problem:** a long-running branch is rebased every day, and the same conflict has to be resolved again each time.\n\n**Concept:** conflicts shrink when you integrate often, keep commits small and update your branch with main regularly. The `zdiff3` conflict style also shows the common ancestor, so it is clear what each side changed. `git rerere` remembers how you resolved a conflict and reapplies it when the same conflict comes back. During a rebase, `--ours` and `--theirs` are swapped: \"ours\" is the branch you are rebasing onto, usually main.\n\n**How it works:** after resolving, run the tests: a merge without textual conflicts can still break the logic.",
-          "code": "git config --global merge.conflictstyle zdiff3\ngit config --global rerere.enabled true\n\ngit merge origin/main\ngit checkout --ours   path/file    # in a merge: keep your version (in a rebase, the opposite)\ngit checkout --theirs path/file    # in a merge: keep the incoming version\ngit add path/file && git commit",
-          "interview_question": "Which practices reduce and simplify merge conflicts?",
-          "references": [
-            "https://git-scm.com/docs/git-rerere",
-            "https://git-scm.com/docs/git-merge#_how_conflicts_are_presented"
-          ]
-        },
-        {
-          "title": "Common mistake",
-          "explanation": "Taking one side for every file to \"finish quickly\". `git checkout --theirs .` throws away all of your changes in conflicting files, not only the conflicting lines. Resolve file by file.",
-          "code": "# WRONG: discards your side of every conflicting file\ngit checkout --theirs .\ngit add . && git commit\n\n# RIGHT: look at each conflict\ngit status                        # list the conflicting files\ngit mergetool                     # or edit them one by one"
-        }
-      ]
+      "explanation": {
+        "text": "**Problem:** a long-running branch is rebased every day, and the same conflict has to be resolved again each time.\n\n**Concept:** conflicts shrink when you integrate often, keep commits small and update your branch with main regularly. The `zdiff3` conflict style also shows the common ancestor, so it is clear what each side changed. `git rerere` remembers how you resolved a conflict and reapplies it when the same conflict comes back. During a rebase, `--ours` and `--theirs` are swapped: \"ours\" is the branch you are rebasing onto, usually main.\n\n**How it works:** after resolving, run the tests: a merge without textual conflicts can still break the logic.",
+        "code": "git config --global merge.conflictstyle zdiff3\ngit config --global rerere.enabled true\n\ngit merge origin/main\ngit checkout --ours   path/file    # in a merge: keep your version (in a rebase, the opposite)\ngit checkout --theirs path/file    # in a merge: keep the incoming version\ngit add path/file && git commit",
+        "interviewQuestion": "Which practices reduce and simplify merge conflicts?",
+        "references": [
+          "https://git-scm.com/docs/git-rerere",
+          "https://git-scm.com/docs/git-merge#_how_conflicts_are_presented"
+        ]
+      },
+      "mistake": {
+        "text": "Taking one side for every file to \"finish quickly\". `git checkout --theirs .` throws away all of your changes in conflicting files, not only the conflicting lines. Resolve file by file.",
+        "code": "# WRONG: discards your side of every conflicting file\ngit checkout --theirs .\ngit add . && git commit\n\n# RIGHT: look at each conflict\ngit status                        # list the conflicting files\ngit mergetool                     # or edit them one by one"
+      }
     },
     {
+      "id": "hooks-and-local-automation",
       "subtitle": "Hooks and Local Automation",
-      "formerSubtitle": "Hooks e Automação Local",
       "description": "Checks before commit and push.",
       "category": "ferramentas",
-      "examples": [
-        {
-          "title": "Explanation",
-          "explanation": "**Problem:** commits with broken formatting and messages outside the convention keep reaching the pull request, and CI fails on trivial things.\n\n**Concept:** hooks are scripts that Git runs on events: `pre-commit` (format and lint), `commit-msg` (validate the message format), `pre-push` (quick tests). They live in `.git/hooks` and are not versioned; to share them with the team, point `core.hooksPath` to a folder in the repository.\n\n**How it works:** hooks are a convenience for developers; CI still runs the real checks, because a hook can always be skipped.",
-          "code": "# .githooks/commit-msg\n#!/bin/sh\nif ! grep -qE '^(feat|fix|docs|refactor|test|chore|ci)(\\(.+\\))?!?: .+' \"$1\"; then\n  echo \"Commit message does not follow Conventional Commits\"\n  exit 1\nfi\n\ngit config core.hooksPath .githooks\nchmod +x .githooks/commit-msg",
-          "interview_question": "What are Git hooks used for?",
-          "references": [
-            "https://git-scm.com/docs/githooks"
-          ]
-        },
-        {
-          "title": "Common mistake",
-          "explanation": "A slow `pre-commit` that runs the whole test suite. Every commit takes minutes, so people start using `--no-verify` and the hook protects nothing. Keep hooks to a few seconds; leave the full suite to CI.",
-          "code": "# WRONG: pre-commit\n./mvnw verify          # 6 minutes per commit -> everyone runs git commit --no-verify\n\n# RIGHT: pre-commit only formats and lints changed files; CI runs mvn verify"
-        }
-      ]
+      "explanation": {
+        "text": "**Problem:** commits with broken formatting and messages outside the convention keep reaching the pull request, and CI fails on trivial things.\n\n**Concept:** hooks are scripts that Git runs on events: `pre-commit` (format and lint), `commit-msg` (validate the message format), `pre-push` (quick tests). They live in `.git/hooks` and are not versioned; to share them with the team, point `core.hooksPath` to a folder in the repository.\n\n**How it works:** hooks are a convenience for developers; CI still runs the real checks, because a hook can always be skipped.",
+        "code": "# .githooks/commit-msg\n#!/bin/sh\nif ! grep -qE '^(feat|fix|docs|refactor|test|chore|ci)(\\(.+\\))?!?: .+' \"$1\"; then\n  echo \"Commit message does not follow Conventional Commits\"\n  exit 1\nfi\n\ngit config core.hooksPath .githooks\nchmod +x .githooks/commit-msg",
+        "interviewQuestion": "What are Git hooks used for?",
+        "references": [
+          "https://git-scm.com/docs/githooks"
+        ]
+      },
+      "mistake": {
+        "text": "A slow `pre-commit` that runs the whole test suite. Every commit takes minutes, so people start using `--no-verify` and the hook protects nothing. Keep hooks to a few seconds; leave the full suite to CI.",
+        "code": "# WRONG: pre-commit\n./mvnw verify          # 6 minutes per commit -> everyone runs git commit --no-verify\n\n# RIGHT: pre-commit only formats and lints changed files; CI runs mvn verify"
+      }
     },
     {
+      "id": "branch-protection-and-the-pr-flow",
       "subtitle": "Branch Protection and the PR Flow",
-      "formerSubtitle": "Proteção de Branches e Fluxo de PR",
       "description": "Guaranteeing quality before the merge.",
       "category": "boas-praticas",
-      "examples": [
-        {
-          "title": "Explanation",
-          "explanation": "**Problem:** someone pushes straight to main, or merges with CI red, and production breaks.\n\n**Concept:** protection rules on main: no direct pushes and no force pushes; pull requests with at least one approval; required CI status checks (build and tests); the branch up to date before merging. A `CODEOWNERS` file names required reviewers per area of the code. Squash merging keeps one commit per PR on main, which makes reverts easy.\n\n**How it works:** apply the rules to administrators too, so nobody bypasses them under pressure.",
-          "code": "# .github/CODEOWNERS (later lines take precedence)\n*                                   @platform-team\n/src/main/java/com/shop/payment/    @payments-team\n/infra/                             @platform-team\n*.sql                               @dba-team",
-          "interview_question": "How do you protect the main branch in a team repository?",
-          "references": [
-            "https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches",
-            "https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners"
-          ]
-        },
-        {
-          "title": "Common mistake",
-          "explanation": "A catch-all rule at the end of `CODEOWNERS`. The last matching pattern wins, so `*` at the bottom overrides every specific rule above it, and the payments team is never asked to review payment code. Put the general rule first.",
-          "code": "# WRONG: \"*\" is last, so it wins for every file\n/src/main/java/com/shop/payment/    @payments-team\n*                                   @platform-team\n\n# RIGHT: general first, specific after\n*                                   @platform-team\n/src/main/java/com/shop/payment/    @payments-team"
-        }
-      ]
+      "explanation": {
+        "text": "**Problem:** someone pushes straight to main, or merges with CI red, and production breaks.\n\n**Concept:** protection rules on main: no direct pushes and no force pushes; pull requests with at least one approval; required CI status checks (build and tests); the branch up to date before merging. A `CODEOWNERS` file names required reviewers per area of the code. Squash merging keeps one commit per PR on main, which makes reverts easy.\n\n**How it works:** apply the rules to administrators too, so nobody bypasses them under pressure.",
+        "code": "# .github/CODEOWNERS (later lines take precedence)\n*                                   @platform-team\n/src/main/java/com/shop/payment/    @payments-team\n/infra/                             @platform-team\n*.sql                               @dba-team",
+        "interviewQuestion": "How do you protect the main branch in a team repository?",
+        "references": [
+          "https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches",
+          "https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners"
+        ]
+      },
+      "mistake": {
+        "text": "A catch-all rule at the end of `CODEOWNERS`. The last matching pattern wins, so `*` at the bottom overrides every specific rule above it, and the payments team is never asked to review payment code. Put the general rule first.",
+        "code": "# WRONG: \"*\" is last, so it wins for every file\n/src/main/java/com/shop/payment/    @payments-team\n*                                   @platform-team\n\n# RIGHT: general first, specific after\n*                                   @platform-team\n/src/main/java/com/shop/payment/    @payments-team"
+      }
     },
     {
+      "id": "signing-commits",
       "subtitle": "Signing Commits",
-      "formerSubtitle": "Assinatura de Commits",
       "description": "Proving who wrote a commit.",
       "category": "boas-praticas",
-      "examples": [
-        {
-          "title": "Explanation",
-          "explanation": "**Problem:** anyone can set `user.name` and `user.email` to someone else's and commit as them.\n\n**Concept:** a cryptographic signature (GPG or SSH) proves the commit was made by the owner of the key. GitHub shows a \"Verified\" badge and can require signed commits on protected branches — a supply-chain defense.\n\n**How it works:** with SSH signing, the same kind of key you already use for push can sign commits.",
-          "code": "git config --global gpg.format ssh\ngit config --global user.signingkey ~/.ssh/id_ed25519.pub\ngit config --global commit.gpgsign true\n\ngit log --show-signature -1",
-          "interview_question": "Why sign commits?",
-          "references": [
-            "https://docs.github.com/en/authentication/managing-commit-signature-verification/about-commit-signature-verification",
-            "https://git-scm.com/docs/git-config#Documentation/git-config.txt-gpgformat"
-          ]
-        },
-        {
-          "title": "Common mistake",
-          "explanation": "Adding the SSH key to GitHub only as an authentication key. Push works, but commits show \"Unverified\", because GitHub only trusts keys added as signing keys. Add the same public key again with the type \"Signing key\".",
-          "code": "# Commits show \"Unverified\" on GitHub\n\n# RIGHT: GitHub → Settings → SSH and GPG keys → New SSH key\n#        Key type: Signing Key   (in addition to the Authentication Key)\ngh ssh-key add ~/.ssh/id_ed25519.pub --type signing"
-        }
-      ]
+      "explanation": {
+        "text": "**Problem:** anyone can set `user.name` and `user.email` to someone else's and commit as them.\n\n**Concept:** a cryptographic signature (GPG or SSH) proves the commit was made by the owner of the key. GitHub shows a \"Verified\" badge and can require signed commits on protected branches — a supply-chain defense.\n\n**How it works:** with SSH signing, the same kind of key you already use for push can sign commits.",
+        "code": "git config --global gpg.format ssh\ngit config --global user.signingkey ~/.ssh/id_ed25519.pub\ngit config --global commit.gpgsign true\n\ngit log --show-signature -1",
+        "interviewQuestion": "Why sign commits?",
+        "references": [
+          "https://docs.github.com/en/authentication/managing-commit-signature-verification/about-commit-signature-verification",
+          "https://git-scm.com/docs/git-config#Documentation/git-config.txt-gpgformat"
+        ]
+      },
+      "mistake": {
+        "text": "Adding the SSH key to GitHub only as an authentication key. Push works, but commits show \"Unverified\", because GitHub only trusts keys added as signing keys. Add the same public key again with the type \"Signing key\".",
+        "code": "# Commits show \"Unverified\" on GitHub\n\n# RIGHT: GitHub → Settings → SSH and GPG keys → New SSH key\n#        Key type: Signing Key   (in addition to the Authentication Key)\ngh ssh-key add ~/.ssh/id_ed25519.pub --type signing"
+      }
     }
   ]
 }
