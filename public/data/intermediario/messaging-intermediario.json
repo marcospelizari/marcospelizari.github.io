@@ -146,5 +146,221 @@
         "code": "// WRONG: two identical messages — duplicate or two real orders?\n{\"orderId\": 42, \"total\": 99.90}\n\n// RIGHT\n{\"eventId\": \"7f3c2a10-...\", \"occurredAt\": \"2024-05-10T14:32:01Z\", \"orderId\": 42, \"total\": 99.90}"
       }
     }
+  ],
+  "traps": [
+    {
+      "id": "sync-over-messaging",
+      "section": "why-messaging"
+    },
+    {
+      "id": "shared-queue",
+      "section": "queues-vs-topics"
+    },
+    {
+      "id": "too-few-partitions",
+      "section": "kafka-basics-topics-partitions-and-offsets"
+    },
+    {
+      "id": "shared-group-id",
+      "section": "consumer-groups"
+    },
+    {
+      "id": "poison-pill",
+      "section": "producing-and-consuming-with-spring-kafka"
+    },
+    {
+      "id": "requeue-forever",
+      "section": "rabbitmq-basics"
+    },
+    {
+      "id": "message-without-id",
+      "section": "designing-messages"
+    }
+  ],
+  "drills": [
+    {
+      "id": "checkout-messaging",
+      "code": "public record OrderPlaced(Long orderId, String customerEmail, BigDecimal total) { }\n\n@Service\npublic class PricingClient {\n\n    private final ReplyingKafkaTemplate<String, PriceRequest, PriceReply> template;\n\n    public PricingClient(ReplyingKafkaTemplate<String, PriceRequest, PriceReply> template) {\n        this.template = template;\n    }\n\n    public BigDecimal priceOf(Cart cart) throws Exception {\n        ProducerRecord<String, PriceRequest> request =\n                new ProducerRecord<>(\"price.requests\", cart.id(), new PriceRequest(cart.items()));\n        return template.sendAndReceive(request)\n                .get(5, TimeUnit.SECONDS)\n                .value()\n                .total();\n    }\n}\n\n// email-service\n@Component\npublic class OrderEmailListener {\n\n    private final EmailSender email;\n\n    public OrderEmailListener(EmailSender email) {\n        this.email = email;\n    }\n\n    @KafkaListener(topics = \"orders\", groupId = \"orders-consumer\")\n    public void on(OrderPlaced event) {\n        email.orderConfirmed(event.customerEmail(), event.orderId());\n    }\n}\n\n// invoice-service\n@Component\npublic class OrderInvoiceListener {\n\n    private final InvoiceService invoices;\n\n    public OrderInvoiceListener(InvoiceService invoices) {\n        this.invoices = invoices;\n    }\n\n    @KafkaListener(topics = \"orders\", groupId = \"orders-consumer\")\n    public void on(OrderPlaced event) {\n        invoices.create(event.orderId(), event.total());\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            1
+          ],
+          "trap": "message-without-id",
+          "answer": "The event has no id. Delivery is at least once, so the same `OrderPlaced` can arrive twice, and the invoice service cannot tell a redelivery from a second real order: it creates two invoices. Add an `eventId` (and `occurredAt`) and let consumers skip ids they have already processed."
+        },
+        {
+          "lines": [
+            15,
+            16
+          ],
+          "trap": "sync-over-messaging",
+          "answer": "Checkout waits for the price, so this is a request and response wearing a message costume: a reply topic, correlation ids and a 5-second timeout for what should be an HTTP call (with its own timeout). Use messaging for \"something happened\", not for answers the user is waiting on."
+        },
+        {
+          "lines": [
+            32,
+            48
+          ],
+          "trap": "shared-group-id",
+          "answer": "Two different services in the same consumer group: Kafka splits the partitions between them, so each order is either emailed or invoiced, never both. Give each service its own `groupId` (`email-service`, `invoice-service`)."
+        }
+      ]
+    },
+    {
+      "id": "service-configs",
+      "code": "# email-service: application.yml\nspring:\n  kafka:\n    bootstrap-servers: kafka:9092\n    consumer:\n      group-id: orders-consumer\n      auto-offset-reset: earliest\n      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer\n      value-deserializer: org.springframework.kafka.support.serializer.JsonDeserializer\n      properties:\n        spring.json.trusted.packages: com.shop.events\n  rabbitmq:\n    host: rabbitmq\n    listener:\n      simple:\n        default-requeue-rejected: true\n---\n# invoice-service: application.yml\nspring:\n  kafka:\n    bootstrap-servers: kafka:9092\n    consumer:\n      group-id: orders-consumer\n      auto-offset-reset: earliest\n      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer\n      value-deserializer: org.springframework.kafka.support.serializer.ErrorHandlingDeserializer\n      properties:\n        spring.deserializer.value.delegate.class: org.springframework.kafka.support.serializer.JsonDeserializer\n        spring.json.trusted.packages: com.shop.events",
+      "findings": [
+        {
+          "lines": [
+            6,
+            23
+          ],
+          "trap": "shared-group-id",
+          "answer": "Both services use `orders-consumer`, so Kafka treats them as one group and shares the partitions between them: each service sees only part of the orders. One group per service."
+        },
+        {
+          "lines": [
+            9
+          ],
+          "trap": "poison-pill",
+          "answer": "The email service uses a plain `JsonDeserializer`. One malformed record fails before the listener runs, the consumer retries it forever and the partition stops. Wrap it in `ErrorHandlingDeserializer`, as the invoice service does, so the failure reaches the error handler and can go to a dead-letter topic."
+        },
+        {
+          "lines": [
+            16
+          ],
+          "trap": "requeue-forever",
+          "answer": "A rejected message goes back to the queue, so a message that always fails is redelivered in a tight loop, burning CPU and blocking the others. Set it to `false` and give the queue a dead-letter exchange."
+        }
+      ]
+    },
+    {
+      "id": "rabbit-listeners",
+      "code": "public record OrderPlaced(Long orderId, String customerEmail, BigDecimal total) { }\n\n@Configuration\npublic class RabbitConfig {\n\n    @Bean\n    public FanoutExchange ordersExchange() {\n        return new FanoutExchange(\"orders\");\n    }\n\n    @Bean\n    public Queue ordersQueue() {\n        return QueueBuilder.durable(\"orders\").build();\n    }\n\n    @Bean\n    public Binding ordersBinding(Queue ordersQueue, FanoutExchange ordersExchange) {\n        return BindingBuilder.bind(ordersQueue).to(ordersExchange);\n    }\n\n    @Bean\n    public SimpleRabbitListenerContainerFactory rabbitListenerContainerFactory(ConnectionFactory connectionFactory,\n                                                                               MessageConverter converter) {\n        SimpleRabbitListenerContainerFactory factory = new SimpleRabbitListenerContainerFactory();\n        factory.setConnectionFactory(connectionFactory);\n        factory.setMessageConverter(converter);\n        factory.setDefaultRequeueRejected(true);\n        return factory;\n    }\n}\n\n// email-service\n@Component\npublic class OrderEmailListener {\n\n    private final EmailSender email;\n\n    public OrderEmailListener(EmailSender email) {\n        this.email = email;\n    }\n\n    @RabbitListener(queues = \"orders\")\n    public void on(OrderPlaced event) {\n        email.orderConfirmed(event.customerEmail(), event.orderId());\n    }\n}\n\n// invoice-service\n@Component\npublic class OrderInvoiceListener {\n\n    private final InvoiceService invoices;\n\n    public OrderInvoiceListener(InvoiceService invoices) {\n        this.invoices = invoices;\n    }\n\n    @RabbitListener(queues = \"orders\")\n    public void on(OrderPlaced event) {\n        if (event.total() == null) {\n            throw new IllegalArgumentException(\"Order without total: \" + event.orderId());\n        }\n        invoices.create(event.orderId(), event.total());\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            1
+          ],
+          "trap": "message-without-id",
+          "answer": "No event id: a redelivered message looks exactly like a new order, so the consumers cannot deduplicate. Add an `eventId` and record the processed ones."
+        },
+        {
+          "lines": [
+            27
+          ],
+          "trap": "requeue-forever",
+          "answer": "An order without a total throws on every delivery, and with requeue on it goes straight back to the queue: it loops forever and holds up the messages behind it. Turn requeue off (or throw `AmqpRejectAndDontRequeueException`) and route failures to a dead-letter exchange."
+        },
+        {
+          "lines": [
+            42,
+            58
+          ],
+          "trap": "shared-queue",
+          "answer": "Two services read the same queue, so they compete: each order goes to the email service or the invoice service, not both. Declare one queue per service (`email.orders`, `invoice.orders`), each bound to the `orders` exchange."
+        }
+      ]
+    },
+    {
+      "id": "kafka-setup",
+      "code": "@Configuration\npublic class KafkaConfig {\n\n    @Bean\n    public NewTopic ordersTopic() {\n        return TopicBuilder.name(\"orders\").partitions(1).replicas(3).build();\n    }\n\n    @Bean\n    public ConsumerFactory<String, OrderPlaced> consumerFactory() {\n        Map<String, Object> config = Map.of(\n                ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, \"kafka:9092\",\n                ConsumerConfig.GROUP_ID_CONFIG, \"invoice-service\");\n        return new DefaultKafkaConsumerFactory<>(config, new StringDeserializer(),\n                new JsonDeserializer<>(OrderPlaced.class));\n    }\n\n    @Bean\n    public ConcurrentKafkaListenerContainerFactory<String, OrderPlaced> kafkaListenerContainerFactory(\n            ConsumerFactory<String, OrderPlaced> consumerFactory) {\n        ConcurrentKafkaListenerContainerFactory<String, OrderPlaced> factory = new ConcurrentKafkaListenerContainerFactory<>();\n        factory.setConsumerFactory(consumerFactory);\n        factory.setConcurrency(6);\n        return factory;\n    }\n}\n\n@RestController\npublic class StockController {\n\n    private final ReplyingKafkaTemplate<String, StockQuery, StockAnswer> stockQueries;\n\n    public StockController(ReplyingKafkaTemplate<String, StockQuery, StockAnswer> stockQueries) {\n        this.stockQueries = stockQueries;\n    }\n\n    @GetMapping(\"/products/{sku}/stock\")\n    public StockAnswer stock(@PathVariable String sku) throws Exception {\n        return stockQueries.sendAndReceive(new ProducerRecord<>(\"stock.queries\", sku, new StockQuery(sku)))\n                .get(3, TimeUnit.SECONDS)\n                .value();\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            6,
+            23
+          ],
+          "trap": "too-few-partitions",
+          "answer": "One partition can be read by only one consumer of a group, so 5 of the 6 listener threads sit idle. Adding partitions later remaps keys to partitions and breaks per-key ordering, and partitions can never be removed. Create the topic with room to grow (for example 12)."
+        },
+        {
+          "lines": [
+            15
+          ],
+          "trap": "poison-pill",
+          "answer": "A plain `JsonDeserializer`: one malformed record fails before the listener runs, is retried forever and blocks its partition. Wrap it in `ErrorHandlingDeserializer`."
+        },
+        {
+          "lines": [
+            39
+          ],
+          "trap": "sync-over-messaging",
+          "answer": "A product page waits for a reply message to show stock: request/response over Kafka needs reply topics, correlation and timeouts, and the user still waits. Call the stock service over HTTP with a timeout."
+        }
+      ]
+    },
+    {
+      "id": "payments-and-notifications",
+      "code": "@Configuration\npublic class MessagingConfig {\n\n    @Bean\n    public NewTopic paymentsTopic() {\n        return TopicBuilder.name(\"payments\").partitions(2).replicas(3).build();\n    }\n\n    @Bean\n    public SimpleRabbitListenerContainerFactory rabbitListenerContainerFactory(ConnectionFactory connectionFactory) {\n        SimpleRabbitListenerContainerFactory factory = new SimpleRabbitListenerContainerFactory();\n        factory.setConnectionFactory(connectionFactory);\n        factory.setDefaultRequeueRejected(true);\n        return factory;\n    }\n}\n\n// audit-service\n@Component\npublic class PaymentAuditListener {\n\n    private final AuditLog audit;\n\n    public PaymentAuditListener(AuditLog audit) {\n        this.audit = audit;\n    }\n\n    @KafkaListener(topics = \"payments\",\n                   groupId = \"payments\",\n                   concurrency = \"10\")\n    public void on(PaymentEvent event) {\n        audit.record(event);\n    }\n}\n\n// notification-service\n@Component\npublic class PaymentNotificationListener {\n\n    private final Notifier notifier;\n\n    public PaymentNotificationListener(Notifier notifier) {\n        this.notifier = notifier;\n    }\n\n    @KafkaListener(topics = \"payments\", groupId = \"payments\")\n    public void on(PaymentEvent event) {\n        notifier.paymentReceived(event.customerId(), event.amount());\n    }\n\n    @RabbitListener(queues = \"notifications\")\n    public void sendSms(Notification notification) {\n        notifier.sms(notification.phone(), notification.text());\n    }\n\n    @RabbitListener(queues = \"notifications\")\n    public void sendPush(Notification notification) {\n        notifier.push(notification.deviceId(), notification.text());\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            6,
+            30
+          ],
+          "trap": "too-few-partitions",
+          "answer": "Two partitions, but the audit listener runs 10 threads: only two can ever work. Adding partitions later remaps keys and breaks ordering, so size the topic for the parallelism you expect when you create it."
+        },
+        {
+          "lines": [
+            13
+          ],
+          "trap": "requeue-forever",
+          "answer": "Rejected messages are requeued by default here, so one message that always fails loops forever. Disable requeue and add a dead-letter exchange."
+        },
+        {
+          "lines": [
+            29,
+            46
+          ],
+          "trap": "shared-group-id",
+          "answer": "The audit and notification services share the group `payments`, so they split the partitions: some payments are audited, the others notified. One group per service."
+        },
+        {
+          "lines": [
+            51,
+            56
+          ],
+          "trap": "shared-queue",
+          "answer": "Two listeners on the same queue compete for messages: each notification is sent by SMS or by push, not both. If both channels must get every notification, use two queues bound to one exchange."
+        }
+      ]
+    },
+    {
+      "id": "stock-check",
+      "code": "public record StockReserved(String sku, int quantity, Long orderId) { }\n\n@Service\npublic class CartService {\n\n    private final RabbitTemplate rabbit;\n\n    public CartService(RabbitTemplate rabbit) {\n        this.rabbit = rabbit;\n    }\n\n    public int available(String sku) {\n        Integer stock = (Integer) rabbit.convertSendAndReceive(\"stock\", \"stock.check\", sku);\n        return stock == null ? 0 : stock;\n    }\n}\n\n// warehouse-service\n@Component\npublic class PickingListener {\n\n    private final PickingList picking;\n\n    public PickingListener(PickingList picking) {\n        this.picking = picking;\n    }\n\n    @RabbitListener(queues = \"stock.reserved\")\n    public void on(StockReserved event) {\n        picking.add(event.orderId(), event.sku(), event.quantity());\n    }\n}\n\n// reporting-service\n@Component\npublic class StockReportListener {\n\n    private final StockReport report;\n\n    public StockReportListener(StockReport report) {\n        this.report = report;\n    }\n\n    @RabbitListener(queues = \"stock.reserved\")\n    public void on(StockReserved event) {\n        report.reserved(event.sku(), event.quantity());\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            1
+          ],
+          "trap": "message-without-id",
+          "answer": "Without an event id, a redelivered reservation is added to the picking list twice and nobody can tell. Add an `eventId` and skip ids already processed."
+        },
+        {
+          "lines": [
+            13
+          ],
+          "trap": "sync-over-messaging",
+          "answer": "The cart waits for a reply message to show stock, and a timeout returns `null`, shown as \"0 available\": an outage looks like \"sold out\". The user needs the answer now, so call the stock service over HTTP with a timeout and handle failure explicitly."
+        },
+        {
+          "lines": [
+            28,
+            44
+          ],
+          "trap": "shared-queue",
+          "answer": "Warehouse and reporting compete for the same queue, so each reservation reaches only one of them. One queue per service, bound to the exchange."
+        }
+      ]
+    },
+    {
+      "id": "invoice-listener-control",
+      "code": "public record OrderPlaced(String eventId, Instant occurredAt, Long orderId, BigDecimal total) { }\n\n@Component\npublic class OrderInvoiceListener {\n\n    private final InvoiceService invoices;\n    private final ProcessedEvents processed;\n\n    public OrderInvoiceListener(InvoiceService invoices, ProcessedEvents processed) {\n        this.invoices = invoices;\n        this.processed = processed;\n    }\n\n    @KafkaListener(topics = \"orders\", groupId = \"invoice-service\")\n    @Transactional\n    public void on(OrderPlaced event) {\n        if (!processed.markIfNew(event.eventId())) {\n            return;\n        }\n        invoices.create(event.orderId(), event.total());\n    }\n}\n\n@Configuration\npublic class InvoiceKafkaConfig {\n\n    @Bean\n    public DefaultErrorHandler errorHandler(KafkaTemplate<Object, Object> template) {\n        DefaultErrorHandler handler = new DefaultErrorHandler(\n                new DeadLetterPublishingRecoverer(template), new FixedBackOff(1_000L, 3));\n        handler.addNotRetryableExceptions(ValidationException.class, DeserializationException.class);\n        return handler;\n    }\n}",
+      "findings": [],
+      "note": "This is a control. The event carries an id, the service has its own consumer group, the processed id is recorded in the same database transaction as the invoice (so a redelivery is skipped), transient errors get three quick retries, and invalid or unreadable records go straight to the dead-letter topic."
+    }
   ]
 }

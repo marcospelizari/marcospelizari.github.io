@@ -24,11 +24,11 @@ Each topic is maintained independently, making it easier to:
 
 - **Dashboard home page** with real totals (modules, sections, code snippets, interview questions) and study progress per topic.
 - **Three levels per topic**: Essentials (intern), Intermediate (junior) and Advanced (mid-level). Each section is a short lesson — problem, concept, how it works — followed by a common-mistake card and an interview question, with a one-line summary per topic for daily review.
-- **Drills and spaced review**: a drill is unlabeled code with several hidden problems, like an interview code-analysis task. You click the lines you suspect (optional, up to 6 in every drill), then **Show answer** reveals each finding (found or missed), its explanation and a link to the section that teaches it; then you rate yourself Forgot / Hard / Easy. Drills move through five boxes (1, 3, 7, 14 and 30 days); the top box counts as known. **I remember this one** retires a drill whose code you know by heart. Each topic level links to its drills (`#/<topic>/<level>/drill`), and the **Review** page (`#/review`) runs due drills from every topic, then up to 5 new ones. The record is saved in the browser's `localStorage`, so it is per browser and not synced between devices. Drills exist for Java Fundamentals (all three levels) so far.
+- **Drills and spaced review**: a drill is unlabeled code with several hidden problems, like an interview code-analysis task. You click the lines you suspect (optional, up to 6 in every drill), then **Show answer** reveals each finding (found or missed), its explanation and a link to the section that teaches it; then you rate yourself Forgot / Hard / Easy. Drills move through five boxes (1, 3, 7, 14 and 30 days); the top box counts as known. **I remember this one** retires a drill whose code you know by heart. Each topic level links to its drills (`#/<topic>/<level>/drill`), and the **Review** page (`#/review`) runs due drills from every topic, then up to 5 new ones. The record is saved in the browser's `localStorage`, so it is per browser and not synced between devices. Every topic has drills at every level it covers (314 in all), written in the language the topic uses: Java, SQL, YAML (GitHub Actions, Kubernetes, Spring configuration, Prometheus rules), shell, Dockerfiles, POMs and stack traces.
 - **Review checklist** (`#/checklist`): the order in which to read any code under review (equality, null, errors, mutability, collections, numbers, concurrency, memory, design), with links to the sections that teach each point.
 - **Section filters** (Concepts, Practice, Best Practices, Tools) and an in-page **search** that ignores case and accents.
 - **Light/dark theme**, following the system preference on the first visit and remembered afterwards.
-- **Responsive layout**: fixed sidebar on desktop, hamburger menu on mobile.
+- **Responsive layout**: fixed sidebar on desktop, hamburger menu on mobile. Each sidebar group (Backend, DevOps & Infra, Architecture, Quality) collapses with a click; the choice is kept in `localStorage`, and opening a topic reopens its group.
 - **Syntax highlighting** (Java, YAML, Bash, SQL, Dockerfile, XML, JSON) with a copy button.
 
 ## 🗂️ Project Structure
@@ -179,6 +179,7 @@ The topic then appears automatically in the sidebar, on the home page and in the
         "text": "**Problem:** ...\n\n**Concept:** ...\n\n**How it works:** ...",
         "code": "git init",
         "interviewQuestion": "An interview question about this section?",
+        "interviewAnswer": "A short answer you could say out loud.",
         "references": ["https://git-scm.com/doc"]
       },
       "mistake": {
@@ -203,7 +204,7 @@ The topic then appears automatically in the sidebar, on the home page and in the
 }
 ```
 
-- `version`, `resumo`, `mistake`, and inside `explanation` the `code`, `interviewQuestion` and `references` fields are optional. A `mistake` always has `code`.
+- `version`, `resumo`, `mistake`, and inside `explanation` the `code`, `interviewQuestion`, `interviewAnswer` and `references` fields are optional. A `mistake` always has `code`; an `interviewAnswer` needs an `interviewQuestion`, and the page shows it folded under **How to answer**.
 - `id` is the Section id: short kebab-case English, unique within the topic across all levels, and never changed after creation. Traps refer to sections by `id`, so renaming a section or moving it to another level keeps every link. Terms are defined in `CONTEXT.md`.
 - `traps` and `drills` are optional. A trap points at the Section id that teaches it (any level of the topic). Drill ids are kebab-case, unique within the topic across levels and never changed: the study record is keyed by them. `lines` are 1-based lines of `code`. A drill with no findings is a control; a drill has at most 6 findings, which is also how many lines a learner may mark in any drill. Each trap must appear in at least 3 drills, so no single example becomes the cue. Drill code must not contain hints such as `// WRONG` or comments next to the bug.
 - `category` drives the filters. Allowed values: `conceitos`, `pratica`, `boas-praticas`, `ferramentas`.

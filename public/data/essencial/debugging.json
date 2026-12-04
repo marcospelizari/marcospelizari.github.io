@@ -18,9 +18,10 @@
       "description": "Where the error happened, and why.",
       "category": "pratica",
       "explanation": {
-        "text": "**Problem:** a wall of red text appears, and the first instinct is to copy the first line into a search engine.\n\n**Concept:** a stack trace lists the exception, its message, and the chain of method calls that led to it, most recent first. Each line is `at package.Class.method(File.java:line)`. Look for the first line that belongs to your own code — that is usually where to start. Wrapped exceptions appear as `Caused by:` blocks; the last `Caused by` is the root cause. `... 42 more` means the remaining frames are the same as in the block above.\n\n**How it works:** read three things: the exception type, the message, and your topmost frame.",
-        "code": "org.springframework.dao.DataIntegrityViolationException: could not execute statement\n    at org.springframework.orm.jpa.vendor.HibernateJpaDialect.convertHibernateAccessException(...)\n    ...\n    at com.shop.orders.OrderService.create(OrderService.java:48)        <- your code\n    at com.shop.orders.OrderController.create(OrderController.java:31)\n    ...\nCaused by: org.hibernate.exception.ConstraintViolationException: could not execute statement\n    ...\nCaused by: org.postgresql.util.PSQLException: ERROR: null value in column \"customer_id\"\n           of relation \"orders\" violates not-null constraint                         <- root cause\n    ... 87 more",
+        "text": "**Problem:** the application fails and prints sixty lines of red text. The first instinct is to panic, or to paste the first line into a search engine, which is usually the least useful line.\n\n**Concept:** a **stack trace** is the error's travel diary. It tells you **what** went wrong and **the path of method calls** that led there.\n\nThe **first line** gives the exception **type** and its **message**: `DataIntegrityViolationException: could not execute statement`.\n\nBelow it, each line `at package.Class.method(File.java:48)` is one method call, a **frame**. The most recent call is at the **top**; read downwards to see who called whom.\n\nMost frames belong to frameworks (Spring, Hibernate). Look for the **first line from your own code**, such as `com.shop...`: that's where your code was when things went wrong, and usually where to start.\n\nOften one exception is wrapped inside another as it travels up through the layers. Each wrapped one appears in a **`Caused by:`** block. The **last `Caused by:`** is the **root cause**, the original problem; everything above it is a wrapper. Like a chain of excuses: \"the order failed because the save failed because the database said no\".\n\n`... 87 more` just means \"the rest is the same as the block above\".\n\n**How it works:** read three things: the **type** and **message** of the last `Caused by`, and the **topmost frame of your own code**. In the example, that's a missing customer id in `OrderService.create`, line 48.",
+        "code": "org.springframework.dao.DataIntegrityViolationException: could not execute statement    <- outer wrapper\n    at org.springframework.orm.jpa.vendor.HibernateJpaDialect.convertHibernateAccessException(...)\n    at org.springframework.orm.jpa.JpaTransactionManager.doCommit(...)\n    ...\n    at com.shop.orders.OrderService.create(OrderService.java:48)        <- 2. your code: start here\n    at com.shop.orders.OrderController.create(OrderController.java:31)\n    ...\nCaused by: org.hibernate.exception.ConstraintViolationException: could not execute statement\n    ...\nCaused by: org.postgresql.util.PSQLException: ERROR: null value in column \"customer_id\"\n           of relation \"orders\" violates not-null constraint            <- 1. the root cause\n    ... 87 more\n\n// OrderService.java, line 48\nOrder order = new Order(request.items());     // customer never set\nreturn repository.save(order);                // the INSERT fails here\n\n// The fix: set the customer before saving\nOrder order = new Order(request.customerId(), request.items());",
         "interviewQuestion": "How do you find the root cause in a long Java stack trace?",
+        "interviewAnswer": "\"I scroll to the last `Caused by:` block, because that's the original exception; the ones above are wrappers added as it went up through the layers. I read its type and message, then find the topmost frame from our own packages, which tells me where in our code it happened. In a typical Spring case that's something like a constraint violation from the database, triggered by a specific line in a service.\"",
         "references": [
           "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Throwable.html#printStackTrace()"
         ]
@@ -36,9 +37,10 @@
       "description": "Pausing the program and looking inside.",
       "category": "ferramentas",
       "explanation": {
-        "text": "**Problem:** adding `System.out.println` everywhere, rebuilding and running again — ten times — to see the value of one variable.\n\n**Concept:** a debugger pauses the program at a breakpoint and lets you inspect every variable, the call stack and the threads. Step Over runs the current line and stops at the next one; Step Into enters the method being called; Step Out finishes the current method and returns to the caller; Resume runs until the next breakpoint. Evaluate Expression runs any expression in the paused context.\n\n**How it works:** in IntelliJ, click the gutter to set a breakpoint and start with Debug instead of Run; the same works for tests.",
+        "text": "**Problem:** to see the value of one variable you add `System.out.println`, rebuild, run, click through the app, read the output, add another println, and repeat ten times.\n\n**Concept:** a **debugger** lets you **pause** the running program at a line of your choice and look inside: every variable's value, how you got there (the **call stack**), what each thread is doing. Like pausing a film and walking around the frozen scene.\n\nA **breakpoint** is the pause button: you put it on a line, and the program stops just **before** running that line.\n\nOnce paused, you move forward in small steps.\n\n**Step Over**: run this line, then stop at the next one. If the line calls a method, the whole method runs without you going inside.\n\n**Step Into**: if the line calls a method, go **inside** it and stop at its first line.\n\n**Step Out**: finish the current method and stop back in the code that called it. For when you went in by mistake, or have seen enough.\n\n**Resume**: run normally until the next breakpoint.\n\n**Evaluate Expression** runs any Java expression right there, with the paused values: `order.items().size()`, `sum.compareTo(limit)`.\n\n**How it works:** in IntelliJ, click in the margin next to the line number to set a breakpoint, then start the app, or a test, with **Debug** instead of Run.",
         "code": "public BigDecimal total(Order order) {\n    BigDecimal sum = BigDecimal.ZERO;\n    for (Item item : order.items()) {                 // ● breakpoint here\n        sum = sum.add(item.price().multiply(BigDecimal.valueOf(item.quantity())));\n    }\n    return applyDiscount(sum, order.coupon());        // Step Into -> enters applyDiscount\n}\n\nIntelliJ shortcuts (default keymap):\n  F8  Step Over      F7  Step Into      Shift+F8  Step Out\n  F9  Resume         Alt+F8  Evaluate Expression",
         "interviewQuestion": "What is the difference between Step Over, Step Into and Step Out?",
+        "interviewAnswer": "\"When the debugger is paused on a line that calls a method, Step Over runs that whole line, including the call, and stops at the next line. Step Into enters the called method and stops at its first line. Step Out runs the rest of the current method and stops back in the caller. I step over code I trust and step into the method I suspect.\"",
         "references": [
           "https://www.jetbrains.com/help/idea/debugging-code.html",
           "https://code.visualstudio.com/docs/java/java-debugging"
@@ -55,9 +57,10 @@
       "description": "Stopping only when it matters.",
       "category": "ferramentas",
       "explanation": {
-        "text": "**Problem:** the bug happens for order 4711, and a breakpoint in the loop stops 10,000 times for the other orders.\n\n**Concept:** a conditional breakpoint stops only when an expression is true (`order.id() == 4711`). A logging breakpoint prints a message without stopping, like a temporary log line that needs no rebuild. An exception breakpoint stops wherever a given exception is thrown — even if it is caught later. Watches keep expressions visible while you step.\n\n**How it works:** exception breakpoints are often the fastest way in: stop at the moment the `NullPointerException` is created.",
+        "text": "**Problem:** the bug only happens for order 4711. Your breakpoint is inside a loop over 10,000 orders, so you'd have to press Resume 4,710 times before reaching the interesting one.\n\n**Concept:** breakpoints can be smarter than \"always stop here\".\n\nA **conditional breakpoint** stops **only when an expression is true**, such as `order.id() == 4711`. The loop runs at full speed for the others and pauses exactly on the one you care about.\n\nA **logging breakpoint** doesn't stop at all: it prints a message each time it's reached, such as the order id and total. Like adding a log line, without editing the code or rebuilding.\n\nAn **exception breakpoint** isn't tied to a line. It stops **at the moment a given exception is thrown**, wherever that is, even if some code catches it later and hides it. Very often the fastest way to find where a `NullPointerException` starts.\n\nA **watch** is an expression you pin to the debugger's panel, such as `order.total()`, so you see its value change at every step without typing it again.\n\n**How it works:** in IntelliJ, right-click a breakpoint to add a condition or turn off \"Suspend\" to make it a logging breakpoint. Exception breakpoints are under Run → View Breakpoints.",
         "code": "for (Order order : orders) {\n    process(order);           // ● condition: order.id() == 4711\n}\n\nBreakpoint types (IntelliJ: right-click the breakpoint):\n  Condition:        order.id() == 4711\n  Log, no suspend:  \"processing \" + order.id() + \" total=\" + order.total()\n  Exception:        Run > View Breakpoints > + > Java Exception Breakpoints > NullPointerException",
         "interviewQuestion": "How do you stop in a loop only for the iteration that causes a bug?",
+        "interviewAnswer": "\"I set a conditional breakpoint with an expression like `order.id() == 4711`, so the debugger only pauses on that iteration and the loop runs normally otherwise. If I don't know which iteration it is, I use a logging breakpoint that prints the values without stopping, or an exception breakpoint that pauses exactly where the exception is thrown.\"",
         "references": [
           "https://www.jetbrains.com/help/idea/using-breakpoints.html"
         ]
@@ -73,9 +76,10 @@
       "description": "Reproduce the bug in a test, then debug the test.",
       "category": "pratica",
       "explanation": {
-        "text": "**Problem:** the bug only shows up after logging in, adding three items, applying a coupon and paying — and reproducing it by hand takes five minutes each time.\n\n**Concept:** turn the bug into a failing test first: it reproduces the problem in seconds, and you can run it under the debugger as often as you like. Make it as small as possible — only the data and steps needed to fail. When the test passes after your fix, it stays in the suite and guards against the bug coming back.\n\n**How it works:** run a single test in debug mode (in the IDE, or `./mvnw test -Dtest=... -Dmaven.surefire.debug` and attach to port 5005).",
+        "text": "**Problem:** the bug only appears after logging in, adding three items, applying a coupon and paying. Reproducing it by hand takes five minutes, every time, and you'll need to do it twenty times.\n\n**Concept:** turn the bug into a **failing test** first, before touching the code.\n\nThe test **reproduces** the problem in a second, as often as you like, and you can run it **under the debugger**: stopping inside the exact situation, without clicking through any screens.\n\nKeep it **as small as possible**: only the data and steps needed to make it fail. One discounted item and one coupon, not a whole shopping session. A small test also helps you understand what really matters.\n\nIt **proves** the bug is real (it fails), and later **proves** your fix works (it passes).\n\nAfter the fix, it **stays in the suite**: if anyone ever reintroduces the bug, the build goes red. This is called a **regression test**.\n\n**How it works:** write the test from the bug report, watch it fail for the right reason, debug it to find the cause, fix the code, and watch it pass. In the IDE, run the single test with Debug. From the terminal, `-Dmaven.surefire.debug` makes the test wait on port 5005 until the IDE debugger attaches.",
         "code": "@Test\nvoid couponOnDiscountedItemNeverMakesTotalNegative() {     // reproduces the bug report\n    Order order = new Order(List.of(item(\"book\", \"10.00\").withDiscount(\"8.00\")));\n    order.applyCoupon(coupon(\"5.00\"));\n\n    assertThat(order.total()).isGreaterThanOrEqualTo(BigDecimal.ZERO);   // fails today\n}\n\n$ ./mvnw test -Dtest=OrderTest#couponOnDiscountedItemNeverMakesTotalNegative -Dmaven.surefire.debug\n# Listening for transport dt_socket at address: 5005  -> attach the IDE debugger",
         "interviewQuestion": "Why write a failing test before fixing a bug?",
+        "interviewAnswer": "\"A failing test proves I've actually reproduced the bug and understood it, and it reproduces it in seconds, so I can debug it repeatedly instead of clicking through the app. When the fix makes it pass, that proves the fix works, and the test stays as a regression test so the bug can't come back silently.\"",
         "references": [
           "https://maven.apache.org/surefire/maven-surefire-plugin/examples/debugging.html"
         ]
@@ -91,9 +95,10 @@
       "description": "Attaching the debugger to a running JVM.",
       "category": "ferramentas",
       "explanation": {
-        "text": "**Problem:** the problem only happens in a container or a test environment, never on your machine.\n\n**Concept:** the JVM can open a debug port with the JDWP agent: `-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:5005`. The IDE then attaches to it (\"Remote JVM Debug\") as if the application were local. `suspend=y` makes the JVM wait for the debugger before starting — useful for bugs during startup. In Kubernetes, reach the port with `kubectl port-forward`.\n\n**How it works:** breakpoints pause real threads, so never do this on an instance that serves real users.",
+        "text": "**Problem:** the bug happens only inside the container, or only in the test environment, never on your laptop. You can't just press Debug in the IDE there.\n\n**Concept:** the Java virtual machine can open a **debug port** when it starts, and your IDE can connect to it over the network, exactly as if the application were running locally. Breakpoints, stepping, variables: everything works. It's called **remote debugging**.\n\nYou switch it on with a startup option (the **JDWP agent**): `-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:5005`. The parts that matter:\n\n**`address=*:5005`**: listen for the debugger on port 5005.\n\n**`suspend=n`**: start normally and let the debugger connect whenever. **`suspend=y`**: **wait** for the debugger before starting, which you need when the bug happens during startup.\n\nIn a container, publish port 5005 too. In Kubernetes, `kubectl port-forward` brings the pod's port 5005 to your laptop. Then, in IntelliJ, create a \"Remote JVM Debug\" configuration pointing at `localhost:5005`.\n\n**How it works:** a breakpoint **freezes real threads**. Every request that reaches that line stops and waits for you. So never do this on an instance serving real users. Use a test environment, or a copy taken out of the load balancer. And never leave the debug port open: anyone who can reach it can run code inside the application.",
         "code": "# Start the application with a debug port\njava -agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:5005 -jar app.jar\n# Listening for transport dt_socket at address: 5005\n\n# In Docker\ndocker run -p 8080:8080 -p 5005:5005 \\\n  -e JAVA_TOOL_OPTIONS=\"-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:5005\" shop-api:1.4.0\n\n# In Kubernetes (a test environment)\nkubectl port-forward pod/api-orders-7d9f8 5005:5005\n\n# IntelliJ: Run > Edit Configurations > + > Remote JVM Debug > localhost:5005",
         "interviewQuestion": "How do you debug an application running in a container?",
+        "interviewAnswer": "\"I start the JVM with the JDWP agent, for example via `JAVA_TOOL_OPTIONS` with `-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:5005`, expose that port, or use `kubectl port-forward` in Kubernetes, and attach the IDE with a Remote JVM Debug configuration. I only do it in a test environment, because breakpoints freeze real threads, and I never leave the port exposed.\"",
         "references": [
           "https://docs.oracle.com/en/java/javase/21/docs/specs/jpda/conninv.html",
           "https://www.jetbrains.com/help/idea/tutorial-remote-debug.html"
@@ -110,9 +115,10 @@
       "description": "Turning on detail exactly where you need it.",
       "category": "pratica",
       "explanation": {
-        "text": "**Problem:** the bug happens in production, where you cannot attach a debugger, and the logs say nothing useful.\n\n**Concept:** log levels let you add detail without changing code: `logging.level.com.shop.orders=DEBUG` turns on debug logs for one package only. With Actuator's `loggers` endpoint, you can change a level at runtime, without a restart, and set it back afterwards. Useful debug logs say what was decided and with which inputs (ids, counts, branch taken).\n\n**How it works:** in development, `logging.level.org.hibernate.SQL=DEBUG` shows every SQL statement Hibernate runs.",
-        "code": "# application.yml\nlogging:\n  level:\n    com.shop.orders: DEBUG            # only this package\n    org.hibernate.SQL: DEBUG          # every SQL statement (dev only)\n\n// A useful debug line\nlog.debug(\"Coupon {} rejected for order {}: minimum {} > subtotal {}\",\n          coupon.code(), order.id(), coupon.minimum(), order.subtotal());\n\n# Change a level at runtime (Actuator 'loggers' endpoint exposed and protected)\ncurl -X POST localhost:8080/actuator/loggers/com.shop.orders \\\n     -H \"Content-Type: application/json\" -d '{\"configuredLevel\":\"DEBUG\"}' ",
+        "text": "**Problem:** the bug happens in production. You can't attach a debugger there, and the logs say only \"Coupon rejected\", with no order, no amount, no reason.\n\n**Concept:** logs are the debugger you can use in production, if they say the right things. Two ideas make them work.\n\n**Log levels.** Each log line has a level: `ERROR`, `WARN`, `INFO`, `DEBUG`, `TRACE`, from serious to detailed. Production normally shows `INFO` and above. The `DEBUG` lines are already in the code, just hidden. You can switch them on **for one package only**, `logging.level.com.shop.orders=DEBUG`, without drowning in everyone else's details.\n\n**Changing the level at runtime.** With Spring Boot **Actuator**'s `loggers` endpoint, you can switch a package to `DEBUG` **while the application runs**, with no restart and no redeploy, catch the problem, then switch it back. The endpoint must be protected, of course.\n\nAnd a **useful** debug line says what was decided, and with which values. \"Coupon SAVE10 rejected for order 4711: minimum 50.00 > subtotal 42.90\" answers the question. \"Coupon rejected\" doesn't.\n\n**How it works:** in development, `logging.level.org.hibernate.SQL=DEBUG` shows every SQL statement Hibernate sends, which is perfect for spotting N+1 queries. Don't leave it on in production: it's very noisy.",
+        "code": "# application.yml\nlogging:\n  level:\n    com.shop.orders: DEBUG            # only this package\n    org.hibernate.SQL: DEBUG          # every SQL statement (development only)\n\n// Not useful\nlog.debug(\"Coupon rejected\");\n\n// Useful: what was decided, with which values\nlog.debug(\"Coupon {} rejected for order {}: minimum {} > subtotal {}\",\n          coupon.code(), order.id(), coupon.minimum(), order.subtotal());\n// Coupon SAVE10 rejected for order 4711: minimum 50.00 > subtotal 42.90\n\n# Production: switch on DEBUG for one package, without a restart\n# (Actuator 'loggers' endpoint exposed and protected)\ncurl -X POST localhost:8080/actuator/loggers/com.shop.orders \\\n     -H \"Content-Type: application/json\" -d '{\"configuredLevel\":\"DEBUG\"}'\n\n# ... reproduce, read the logs, then switch it back\ncurl -X POST localhost:8080/actuator/loggers/com.shop.orders \\\n     -H \"Content-Type: application/json\" -d '{\"configuredLevel\":null}'   # back to the configured level",
         "interviewQuestion": "How do you get more detail from an application in production without redeploying it?",
+        "interviewAnswer": "\"I raise the log level for just the relevant package at runtime, through Spring Boot Actuator's `loggers` endpoint, with no restart or redeploy, reproduce the problem, read the debug output, and set the level back. For that to help, the debug logs have to record decisions with their inputs, like ids and amounts, and I combine them with metrics and traces to narrow down where to look.\"",
         "references": [
           "https://docs.spring.io/spring-boot/reference/features/logging.html#features.logging.log-levels",
           "https://docs.spring.io/spring-boot/api/rest/actuator/loggers.html"
@@ -129,9 +135,10 @@
       "description": "Reproduce, narrow down, prove, fix.",
       "category": "boas-praticas",
       "explanation": {
-        "text": "**Problem:** hours of changing things at random until the error disappears — without knowing why it appeared, or whether it will come back.\n\n**Concept:** a reliable method: (1) reproduce the bug, ideally in a test; (2) narrow it down — the smallest input, the last version that worked (`git bisect`), the exact line; (3) form a hypothesis and test it, changing one thing at a time; (4) fix the root cause, not the symptom; (5) keep the test. Explaining the problem out loud, line by line, to a colleague (or a rubber duck) often reveals the wrong assumption.\n\n**How it works:** write down what you have ruled out: it stops you from checking the same thing twice and helps whoever helps you.",
-        "code": "1. Reproduce:  \"applying a coupon makes the total negative\" -> failing test\n2. Narrow:     only when the item already has a discount; started in v1.4.0 (git bisect)\n3. Hypothesis: the coupon is applied to the original price, not the discounted one\n4. Prove:      log both values -> confirmed\n5. Fix:        apply the coupon after item discounts, floor at zero\n6. Keep:       the failing test now passes and stays in the suite",
+        "text": "**Problem:** hours spent changing things at random until the error goes away, without knowing why it appeared, why it disappeared, or whether it will come back next week.\n\n**Concept:** debugging works best as a calm, repeatable method, like a detective's, not guesswork.\n\n**1. Reproduce.** Make the bug happen on demand, ideally in a test. A bug you can't reproduce, you can't prove you fixed.\n\n**2. Narrow it down.** Find the smallest input that still fails, and the exact line. When did it start? **`git bisect`** finds the commit that introduced a bug by binary search: you mark one good version and one bad version, and it checks out the commits in between, halving the range each time.\n\n**3. Form a hypothesis and test it**, changing **one thing at a time**. Change three things at once and you won't know which one mattered.\n\n**4. Fix the root cause, not the symptom.** A `if (total < 0) total = 0` hides the problem; finding why the total goes negative fixes it.\n\n**5. Keep the test**, so the bug can't silently come back.\n\nWhen you're stuck, **explain the problem out loud**, line by line, to a colleague, or even to a rubber duck on your desk (\"rubber duck debugging\"). Saying each assumption aloud often reveals the one that is wrong.\n\n**How it works:** write down what you have already ruled out. It stops you checking the same thing twice, and gives a head start to anyone who helps you.",
+        "code": "1. Reproduce:  \"applying a coupon makes the total negative\" -> a failing test\n2. Narrow:     only when the item already has a discount; started in v1.4.0\n3. Hypothesis: the coupon is applied to the original price, not the discounted one\n4. Prove:      log both values -> confirmed\n5. Fix:        apply the coupon after item discounts, never below zero\n6. Keep:       the failing test now passes and stays in the suite\n\n# Step 2 with git bisect: which commit broke it?\n$ git bisect start\n$ git bisect bad                 # the current version has the bug\n$ git bisect good v1.3.0         # this one didn't\nBisecting: 12 revisions left to test after this (roughly 4 steps)\n$ ./mvnw -q test -Dtest=OrderTest#couponOnDiscountedItem   # run, then answer:\n$ git bisect bad                 # or: git bisect good\n...\n8e7d6c5 is the first bad commit  # feat: apply coupons at checkout\n$ git bisect reset",
         "interviewQuestion": "How do you approach a bug you do not understand?",
+        "interviewAnswer": "\"I start by reproducing it reliably, ideally as a failing test. Then I narrow it down: the smallest input, the exact line, and when it started, with `git bisect` if needed. I form one hypothesis at a time and test it by changing one thing, fix the root cause rather than the symptom, and keep the test. I also write down what I've ruled out, and explain the problem out loud when I'm stuck.\"",
         "references": [
           "https://jvns.ca/blog/2022/12/08/a-debugging-manifesto/",
           "https://git-scm.com/docs/git-bisect"
@@ -141,6 +148,165 @@
         "text": "Making the error disappear by catching it. The exception no longer shows up, the wrong data still goes through, and now it fails later and silently, far from the cause.",
         "code": "// WRONG: the symptom is gone, the bug is not\ntry {\n    order.applyCoupon(coupon);\n} catch (IllegalStateException e) {\n    // ignore\n}\n\n// RIGHT: find out why applyCoupon throws, fix that, and keep a test"
       }
+    }
+  ],
+  "traps": [
+    {
+      "id": "root-cause-at-bottom",
+      "section": "reading-a-stack-trace"
+    },
+    {
+      "id": "debug-port-open",
+      "section": "remote-debugging"
+    },
+    {
+      "id": "root-debug",
+      "section": "logging-for-diagnosis"
+    },
+    {
+      "id": "swallowed-exception",
+      "section": "a-method-for-finding-bugs"
+    }
+  ],
+  "drills": [
+    {
+      "id": "production-dockerfile",
+      "code": "FROM eclipse-temurin:21-jre\nWORKDIR /app\nCOPY target/orders-api.jar app.jar\nEXPOSE 8080 5005\nENV JAVA_TOOL_OPTIONS=\"-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:5005\"\nUSER 1000\nENTRYPOINT [\"java\", \"-jar\", \"app.jar\"]",
+      "findings": [
+        {
+          "lines": [
+            4,
+            5
+          ],
+          "trap": "debug-port-open",
+          "answer": "The production image always starts with the debug agent listening on every interface. JDWP has no authentication: anyone who reaches port 5005 can run arbitrary code inside the JVM. Keep it out of the image; enable it only in a test environment and reach it through `kubectl port-forward` or an SSH tunnel."
+        }
+      ]
+    },
+    {
+      "id": "production-deployment",
+      "code": "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: orders-api\nspec:\n  replicas: 3\n  selector:\n    matchLabels:\n      app: orders-api\n  template:\n    metadata:\n      labels:\n        app: orders-api\n    spec:\n      containers:\n        - name: orders-api\n          image: registry.example.com/orders-api:2.4.1\n          env:\n            - name: LOGGING_LEVEL_ROOT\n              value: DEBUG\n            - name: JAVA_TOOL_OPTIONS\n              value: -agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:5005\n          ports:\n            - containerPort: 8080\n            - containerPort: 5005",
+      "findings": [
+        {
+          "lines": [
+            20
+          ],
+          "trap": "root-debug",
+          "answer": "DEBUG for every logger, permanently, in production: log volume (and the log bill) explodes, and debug lines often include request bodies with personal data. Raise one package for a limited time (for example through `/actuator/loggers/com.shop.orders`), then set it back."
+        },
+        {
+          "lines": [
+            22
+          ],
+          "trap": "debug-port-open",
+          "answer": "Every production pod runs the debug agent, open to anything that can reach the pod. Remove it from production; debug in a test environment through a port-forward."
+        }
+      ]
+    },
+    {
+      "id": "coupon-checkout",
+      "code": "@Service\npublic class CheckoutService {\n\n    private final OrderRepository orders;\n    private final CouponRepository coupons;\n\n    public CheckoutService(OrderRepository orders, CouponRepository coupons) {\n        this.orders = orders;\n        this.coupons = coupons;\n    }\n\n    @Transactional\n    public Order checkout(Cart cart, String couponCode) {\n        Order order = Order.from(cart);\n        if (couponCode != null) {\n            try {\n                order.applyCoupon(coupons.findByCode(couponCode).orElseThrow());\n            } catch (IllegalStateException e) {\n                // ignore\n            }\n        }\n        return orders.save(order);\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            18
+          ],
+          "trap": "swallowed-exception",
+          "answer": "The exception was making a test or a customer complaint fail, so it is caught and ignored: the error disappears, the order is saved without the discount (or in a half-applied state), and the failure resurfaces later, far from its cause. Find out why `applyCoupon` throws (expired coupon? already used?), answer the customer, and add a test."
+        }
+      ]
+    },
+    {
+      "id": "compose-prod",
+      "code": "services:\n  orders-api:\n    image: registry.example.com/orders-api:2.4.1\n    ports:\n      - \"8080:8080\"\n      - \"5005:5005\"\n    environment:\n      SPRING_PROFILES_ACTIVE: prod\n      LOGGING_LEVEL_ROOT: DEBUG\n      JAVA_TOOL_OPTIONS: -agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:5005",
+      "findings": [
+        {
+          "lines": [
+            6
+          ],
+          "trap": "debug-port-open",
+          "answer": "Port 5005 is published on the host, so the debug agent is reachable from the network: remote code execution for anyone who finds it. Do not publish it; for a test box, bind it to localhost and use an SSH tunnel."
+        },
+        {
+          "lines": [
+            9
+          ],
+          "trap": "root-debug",
+          "answer": "Root at DEBUG in production floods the logs and can leak personal data. Use INFO, and raise one package temporarily when investigating."
+        }
+      ]
+    },
+    {
+      "id": "startup-diagnostics",
+      "code": "@Component\npublic class Diagnostics {\n\n    private final LoggingSystem logging;\n\n    public Diagnostics(LoggingSystem logging) {\n        this.logging = logging;\n    }\n\n    @EventListener(ApplicationReadyEvent.class)\n    public void investigateTicket4821() {\n        logging.setLogLevel(LoggingSystem.ROOT_LOGGER_NAME, LogLevel.DEBUG);\n    }\n}\n\n@Component\npublic class PriceImporter {\n\n    private final PriceRepository prices;\n\n    public PriceImporter(PriceRepository prices) {\n        this.prices = prices;\n    }\n\n    public void importLine(String line) {\n        try {\n            String[] cols = line.split(\";\");\n            prices.save(new Price(cols[0], new BigDecimal(cols[1])));\n        } catch (Exception e) {\n            return;\n        }\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            12
+          ],
+          "trap": "root-debug",
+          "answer": "Every logger is switched to DEBUG at startup, in every environment and with no end date, \"for one ticket\". Change one package's level at runtime through the actuator while investigating, and set it back."
+        },
+        {
+          "lines": [
+            29
+          ],
+          "trap": "swallowed-exception",
+          "answer": "Any bad line (a comma instead of a dot, a missing column) is silently skipped, and the price list ends up incomplete with no trace. Log and count rejected lines, report them, and catch only the exceptions you expect."
+        }
+      ]
+    },
+    {
+      "id": "report-export",
+      "code": "@Service\npublic class ExportService {\n\n    private static final Logger log = LoggerFactory.getLogger(ExportService.class);\n\n    private final ReportRepository reports;\n    private final StorageClient storage;\n\n    public ExportService(ReportRepository reports, StorageClient storage) {\n        this.reports = reports;\n        this.storage = storage;\n    }\n\n    public URI export(Long reportId) {\n        Report report = reports.findById(reportId).orElseThrow();\n        try {\n            return storage.upload(\"reports/\" + reportId + \".csv\", report.toCsv());\n        } catch (StorageException e) {\n            log.debug(\"upload problem\");\n            return null;\n        }\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            18
+          ],
+          "trap": "swallowed-exception",
+          "answer": "The failure is hidden: a debug line with no exception, and `null` returned, so the caller fails later with a `NullPointerException` far from the real cause. Let the exception propagate (or wrap it with context), and let the caller decide."
+        }
+      ]
+    },
+    {
+      "id": "trace-order-save",
+      "code": "org.springframework.dao.DataIntegrityViolationException: could not execute statement; SQL [n/a]\n    at org.springframework.orm.jpa.vendor.HibernateJpaDialect.convertHibernateAccessException(HibernateJpaDialect.java:290)\n    at org.springframework.orm.jpa.JpaTransactionManager.doCommit(JpaTransactionManager.java:565)\n    at com.shop.orders.OrderService$$SpringCGLIB$$0.place(<generated>)\n    at com.shop.orders.OrderController.place(OrderController.java:41)\n    ... 87 more\nCaused by: org.hibernate.exception.ConstraintViolationException: could not execute statement\n    at org.hibernate.exception.internal.SQLStateConversionDelegate.convert(SQLStateConversionDelegate.java:97)\n    ... 12 more\nCaused by: org.postgresql.util.PSQLException: ERROR: null value in column \"customer_id\" of relation \"orders\" violates not-null constraint\n  Detail: Failing row contains (1042, null, NEW, 2024-05-10 14:32:01).\n    at org.postgresql.core.v3.QueryExecutorImpl.receiveErrorResponse(QueryExecutorImpl.java:2725)\n    ... 25 more",
+      "findings": [
+        {
+          "lines": [
+            10
+          ],
+          "trap": "root-cause-at-bottom",
+          "answer": "The top only says the statement failed; the last `Caused by` says why: `customer_id` was null. The request did not send the customer, and nothing validated it. Add `@NotNull` to the request field (a 400 instead of a 500) and a test."
+        }
+      ]
+    },
+    {
+      "id": "trace-startup",
+      "code": "org.springframework.beans.factory.UnsatisfiedDependencyException: Error creating bean with name 'orderController': Unsatisfied dependency expressed through constructor parameter 0\n    at org.springframework.beans.factory.support.ConstructorResolver.createArgumentArray(ConstructorResolver.java:795)\n    at org.springframework.boot.SpringApplication.run(SpringApplication.java:335)\n    at com.shop.OrdersApplication.main(OrdersApplication.java:10)\nCaused by: org.springframework.beans.factory.BeanCreationException: Error creating bean with name 'orderService': Unsatisfied dependency expressed through constructor parameter 1\n    ... 40 more\nCaused by: org.springframework.beans.factory.BeanCreationException: Error creating bean with name 'paymentClient': Invocation of init method failed\n    ... 52 more\nCaused by: java.lang.IllegalArgumentException: Could not resolve placeholder 'payments.api-key' in value \"${payments.api-key}\"\n    at org.springframework.util.PropertyPlaceholderHelper.parseStringValue(PropertyPlaceholderHelper.java:180)\n    ... 61 more",
+      "findings": [
+        {
+          "lines": [
+            9
+          ],
+          "trap": "root-cause-at-bottom",
+          "answer": "Three layers of \"error creating bean\" all come from the last cause: the property `payments.api-key` is not set in this environment. Provide it (environment variable `PAYMENTS_API_KEY` or the secret), not a change to the controller."
+        }
+      ]
+    },
+    {
+      "id": "trace-json",
+      "code": "org.springframework.http.converter.HttpMessageNotReadableException: JSON parse error: Cannot deserialize value of type `java.math.BigDecimal` from String \"12,50\": not a valid representation\n    at org.springframework.http.converter.json.AbstractJackson2HttpMessageConverter.readJavaType(AbstractJackson2HttpMessageConverter.java:406)\n    at org.springframework.web.servlet.mvc.method.annotation.RequestResponseBodyMethodProcessor.readWithMessageConverters(RequestResponseBodyMethodProcessor.java:189)\n    at org.springframework.web.servlet.DispatcherServlet.doDispatch(DispatcherServlet.java:1089)\n    ... 54 more\nCaused by: com.fasterxml.jackson.databind.exc.InvalidFormatException: Cannot deserialize value of type `java.math.BigDecimal` from String \"12,50\": not a valid representation\n at [Source: REDACTED; line: 1, column: 31] (through reference chain: com.shop.orders.CreateOrderRequest[\"items\"]->java.util.ArrayList[0]->com.shop.orders.ItemRequest[\"price\"])\n    at com.fasterxml.jackson.databind.DeserializationContext.weirdStringException(DeserializationContext.java:1958)\n    ... 31 more",
+      "findings": [
+        {
+          "lines": [
+            7
+          ],
+          "trap": "root-cause-at-bottom",
+          "answer": "The reference chain at the bottom pinpoints it: `items[0].price` arrived as the string `\"12,50\"`, with a comma. The client sends prices formatted for display; it must send a JSON number (`12.50`). It is a 400 for the client, not a server bug, so make sure your handler answers 400 with that detail."
+        }
+      ]
     }
   ]
 }

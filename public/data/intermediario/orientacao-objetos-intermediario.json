@@ -163,5 +163,171 @@
         "code": "// WRONG: a notification with no recipient\nNotification n = Notification.builder().subject(\"Hi\").build();\n\n// RIGHT\npublic Notification build() {\n    if (recipient == null) throw new IllegalStateException(\"recipient is required\");\n    return new Notification(recipient, subject, priority);\n}"
       }
     }
+  ],
+  "traps": [
+    {
+      "id": "default-on-sealed",
+      "section": "sealed-classes"
+    },
+    {
+      "id": "god-class",
+      "section": "cohesion-and-coupling"
+    },
+    {
+      "id": "broken-liskov",
+      "section": "lsp-isp-and-dip"
+    },
+    {
+      "id": "silent-fallback",
+      "section": "strategy-with-spring"
+    },
+    {
+      "id": "unchecked-builder",
+      "section": "factory-and-builder"
+    }
+  ],
+  "drills": [
+    {
+      "id": "payment-fees",
+      "code": "public sealed interface Payment permits Pix, Card, Boleto { }\n\npublic record Pix(String key, BigDecimal amount) implements Payment { }\npublic record Card(String lastDigits, BigDecimal amount) implements Payment { }\npublic record Boleto(String barcode, BigDecimal amount) implements Payment { }\n\npublic class PaymentFees {\n\n    private final Map<String, BigDecimal> campaignDiscounts;\n\n    public PaymentFees(Map<String, BigDecimal> campaignDiscounts) {\n        this.campaignDiscounts = Map.copyOf(campaignDiscounts);\n    }\n\n    public BigDecimal fee(Payment payment) {\n        return switch (payment) {\n            case Pix pix -> BigDecimal.ZERO;\n            case Card card -> card.amount().multiply(new BigDecimal(\"0.03\"));\n            default -> new BigDecimal(\"2.50\");\n        };\n    }\n\n    public BigDecimal discount(String campaign) {\n        return campaignDiscounts.getOrDefault(campaign, BigDecimal.ZERO);\n    }\n}\n\n@Entity\npublic class PaymentRecord {\n\n    @Id\n    @GeneratedValue\n    private Long id;\n\n    @Enumerated(EnumType.ORDINAL)\n    private PaymentMethod method;\n\n    private BigDecimal amount;\n\n    protected PaymentRecord() {\n    }\n\n    public PaymentRecord(PaymentMethod method, BigDecimal amount) {\n        this.method = method;\n        this.amount = amount;\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            19
+          ],
+          "trap": "default-on-sealed",
+          "answer": "`default` on a switch over a sealed type throws away the compiler's check. Today it covers `Boleto`; add a new payment type and it silently gets the boleto fee. List every case (`case Boleto boleto -> ...`) and drop `default`, so a new type stops the build until someone decides its fee."
+        },
+        {
+          "lines": [
+            24
+          ],
+          "trap": "silent-fallback",
+          "answer": "An unknown campaign quietly means no discount: a typo such as `BLACKFRIDAY` instead of `BLACK_FRIDAY` reaches production unnoticed, and customers complain. Fail loudly: throw for an unknown campaign (or validate the codes when they enter the system)."
+        },
+        {
+          "lines": [
+            35
+          ],
+          "trap": "ordinal-enum",
+          "answer": "`EnumType.ORDINAL` stores the position. Reorder or insert a `PaymentMethod` constant and every saved row means a different method. Use `EnumType.STRING`."
+        }
+      ]
+    },
+    {
+      "id": "notification-channels",
+      "code": "public class Notification {\n\n    private final String recipient;\n    private final String subject;\n    private final String body;\n\n    private Notification(Builder builder) {\n        this.recipient = builder.recipient;\n        this.subject = builder.subject;\n        this.body = builder.body;\n    }\n\n    public static Builder builder() { return new Builder(); }\n\n    public String recipient() { return recipient; }\n    public String subject() { return subject; }\n    public String body() { return body; }\n\n    public static class Builder {\n        private String recipient;\n        private String subject;\n        private String body;\n\n        public Builder recipient(String recipient) { this.recipient = recipient; return this; }\n        public Builder subject(String subject) { this.subject = subject; return this; }\n        public Builder body(String body) { this.body = body; return this; }\n\n        public Notification build() {\n            return new Notification(this);\n        }\n    }\n}\n\npublic interface Channel {\n    String send(Notification notification);\n    void cancel(String messageId);\n}\n\npublic class SmsChannel implements Channel {\n\n    private final SmsGateway gateway;\n\n    public SmsChannel(SmsGateway gateway) {\n        this.gateway = gateway;\n    }\n\n    public String send(Notification notification) {\n        return gateway.send(notification.recipient(), notification.body());\n    }\n\n    public void cancel(String messageId) {\n        throw new UnsupportedOperationException(\"SMS cannot be cancelled\");\n    }\n}\n\npublic class NotificationManager {\n    public void send(Notification notification, Channel channel) { ... }\n    public void saveTemplate(String name, String text) { ... }\n    public byte[] renderMonthlyReportPdf(YearMonth month) { ... }\n    public BigDecimal smsCostForCustomer(Long customerId) { ... }\n}",
+      "findings": [
+        {
+          "lines": [
+            29
+          ],
+          "trap": "unchecked-builder",
+          "answer": "`build()` accepts anything: `Notification.builder().subject(\"Hi\").build()` creates a notification with no recipient, and it fails later, far away, in the gateway. Check the required fields in `build()` and throw `IllegalStateException` with the missing field's name."
+        },
+        {
+          "lines": [
+            52
+          ],
+          "trap": "broken-liskov",
+          "answer": "Code written for `Channel` can call `cancel`, and with this one implementation it throws. A subtype that cannot keep the contract breaks Liskov. Split the interface (ISP): `Channel` with `send`, and a `CancellableChannel` for the channels that can cancel."
+        },
+        {
+          "lines": [
+            56
+          ],
+          "trap": "god-class",
+          "answer": "One class that sends, stores templates, renders PDF reports and calculates SMS costs: four reasons to change, and every change risks the others. Split it by reason to change, such as `NotificationSender`, `TemplateRepository`, `MonthlyReportPdf` and `SmsBilling`."
+        }
+      ]
+    },
+    {
+      "id": "report-manager",
+      "code": "public class ReportManager {\n\n    private final Map<String, ReportFormat> formats;\n    private final ReportStore store;\n    private final MailSender mailSender;\n\n    public ReportManager(Map<String, ReportFormat> formats, ReportStore store, MailSender mailSender) {\n        this.formats = Map.copyOf(formats);\n        this.store = store;\n        this.mailSender = mailSender;\n    }\n\n    public byte[] export(Report report, String format) {\n        ReportFormat chosen = formats.getOrDefault(format, formats.get(\"CSV\"));\n        return chosen.render(report);\n    }\n\n    public void emailReport(Report report, String to) { ... }\n    public void cleanUp(LocalDate before) { store.deleteOlderThan(before); }\n    public BigDecimal revenue(YearMonth month) { ... }\n}\n\npublic interface ReportStore {\n    void save(Report report);\n    List<Report> findAll();\n    void deleteOlderThan(LocalDate date);\n}\n\npublic class AuditReportStore implements ReportStore {\n\n    private static final Logger log = LoggerFactory.getLogger(AuditReportStore.class);\n    private final List<Report> reports = new CopyOnWriteArrayList<>();\n\n    public void save(Report report) { reports.add(report); }\n\n    public List<Report> findAll() { return List.copyOf(reports); }\n\n    public void deleteOlderThan(LocalDate date) {\n        log.info(\"Audit reports are never deleted\");\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            1
+          ],
+          "trap": "god-class",
+          "answer": "Exporting, emailing, cleaning up storage and calculating revenue: unrelated jobs in one class, so it changes for every one of them. Keep the export here and move mail, retention and revenue to their own classes."
+        },
+        {
+          "lines": [
+            14
+          ],
+          "trap": "silent-fallback",
+          "answer": "An unknown format silently becomes CSV: a client asking for `xlsx` (or `PDF` in the wrong case) gets a CSV file and no error. Throw for an unknown format and list the supported ones."
+        },
+        {
+          "lines": [
+            39
+          ],
+          "trap": "broken-liskov",
+          "answer": "`deleteOlderThan` promises deletion and this store quietly does nothing: `cleanUp` reports success while the data stays. A subtype that ignores part of the contract breaks Liskov just like one that throws. Split the contract so the audit store does not claim to support deletion (`ReportStore` plus a separate `PurgeableStore`)."
+        }
+      ]
+    },
+    {
+      "id": "delivery-instructions",
+      "code": "public sealed interface Delivery permits HomeDelivery, PickupPoint, Locker { }\n\npublic record HomeDelivery(String address) implements Delivery { }\npublic record PickupPoint(String pointId) implements Delivery { }\npublic record Locker(String lockerId, int slot) implements Delivery { }\n\npublic class DeliveryInstructions {\n\n    public String describe(Delivery delivery) {\n        return switch (delivery) {\n            case HomeDelivery home -> \"Deliver to \" + home.address();\n            case PickupPoint point -> \"Leave at pickup point \" + point.pointId();\n            default -> \"Contact the customer\";\n        };\n    }\n}\n\npublic class ShippingRequest {\n\n    private final String orderId;\n    private final Delivery delivery;\n    private final int weightGrams;\n\n    private ShippingRequest(String orderId, Delivery delivery, int weightGrams) {\n        this.orderId = orderId;\n        this.delivery = delivery;\n        this.weightGrams = weightGrams;\n    }\n\n    public static class Builder {\n        private String orderId;\n        private Delivery delivery;\n        private int weightGrams;\n\n        public Builder orderId(String orderId) { this.orderId = orderId; return this; }\n        public Builder delivery(Delivery delivery) { this.delivery = delivery; return this; }\n        public Builder weightGrams(int weightGrams) { this.weightGrams = weightGrams; return this; }\n\n        public ShippingRequest build() {\n            return new ShippingRequest(orderId, delivery, weightGrams);\n        }\n    }\n}\n\npublic class AddressBook {\n    private final List<String> addresses = new ArrayList<>();\n    public void add(String address) { addresses.add(address); }\n    public List<String> all() { return List.copyOf(addresses); }\n}\n\npublic class ReadOnlyAddressBook extends AddressBook {\n    @Override\n    public void add(String address) {\n        throw new UnsupportedOperationException(\"read-only\");\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            13
+          ],
+          "trap": "default-on-sealed",
+          "answer": "`default` hides the `Locker` case today, and any delivery type added tomorrow. A locker delivery tells the courier to \"contact the customer\" instead of giving the locker and slot. List every case and drop `default`, so the compiler flags a new type."
+        },
+        {
+          "lines": [
+            40
+          ],
+          "trap": "unchecked-builder",
+          "answer": "`build()` checks nothing: a request with no order id, no delivery or a weight of 0 is created and fails later in the carrier's API. Validate the required fields in `build()`."
+        },
+        {
+          "lines": [
+            54
+          ],
+          "trap": "broken-liskov",
+          "answer": "Code that takes an `AddressBook` may call `add`, and with this subclass it throws. If a subtype cannot do what the parent promises, it should not extend it. Give both a read interface (`Addresses` with `all()`) and let only the writable class add."
+        }
+      ]
+    },
+    {
+      "id": "promotion-service",
+      "code": "@Service\npublic class PromotionService {\n\n    private final Map<String, DiscountPolicy> policies;\n    private final JavaMailSender mailSender;\n    private final PromotionRepository repository;\n\n    public PromotionService(List<DiscountPolicy> policies, JavaMailSender mailSender, PromotionRepository repository) {\n        this.policies = policies.stream().collect(Collectors.toMap(DiscountPolicy::campaign, p -> p));\n        this.mailSender = mailSender;\n        this.repository = repository;\n    }\n\n    public BigDecimal price(BigDecimal amount, String campaign) {\n        return policies.getOrDefault(campaign, policies.get(\"NONE\")).apply(amount);\n    }\n\n    public String banner(Customer customer) {\n        return switch (customer.membership()) {\n            case Plus plus -> \"Plus members save 10% more\";\n            default -> \"Join Plus and save\";\n        };\n    }\n\n    public void announce(Promotion promotion, List<String> emails) { ... }\n    public void archiveExpired(LocalDate today) { ... }\n}\n\npublic record Promotion(String campaign, BigDecimal percent, LocalDate endsOn) {\n\n    public static Builder builder() { return new Builder(); }\n\n    public static final class Builder {\n        private String campaign;\n        private BigDecimal percent;\n        private LocalDate endsOn;\n\n        public Builder campaign(String campaign) { this.campaign = campaign; return this; }\n        public Builder percent(BigDecimal percent) { this.percent = percent; return this; }\n        public Builder endsOn(LocalDate endsOn) { this.endsOn = endsOn; return this; }\n\n        public Promotion build() {\n            return new Promotion(campaign, percent, endsOn);\n        }\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            2
+          ],
+          "trap": "god-class",
+          "answer": "Pricing, marketing copy, email campaigns and archiving in one service: four reasons to change. Pricing should be its own class (`PromotionPricing`); mail and archiving belong elsewhere."
+        },
+        {
+          "lines": [
+            15
+          ],
+          "trap": "silent-fallback",
+          "answer": "A campaign code with a typo silently gets the `NONE` policy: no discount, no error. Throw for an unknown campaign instead of falling back."
+        },
+        {
+          "lines": [
+            21
+          ],
+          "trap": "default-on-sealed",
+          "answer": "`membership()` is a sealed type, but `default` makes every other membership, including any new one such as `Business`, fall into \"Join Plus\". List every case so the compiler points at the switch when a membership is added."
+        },
+        {
+          "lines": [
+            43
+          ],
+          "trap": "unchecked-builder",
+          "answer": "`build()` accepts a promotion with no campaign, no percent or a negative one, or an end date in the past. Validate in `build()` (or in the record's compact constructor, which also covers callers that skip the builder)."
+        }
+      ]
+    }
   ]
 }

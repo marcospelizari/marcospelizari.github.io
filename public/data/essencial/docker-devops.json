@@ -18,9 +18,10 @@
       "description": "Packaging an application with everything it needs to run.",
       "category": "conceitos",
       "explanation": {
-        "text": "**Problem:** \"it works on my machine\": the server has another Java version, a missing library or a different OS configuration, and the application fails only there.\n\n**Concept:** a container packages the application with its runtime and libraries, and runs isolated on any machine that has Docker. Unlike a virtual machine, it shares the host's kernel, so it starts in seconds and uses far less memory. An image is the template; a container is a running instance of it; a registry (Docker Hub, GitHub Container Registry) stores and distributes images.\n\n**How it works:** the same image runs on your laptop, in CI and in production, so the environment is the same everywhere.",
-        "code": "Virtual machine:  app | libs | guest OS | hypervisor | host OS | hardware\nContainer:        app | libs |          container runtime | host OS | hardware\n\ndocker run --rm -p 8080:80 nginx:1.27      # downloads the image and starts it\n# open http://localhost:8080 — the same nginx on any machine\n\ndocker run -d --name db -e POSTGRES_PASSWORD=secret -p 5432:5432 postgres:16\ndocker ps                                  # running containers",
+        "text": "**Problem:** the application works on your laptop and fails on the server. The server has a different Java version, a library is missing, a setting is different. \"It works on my machine\" is the most famous excuse in software.\n\n**Concept:** a **container** packs the application together with everything it needs to run (the right Java, the libraries, the settings) into one sealed box that runs the same way on any machine with **Docker**. Like a shipping container: the ship doesn't care what's inside; it moves every container the same way.\n\n**Image**: the template, a frozen recipe and ingredients. You build it once.\n\n**Container**: a running copy of an image. You can start many from the same image.\n\n**Registry**: a shop for images, such as Docker Hub or GitHub Container Registry, where you push yours and pull others'.\n\nHow is that different from a **virtual machine** (VM)? A VM imitates a whole computer, with its own full operating system inside: heavy, gigabytes of size, minutes to start. A container **shares the operating system core (the kernel)** of the machine it runs on, and only isolates the application. It starts in seconds and uses a fraction of the memory, so one server can run dozens of them.\n\n**How it works:** you build the image once, and the **exact same image** runs on your laptop, in CI and in production. If it works in one place, it works in the others: the environment travels with the application.",
+        "code": "Virtual machine:  app | libs | guest OS (whole) | hypervisor | host OS | hardware\nContainer:        app | libs |       container runtime       | host OS | hardware\n                  (shares the host's kernel: starts in seconds, uses little memory)\n\ndocker run --rm -p 8080:80 nginx:1.27      # download the image and start a container\n# Unable to find image 'nginx:1.27' locally\n# 1.27: Pulling from library/nginx ...\n# open http://localhost:8080: the same nginx on any machine\n\n# A PostgreSQL for development, without installing PostgreSQL\ndocker run -d --name db -e POSTGRES_PASSWORD=secret -p 5432:5432 postgres:16\n\ndocker ps                                  # running containers\n# CONTAINER ID  IMAGE        STATUS         PORTS                    NAMES\n# 4f2a1c9e8b7d  postgres:16  Up 10 seconds  0.0.0.0:5432->5432/tcp   db",
         "interviewQuestion": "How does Docker ensure consistency between environments, and how is a container different from a virtual machine?",
+        "interviewAnswer": "\"Docker packages the application with its runtime, libraries and configuration into an image, and the same image runs on my laptop, in CI and in production, so the environment can't drift. A container is an isolated process that shares the host's kernel, while a virtual machine emulates hardware and runs a whole guest operating system. That makes containers much lighter: they start in seconds and use far less memory.\"",
         "references": [
           "https://docs.docker.com/get-started/docker-overview/",
           "https://docs.docker.com/get-started/"
@@ -37,9 +38,10 @@
       "description": "What you build, ship and run.",
       "category": "pratica",
       "explanation": {
-        "text": "**Problem:** it is easy to mix up the words: what exactly do you build, push to a registry and run?\n\n**Concept:** an image is a read-only template made of layers; each Dockerfile instruction adds one. It is identified by `name:tag` (and an immutable digest). A container is an image plus a thin writable layer and a running process. Many containers can run from one image, and removing a container deletes its writable layer.\n\n**How it works:** Dockerfile → `docker build` → image → `docker push` to a registry → `docker run` → container.",
-        "code": "# Dockerfile for a Spring Boot application\nFROM eclipse-temurin:21-jre\nCOPY target/app.jar app.jar\nENTRYPOINT [\"java\", \"-jar\", \"app.jar\"]\n\ndocker build -t shop-api:1.4.0 .     # Dockerfile -> image\ndocker images                        # local images\ndocker run -d --name api shop-api:1.4.0   # image -> container\ndocker ps                            # running containers",
+        "text": "**Problem:** build, push, pull, run, image, container... The words get mixed up. What exactly do you build, what do you send to the registry, and what is actually running?\n\n**Concept:** the relationship is like a **class and its objects**, or a recipe and the cakes baked from it.\n\nAn **image** is the recipe: a **read-only** template. It is made of **layers** stacked on top of each other, one per instruction in the **Dockerfile** (the text file with the build steps). It's named `name:tag`, such as `shop-api:1.4.0`.\n\nA **container** is a cake: an image brought to life, with a running process and a thin **writable layer** on top for whatever the program writes. You can run many containers from one image, each with its own writable layer.\n\nWhen you **delete a container**, its writable layer goes with it. The image is untouched, and so is any other container.\n\n**How it works:** the life cycle always goes the same way. **Dockerfile** → `docker build` → **image** → `docker push` to a registry → (on the server) `docker pull` → `docker run` → **container**. You change the application by building a new image with a new tag, never by editing a running container.",
+        "code": "# Dockerfile: the build steps\nFROM eclipse-temurin:21-jre                # layer 1: Java 21 on a small Linux\nCOPY target/app.jar app.jar                # layer 2: our application\nENTRYPOINT [\"java\", \"-jar\", \"app.jar\"]     # how to start it\n\ndocker build -t shop-api:1.4.0 .           # Dockerfile -> image\ndocker images\n# REPOSITORY  TAG    IMAGE ID      SIZE\n# shop-api    1.4.0  7d1e9b2c4a11  285MB\n\ndocker run -d --name api-1 -p 8080:8080 shop-api:1.4.0   # image -> container\ndocker run -d --name api-2 -p 8081:8080 shop-api:1.4.0   # a second container, same image\ndocker ps\n# NAMES   IMAGE           STATUS\n# api-2   shop-api:1.4.0  Up 3 seconds\n# api-1   shop-api:1.4.0  Up 9 seconds\n\ndocker rm -f api-1                         # container gone; image and api-2 untouched\ndocker push ghcr.io/shop/shop-api:1.4.0    # the image goes to a registry (after tagging it with that name)",
         "interviewQuestion": "What is the difference between an image and a container?",
+        "interviewAnswer": "\"An image is a read-only template built from a Dockerfile, made of layers and identified by a name and tag. A container is a running instance of an image, with its own process and a thin writable layer on top. It's like a class and its objects: I can run many containers from one image, and deleting a container doesn't affect the image.\"",
         "references": [
           "https://docs.docker.com/reference/dockerfile/",
           "https://docs.docker.com/get-started/docker-concepts/the-basics/what-is-an-image/"
@@ -56,9 +58,10 @@
       "description": "Running the application and its dependencies with one command.",
       "category": "ferramentas",
       "explanation": {
-        "text": "**Problem:** the application needs PostgreSQL and Redis locally. That is three long `docker run` commands, in the right order, typed differently by every developer.\n\n**Concept:** a `compose.yaml` file describes the services, their configuration, networks and volumes. `docker compose up` starts everything, and the services reach each other by service name on a shared network.\n\n**How it works:** commit the file with the project, so anyone can start the full environment with one command. `docker compose down` stops and removes the containers.",
-        "code": "# compose.yaml\nservices:\n  app:\n    image: shop-api:1.4.0\n    ports:\n      - \"8080:8080\"\n    environment:\n      SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/shop\n      SPRING_DATA_REDIS_HOST: cache\n  db:\n    image: postgres:16\n    environment:\n      POSTGRES_DB: shop\n      POSTGRES_PASSWORD: secret\n  cache:\n    image: redis:7\n\ndocker compose up -d       # start everything in the background\ndocker compose logs -f app\ndocker compose down",
+        "text": "**Problem:** to run the application locally you need PostgreSQL and Redis too. That's three long `docker run` commands, with the right ports, passwords and names, in the right order. Every developer types them slightly differently, and the new colleague spends their first day getting it to work.\n\n**Concept:** **Docker Compose** describes the whole set of containers in one file, `compose.yaml`: which **services** there are (the app, the database, the cache), which image each uses, their ports, their environment variables. It's like a restaurant's set menu: instead of ordering five dishes one by one, you order \"menu number 3\".\n\n`docker compose up` starts all of them. `docker compose down` stops and removes them.\n\nCompose also creates a private **network** for them, where each service can reach the others **by its service name**. The app connects to the database at `db:5432`, not at `localhost`. Inside a container, `localhost` means *that container itself*, not your laptop.\n\n**How it works:** commit `compose.yaml` with the project. Then every developer, and CI, starts the full environment with one command, identical for everyone. `docker compose logs -f app` follows one service's logs.",
+        "code": "# compose.yaml\nservices:\n  app:\n    image: shop-api:1.4.0\n    ports:\n      - \"8080:8080\"                                         # laptop:container\n    environment:\n      SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/shop # \"db\" = the service below\n      SPRING_DATA_REDIS_HOST: cache\n  db:\n    image: postgres:16\n    environment:\n      POSTGRES_DB: shop\n      POSTGRES_PASSWORD: secret\n  cache:\n    image: redis:7\n\ndocker compose up -d        # start all three in the background\ndocker compose ps           # app, db and cache: running\ndocker compose logs -f app  # follow the app's logs\ndocker compose down         # stop and remove them",
         "interviewQuestion": "How does Docker Compose help with local development of a Spring Boot application?",
+        "interviewAnswer": "\"Compose describes the app and its dependencies, like PostgreSQL and Redis, in one `compose.yaml`, so any developer starts the whole environment with `docker compose up`. The services share a network and reach each other by service name, so the Spring datasource URL points to `db:5432`. Configuration comes from environment variables, and the file is versioned with the code, so everyone and CI run the same setup.\"",
         "references": [
           "https://docs.docker.com/compose/"
         ]
@@ -74,9 +77,10 @@
       "description": "One team responsible for building and running the software.",
       "category": "conceitos",
       "explanation": {
-        "text": "**Problem:** developers \"throw code over the wall\" to operations. Releases happen every few months, deploys are manual and painful, and when production breaks each side blames the other.\n\n**Concept:** DevOps is a culture plus a set of practices: the people who build the software also share responsibility for running it. The practices include CI/CD, infrastructure as code, monitoring, small and frequent releases, and blameless postmortems. The DORA metrics measure the result.\n\n**How it works:** work flows in a loop — plan, code, build, test, release, deploy, operate, monitor — and what you learn in production feeds the next plan.",
-        "code": "Before DevOps                              With DevOps\n- a release every 3 months                 - small changes, deployed daily\n- manual deploy with a 40-step runbook     - an automated pipeline, same steps every time\n- ops meets the app on go-live day         - the team that builds it also runs it\n- outage: who is to blame?                 - outage: blameless postmortem, fix the process",
+        "text": "**Problem:** developers finish the code and \"throw it over the wall\" to the operations team, who must install and run it. Releases happen every three months, a deploy is a 40-step manual checklist on a Saturday night, and when production breaks, each side blames the other.\n\n**Concept:** **DevOps** (development + operations) is first of all a **culture**: the people who build the software share responsibility for running it in production. \"You build it, you run it.\" There is no wall to throw things over.\n\nThe culture comes with **practices** that make it work.\n\n**CI/CD**: every change is built, tested and delivered by an automated pipeline, the same way every time.\n\n**Infrastructure as code**: servers and networks are described in versioned files, not configured by hand.\n\n**Monitoring**: the team watches its own service in production, with metrics, logs and alerts.\n\n**Small, frequent releases**: a small change is easy to check and easy to undo.\n\n**Blameless postmortems**: after an outage, the question is \"what in our process let this happen?\", not \"who did it?\". People report problems honestly when they aren't punished for them.\n\nFour **DORA metrics** measure the result: how often you deploy, how long a change takes to reach production, how often deploys fail, and how fast you recover.\n\n**How it works:** work flows in a loop: plan, code, build, test, release, deploy, operate, monitor. What you learn in production feeds the next plan.",
+        "code": "Before DevOps                              With DevOps\n- a release every 3 months                 - small changes, deployed daily\n- manual deploy, 40-step checklist         - an automated pipeline, same steps every time\n- ops meets the app on go-live day         - the team that builds it also runs it\n- outage: \"who is to blame?\"               - outage: blameless postmortem, fix the process\n- \"it worked in test\"                      - the same image in test and production\n\nThe loop\n  plan -> code -> build -> test -> release -> deploy -> operate -> monitor\n    ^                                                                  |\n    └────────────── what production teaches goes into the plan ───────┘\n\nDORA metrics\n  deployment frequency       how often we deploy               (daily or more is elite)\n  lead time for changes      commit -> production              (less than a day)\n  change failure rate        deploys that cause a problem      (low)\n  time to restore service    how fast we recover from failure  (less than an hour)",
         "interviewQuestion": "How does a DevOps culture improve collaboration between teams?",
+        "interviewAnswer": "\"DevOps removes the wall between development and operations: the team that builds a service also deploys and runs it, so both goals, shipping fast and staying stable, belong to the same people. Shared practices make that work: CI/CD pipelines, infrastructure as code, shared monitoring and alerts, and blameless postmortems that fix the process instead of blaming people. Teams then improve together, measured by the DORA metrics.\"",
         "references": [
           "https://aws.amazon.com/devops/what-is-devops/",
           "https://dora.dev/"
@@ -111,9 +115,10 @@
       "description": "Keeping data and connecting containers.",
       "category": "pratica",
       "explanation": {
-        "text": "**Problem:** you recreate the database container and every record is gone. And the application cannot find the database container.\n\n**Concept:** containers are ephemeral: whatever is written to a container's filesystem disappears when it is removed. Volumes managed by Docker keep data outside the container's life cycle, which is what a database needs. User-defined networks — Compose creates one automatically — let containers find each other by service name: the application connects to `db:5432`, not to localhost.\n\n**How it works:** `depends_on` only orders the startup; with a `healthcheck` and `condition: service_healthy`, the application waits until the database accepts connections.",
-        "code": "# compose.yaml\nservices:\n  db:\n    image: postgres:16\n    environment:\n      POSTGRES_PASSWORD: secret\n    volumes:\n      - pg-data:/var/lib/postgresql/data\n    healthcheck:\n      test: [\"CMD-SHELL\", \"pg_isready -U postgres\"]\n      interval: 5s\n      retries: 10\n  app:\n    image: shop-api:1.4.0\n    environment:\n      SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/postgres\n    depends_on:\n      db:\n        condition: service_healthy   # waits until the database is ready\n\nvolumes:\n  pg-data:",
+        "text": "**Problem:** you recreate the database container to change a setting, and every order and customer is gone. Separately, the application can't find the database: \"Connection refused to localhost:5432\".\n\n**Concept:** containers are **disposable**. Anything a container writes to its own filesystem disappears when the container is removed, by design, so you can replace containers freely. That is fine for the application, but a database must keep its data.\n\nA **volume** is storage that Docker keeps **outside** the container's life. You attach it at a folder inside the container (for PostgreSQL, `/var/lib/postgresql/data`). Remove and recreate the container, attach the same volume, and the data is still there. Like a USB drive: the computer can be replaced, the drive keeps the files.\n\nA **network** connects containers. On a network you create (Compose makes one automatically), containers find each other **by name**: the app connects to `db:5432`. Using `localhost` inside a container points at the container itself, which is why the app couldn't find the database.\n\nOne more trap: **`depends_on`** only makes the database container **start first**. PostgreSQL still needs a few seconds before it accepts connections, and the app may crash trying too early.\n\n**How it works:** give the database a **healthcheck** (a command that says \"ready\") and make the app wait with `condition: service_healthy`.",
+        "code": "# compose.yaml\nservices:\n  db:\n    image: postgres:16\n    environment:\n      POSTGRES_PASSWORD: secret\n    volumes:\n      - pg-data:/var/lib/postgresql/data         # data lives in the volume\n    healthcheck:\n      test: [\"CMD-SHELL\", \"pg_isready -U postgres\"]\n      interval: 5s\n      retries: 10\n  app:\n    image: shop-api:1.4.0\n    environment:\n      SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/postgres   # by name, not localhost\n    depends_on:\n      db:\n        condition: service_healthy               # wait until the database is ready\n\nvolumes:\n  pg-data:\n\ndocker compose down         # containers removed, volume kept: data survives\ndocker compose up -d        # same data back\ndocker compose down -v      # -v also deletes the volumes: data gone",
         "interviewQuestion": "How do you persist data from a database running in a container?",
+        "interviewAnswer": "\"I mount a named volume at the database's data directory, for PostgreSQL `/var/lib/postgresql/data`, so the data lives outside the container's life cycle and survives when the container is removed or upgraded. I don't rely on the container's writable layer, and I'm careful with `docker compose down -v`, which deletes volumes. In production, databases usually run as a managed service, or with persistent volumes and backups.\"",
         "references": [
           "https://docs.docker.com/engine/storage/volumes/",
           "https://docs.docker.com/compose/how-tos/networking/"
@@ -130,9 +135,10 @@
       "description": "Building, running and debugging containers day to day.",
       "category": "pratica",
       "explanation": {
-        "text": "**Problem:** a container does not start, or starts and stops right away. Where do you look?\n\n**Concept:** `docker ps -a` shows every container with its status and exit code; `docker logs` shows what the application printed; `docker exec` runs a command (such as a shell) inside a running container; `docker inspect` shows the full configuration — environment variables, ports, volumes.\n\n**How it works:** debug in that order: status and exit code, then logs, then inspect the configuration. Common causes: a port already in use, a missing environment variable, an application listening only on 127.0.0.1 inside the container.",
-        "code": "docker build -t shop-api:1.0 .\ndocker run -d --name api -p 8080:8080 shop-api:1.0\ndocker ps -a                    # status and exit code\ndocker logs -f api              # follow the logs\ndocker exec -it api sh          # a shell inside the container\ndocker inspect api              # full configuration\ndocker image prune              # remove unused images",
+        "text": "**Problem:** you start the container and it doesn't work. Maybe it isn't running at all, maybe it starts and stops a second later. Where do you look?\n\n**Concept:** four commands, used in this order, solve most cases. Like a doctor: first check whether the patient is alive, then ask what hurts, then examine.\n\n**`docker ps -a`**: is it running? Without `-a` you only see running containers; with `-a` you also see the ones that stopped, with their **exit code**. `Exited (1)` means the application failed; `Exited (137)` means it was killed, often for running out of memory.\n\n**`docker logs name`**: what did the application print? The Java stack trace explaining the crash is almost always here. `-f` follows new lines.\n\n**`docker exec -it name sh`**: open a shell **inside** a running container, to look around: are the files there? Can it reach the database?\n\n**`docker inspect name`**: the full configuration: environment variables, ports, volumes, network. \"Is that variable really set?\"\n\n**How it works:** the usual causes: a **port already in use** on the host; a **missing environment variable**, such as the database password; or the application listening only on `127.0.0.1` **inside** the container, so the published port leads nowhere. It must listen on `0.0.0.0`.",
+        "code": "docker run -d --name api -p 8080:8080 shop-api:1.0\n\ndocker ps -a                    # 1. is it running? what was the exit code?\n# NAMES  IMAGE         STATUS\n# api    shop-api:1.0  Exited (1) 5 seconds ago          <- it crashed\n\ndocker logs api                 # 2. what did it say?\n# ***************************\n# APPLICATION FAILED TO START\n# ***************************\n# Description: Failed to configure a DataSource: 'url' attribute is not specified\n\ndocker inspect api --format '{{.Config.Env}}'     # 3. which variables does it have?\n# [PATH=/usr/local/sbin:... JAVA_HOME=/opt/java/openjdk]   <- no SPRING_DATASOURCE_URL\n\ndocker rm api\ndocker run -d --name api -p 8080:8080 \\\n  -e SPRING_DATASOURCE_URL=jdbc:postgresql://db:5432/shop shop-api:1.0\n\ndocker exec -it api sh          # 4. a shell inside the running container\ndocker logs -f api              # follow it live\ndocker image prune              # clean up unused images",
         "interviewQuestion": "Which commands do you use to debug a container that will not start?",
+        "interviewAnswer": "\"First `docker ps -a` to see the status and exit code, since 137 usually means it was killed for memory. Then `docker logs` for the application's own error, which is usually the answer. Then `docker inspect` to check the environment variables, ports and volumes it actually got. If it stays up long enough, `docker exec -it` gives me a shell inside to check files and connectivity.\"",
         "references": [
           "https://docs.docker.com/reference/cli/docker/"
         ]
@@ -148,9 +154,10 @@
       "description": "Smaller, faster and safer images.",
       "category": "boas-praticas",
       "explanation": {
-        "text": "**Problem:** images of 800 MB that take minutes to build, run as root and carry a password in one of their layers.\n\n**Concept:** use a small base image with a fixed version (`eclipse-temurin:21-jre`, never `latest`); order instructions from least to most frequently changed to reuse the layer cache; use `.dockerignore` to keep `target/` and `.git` out of the build; run as a non-root user; never put secrets in the image — every layer can be read. Multi-stage builds separate compiling from the final image.\n\n**How it works:** each instruction is a cached layer. When one changes, every layer after it is rebuilt — that is why dependencies go before the source code.",
-        "code": "FROM eclipse-temurin:21-jre\nWORKDIR /app\nRUN useradd --system app\nCOPY target/app.jar app.jar\nUSER app\nEXPOSE 8080\nENTRYPOINT [\"java\", \"-jar\", \"app.jar\"]",
+        "text": "**Problem:** the team's image is 800 MB, takes five minutes to rebuild after a one-line change, runs as the all-powerful root user, and one of its layers contains a database password that anyone who downloads the image can read.\n\n**Concept:** a few habits fix all of that.\n\n**A small base image with a fixed version.** `eclipse-temurin:21-jre` contains only what's needed to *run* Java, not to compile it. Never `latest`: it changes silently, so the same Dockerfile builds something different next month.\n\n**Order for the cache.** Each instruction creates a **layer**, and Docker reuses (caches) layers that haven't changed. But when one layer changes, **every layer after it is rebuilt**. So put what rarely changes (the base, the dependencies) first, and what changes all the time (your code) last.\n\n**`.dockerignore`**, like `.gitignore` for the build: keep `target/`, `.git` and `.env` out.\n\n**Don't run as root.** Create a normal user and switch to it with `USER`. If an attacker breaks into the application, they get a powerless user, not root.\n\n**No secrets in the image.** Every layer can be extracted and read, even if a later step deletes the file. Pass secrets as environment variables when the container *runs*.\n\n**Multi-stage builds** compile in a first, big image (with Maven and the JDK) and copy only the finished JAR into a small final image.\n\n**How it works:** check the size with `docker images` and the layers with `docker history`.",
+        "code": "# Multi-stage: build with the JDK, run on the small JRE\nFROM maven:3.9-eclipse-temurin-21 AS build\nWORKDIR /src\nCOPY pom.xml .\nRUN mvn -q dependency:go-offline           # dependencies: cached until pom.xml changes\nCOPY src ./src\nRUN mvn -q package -DskipTests             # only this reruns when the code changes\n\nFROM eclipse-temurin:21-jre                # small runtime image, fixed version\nWORKDIR /app\nRUN useradd --system app\nCOPY --from=build /src/target/*.jar app.jar\nUSER app                                   # not root\nEXPOSE 8080\nENTRYPOINT [\"java\", \"-jar\", \"app.jar\"]\n\n# .dockerignore\n# target/\n# .git\n# .env\n\n# Never: the password stays readable in the layer, even if deleted later\n# ENV DB_PASSWORD=prod-secret",
         "interviewQuestion": "Which practices make a Docker image smaller and more secure?",
+        "interviewAnswer": "\"I use a small, pinned base image like `eclipse-temurin:21-jre`, and a multi-stage build so the JDK and Maven stay out of the final image. I order instructions so dependencies are cached before the source code, add a `.dockerignore`, and run as a non-root user. Secrets never go into the image, because every layer can be read; they come from the environment at runtime.\"",
         "references": [
           "https://docs.docker.com/build/building/best-practices/"
         ]
@@ -159,6 +166,195 @@
         "text": "Copying all the source before downloading dependencies. Any code change invalidates the cache, so every build downloads all dependencies again. Copy the `pom.xml` and resolve dependencies first, then the code.",
         "code": "# WRONG: any code change re-downloads every dependency\nCOPY . .\nRUN mvn -q package\n\n# RIGHT: dependencies first (they change rarely), code last\nCOPY pom.xml .\nRUN mvn -q dependency:go-offline\nCOPY src src\nRUN mvn -q -DskipTests package"
       }
+    }
+  ],
+  "traps": [
+    {
+      "id": "manual-container-fix",
+      "section": "what-is-docker"
+    },
+    {
+      "id": "latest-tag",
+      "section": "images-and-containers"
+    },
+    {
+      "id": "localhost-in-compose",
+      "section": "docker-compose"
+    },
+    {
+      "id": "down-v",
+      "section": "volumes-and-networks"
+    },
+    {
+      "id": "bind-localhost",
+      "section": "essential-docker-commands"
+    },
+    {
+      "id": "deps-cache-order",
+      "section": "dockerfile-best-practices"
+    }
+  ],
+  "drills": [
+    {
+      "id": "api-dockerfile",
+      "code": "FROM maven:latest AS build\nWORKDIR /src\nCOPY . .\nRUN mvn -q -DskipTests package\n\nFROM eclipse-temurin:21-jre\nWORKDIR /app\nCOPY --from=build /src/target/orders-api.jar app.jar\nENV SERVER_ADDRESS=127.0.0.1\nEXPOSE 8080\nUSER 1000\nENTRYPOINT [\"java\", \"-jar\", \"app.jar\"]",
+      "findings": [
+        {
+          "lines": [
+            1
+          ],
+          "trap": "latest-tag",
+          "answer": "`maven:latest` moves: next month's build uses a different Maven and JDK, and you cannot tell which one built a given image. Pin a version (`maven:3.9-eclipse-temurin-21`)."
+        },
+        {
+          "lines": [
+            3
+          ],
+          "trap": "deps-cache-order",
+          "answer": "Copying all the source before building means any code change invalidates the cache, so every build downloads all dependencies again. Copy `pom.xml`, run `mvn dependency:go-offline`, then copy `src`."
+        },
+        {
+          "lines": [
+            9
+          ],
+          "trap": "bind-localhost",
+          "answer": "With `server.address` set to `127.0.0.1`, the app listens only inside the container: the published port connects to nothing (\"connection reset\"). Listen on all interfaces (leave the default `0.0.0.0`)."
+        }
+      ]
+    },
+    {
+      "id": "compose-local",
+      "code": "services:\n  api:\n    image: shop/orders-api:latest\n    ports:\n      - \"8080:8080\"\n    environment:\n      SPRING_DATASOURCE_URL: jdbc:postgresql://localhost:5432/shop\n      SERVER_ADDRESS: 127.0.0.1\n    depends_on:\n      - db\n  db:\n    image: postgres:16\n    environment:\n      POSTGRES_DB: shop\n      POSTGRES_PASSWORD: local-only\n    volumes:\n      - db-data:/var/lib/postgresql/data\n\nvolumes:\n  db-data:",
+      "findings": [
+        {
+          "lines": [
+            3
+          ],
+          "trap": "latest-tag",
+          "answer": "`latest` changes under you: two developers running this file get different versions, and nobody knows which one. Use a version tag (`shop/orders-api:1.8.0`)."
+        },
+        {
+          "lines": [
+            7
+          ],
+          "trap": "localhost-in-compose",
+          "answer": "Inside the `api` container, `localhost` is the container itself, so the connection is refused. Use the service name: `jdbc:postgresql://db:5432/shop`."
+        },
+        {
+          "lines": [
+            8
+          ],
+          "trap": "bind-localhost",
+          "answer": "The app listens on the container's loopback, which the published port cannot reach. Do not set `SERVER_ADDRESS` (or set `0.0.0.0`)."
+        }
+      ]
+    },
+    {
+      "id": "local-ops",
+      "code": "docker compose down -v\ndocker compose up -d\ndocker exec -it shop-api sh -c \"sed -i 's/maximum-pool-size: 10/maximum-pool-size: 30/' /app/config/application.yml\"\ndocker restart shop-api\ndocker run -d --name reports shop/reports:latest",
+      "findings": [
+        {
+          "lines": [
+            1
+          ],
+          "trap": "down-v",
+          "answer": "`-v` also deletes the named volumes: the local database and everything in it are gone. Plain `docker compose down` removes the containers and keeps the data."
+        },
+        {
+          "lines": [
+            3
+          ],
+          "trap": "manual-container-fix",
+          "answer": "Editing a file inside the running container works until the container is recreated, then the change is gone, and nobody else has it. Change the configuration in the repository (or an environment variable) and recreate the container."
+        },
+        {
+          "lines": [
+            5
+          ],
+          "trap": "latest-tag",
+          "answer": "`latest` gives whatever was pushed last. Run a specific version so you know what is running and can go back to it."
+        }
+      ]
+    },
+    {
+      "id": "payments-dockerfile",
+      "code": "FROM eclipse-temurin:21-jdk AS build\nWORKDIR /src\nCOPY . .\nRUN ./mvnw -q -DskipTests package\n\nFROM eclipse-temurin:21-jre\nWORKDIR /app\nCOPY --from=build /src/target/payments-api.jar app.jar\nEXPOSE 8080\nUSER 1000\nENTRYPOINT [\"java\", \"-Dserver.address=localhost\", \"-jar\", \"app.jar\"]",
+      "findings": [
+        {
+          "lines": [
+            3
+          ],
+          "trap": "deps-cache-order",
+          "answer": "Everything is copied before the build, so changing one line of code re-downloads every dependency. Copy the wrapper and `pom.xml` first, resolve dependencies, then copy `src`."
+        },
+        {
+          "lines": [
+            11
+          ],
+          "trap": "bind-localhost",
+          "answer": "`server.address=localhost` makes the app unreachable from outside the container, even with the port published. Remove it."
+        }
+      ]
+    },
+    {
+      "id": "compose-with-cache",
+      "code": "services:\n  catalog:\n    image: shop/catalog:2.1.0\n    environment:\n      SPRING_DATA_REDIS_HOST: localhost\n      SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/catalog\n    depends_on:\n      - redis\n      - db\n  redis:\n    image: redis:latest\n  db:\n    image: postgres:16\n    environment:\n      POSTGRES_DB: catalog\n      POSTGRES_PASSWORD: local-only",
+      "findings": [
+        {
+          "lines": [
+            5
+          ],
+          "trap": "localhost-in-compose",
+          "answer": "Redis runs in its own container; `localhost` inside `catalog` is `catalog` itself. Use `redis` as the host name."
+        },
+        {
+          "lines": [
+            11
+          ],
+          "trap": "latest-tag",
+          "answer": "`redis:latest` can jump a major version on the next pull. Pin it (`redis:7.4`)."
+        }
+      ]
+    },
+    {
+      "id": "catalog-dockerfile",
+      "code": "FROM gradle:jdk21 AS build\nWORKDIR /src\nCOPY . .\nRUN gradle --no-daemon -q bootJar\n\nFROM eclipse-temurin:latest\nWORKDIR /app\nCOPY --from=build /src/build/libs/catalog.jar app.jar\nUSER 1000\nENTRYPOINT [\"java\", \"-jar\", \"app.jar\"]",
+      "findings": [
+        {
+          "lines": [
+            3
+          ],
+          "trap": "deps-cache-order",
+          "answer": "The whole project is copied before the build, so editing one class invalidates the cache and Gradle downloads every dependency again. Copy the build files (`settings.gradle`, `build.gradle`, the wrapper) first, resolve dependencies, then copy `src`."
+        },
+        {
+          "lines": [
+            6
+          ],
+          "trap": "latest-tag",
+          "answer": "The runtime image is `latest`: a rebuild can silently move to a new Java major. Pin `eclipse-temurin:21-jre`."
+        }
+      ]
+    },
+    {
+      "id": "reset-local",
+      "code": "# the local database has odd test data; start clean, keep the app config\ndocker compose down -v\ndocker compose up -d\ndocker exec -it shop-db psql -U shop -c \"ALTER SYSTEM SET max_connections = 300\"\ndocker restart shop-db",
+      "findings": [
+        {
+          "lines": [
+            2
+          ],
+          "trap": "down-v",
+          "answer": "`-v` deletes every named volume of the project, not only the test data: other databases, the Kafka data and the uploads volume go with it. Remove the specific data (or the one volume) you mean to reset."
+        },
+        {
+          "lines": [
+            4
+          ],
+          "trap": "manual-container-fix",
+          "answer": "A setting changed by hand inside the container is not in the repository: a teammate never gets it, and the next `down -v` or new machine loses it. Put it in the Compose file (`command: postgres -c max_connections=300`)."
+        }
+      ]
     }
   ]
 }

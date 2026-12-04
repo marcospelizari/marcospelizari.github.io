@@ -102,5 +102,178 @@
         "code": "// WRONG: released 9 months ago, still in the code\nif (flags.isEnabled(\"new-shipping-calculation\", user)) { ... } else { ... }\n\n// RIGHT: after 100% rollout, delete the flag and the old branch\nreturn newFlow(order);"
       }
     }
+  ],
+  "traps": [
+    {
+      "id": "print-secret",
+      "section": "secrets-in-the-pipeline"
+    },
+    {
+      "id": "build-per-env",
+      "section": "environments-and-promotion"
+    },
+    {
+      "id": "reusable-at-main",
+      "section": "reusable-pipelines"
+    },
+    {
+      "id": "stale-flag",
+      "section": "feature-flags"
+    }
+  ],
+  "drills": [
+    {
+      "id": "two-builds",
+      "code": "name: deploy\non:\n  push:\n    branches: [main]\n  pull_request:\n\njobs:\n  deploy-staging:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: ./mvnw -B package && docker build -t ghcr.io/shop/orders:staging .\n      - run: echo \"${{ secrets.REGISTRY_TOKEN }}\" | base64\n      - run: ./deploy.sh staging ghcr.io/shop/orders:staging\n  deploy-production:\n    needs: deploy-staging\n    if: github.ref == 'refs/heads/main'\n    runs-on: ubuntu-latest\n    environment: production\n    steps:\n      - uses: actions/checkout@v4\n      - run: ./mvnw -B package && docker build -t ghcr.io/shop/orders:prod .\n      - run: ./deploy.sh production ghcr.io/shop/orders:prod",
+      "findings": [
+        {
+          "lines": [
+            12,
+            22
+          ],
+          "trap": "build-per-env",
+          "answer": "Staging and production each build their own image: the binary in production was never tested in staging. Build once (tagged with the commit SHA) and promote that same image through every environment."
+        },
+        {
+          "lines": [
+            13
+          ],
+          "trap": "print-secret",
+          "answer": "GitHub masks the exact secret value, not a transformed one: the Base64 form is printed in the log in clear text. Never print secrets; pass them to the tool as environment variables."
+        },
+        {
+          "lines": [
+            18
+          ],
+          "trap": "no-concurrency",
+          "answer": "Production deploys are not serialized; two merges can deploy at the same time and finish in the wrong order. Add a `concurrency` group."
+        }
+      ]
+    },
+    {
+      "id": "service-ci",
+      "code": "name: ci\non:\n  pull_request:\n  push:\n    branches: [main]\n\njobs:\n  build:\n    uses: shop/pipelines/.github/workflows/java-service.yml@main\n    with:\n      java-version: '21'\n    secrets: inherit\n  sonar:\n    needs: build\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: |\n          echo \"token prefix: ${SONAR_TOKEN:0:8}\"\n          ./mvnw -B sonar:sonar\n        env:\n          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}",
+      "findings": [
+        {
+          "lines": [
+            9
+          ],
+          "trap": "reusable-at-main",
+          "answer": "Calling the shared workflow from `@main`: every change in the central repository instantly reaches this pipeline, and one mistake breaks thirty services at once. Pin a released version (`@v3`, or a commit SHA)."
+        },
+        {
+          "lines": [
+            19
+          ],
+          "trap": "print-secret",
+          "answer": "Part of a secret is not masked: GitHub only hides the full value, so the first eight characters are printed and the remaining search space shrinks. Do not print secrets in any form."
+        }
+      ]
+    },
+    {
+      "id": "promote-release",
+      "code": "name: release\non:\n  push:\n    tags: ['v*']\n\njobs:\n  staging:\n    uses: shop/pipelines/.github/workflows/deploy.yml@main\n    with: { environment: staging, image: 'ghcr.io/shop/checkout:${{ github.ref_name }}' }\n    secrets: inherit\n  production:\n    needs: staging\n    runs-on: ubuntu-latest\n    environment: production\n    steps:\n      - uses: actions/checkout@v4\n      - run: docker build -t ghcr.io/shop/checkout:${{ github.ref_name }}-prod .\n      - run: |\n          curl -fsS -u \"deploy:${{ secrets.DEPLOY_PASSWORD }}\" https://deploy.internal/api/checkout -d \"tag=${{ github.ref_name }}-prod\" -v",
+      "findings": [
+        {
+          "lines": [
+            8
+          ],
+          "trap": "reusable-at-main",
+          "answer": "The deploy workflow comes from `main` of the shared repository: a change merged there changes how this release deploys, with no review here. Pin a version."
+        },
+        {
+          "lines": [
+            17
+          ],
+          "trap": "build-per-env",
+          "answer": "Production rebuilds the image instead of deploying the one that passed staging; it may differ (new base image, new dependency). Promote the same image."
+        },
+        {
+          "lines": [
+            19
+          ],
+          "trap": "print-secret",
+          "answer": "`curl -v` prints the request headers, including the Basic `Authorization` header: the password, Base64-encoded, which masking does not catch. Drop `-v`, and pass credentials in a way that is never echoed."
+        }
+      ]
+    },
+    {
+      "id": "mobile-backend",
+      "code": "name: mobile-backend\non:\n  pull_request:\n  push:\n    branches: [main]\n\njobs:\n  checks:\n    uses: shop/pipelines/.github/workflows/java-checks.yml@main\n  deploy-dev:\n    needs: checks\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: docker build --build-arg PROFILE=dev -t ghcr.io/shop/mobile-backend:dev-${{ github.sha }} .\n      - run: ./deploy.sh dev ghcr.io/shop/mobile-backend:dev-${{ github.sha }}\n  deploy-prod:\n    needs: deploy-dev\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: docker build --build-arg PROFILE=prod -t ghcr.io/shop/mobile-backend:prod-${{ github.sha }} .\n      - run: ./deploy.sh prod ghcr.io/shop/mobile-backend:prod-${{ github.sha }}",
+      "findings": [
+        {
+          "lines": [
+            9
+          ],
+          "trap": "reusable-at-main",
+          "answer": "The shared checks follow `main` of another repository: an untested change there can break or silently weaken this pipeline. Pin a tag or SHA."
+        },
+        {
+          "lines": [
+            15,
+            22
+          ],
+          "trap": "build-per-env",
+          "answer": "One image per environment, built with a different profile: production runs a binary nobody tested. Build one image and give it the environment's configuration at runtime (environment variables, ConfigMaps)."
+        }
+      ]
+    },
+    {
+      "id": "shipping-flags",
+      "code": "@Service\nclass ShippingService {\n\n    private final FeatureFlags flags;\n    private final CarrierClient carrier;\n\n    ShippingService(FeatureFlags flags, CarrierClient carrier) {\n        this.flags = flags;\n        this.carrier = carrier;\n    }\n\n    // \"new-shipping-calculation\": 100% of users since March of last year\n    Money cost(Order order) {\n        if (flags.isEnabled(\"new-shipping-calculation\", order.customerId())) {\n            return carrier.quote(order.address(), order.weight());\n        }\n        return Money.of(order.weight().kilograms() * 2.5, \"EUR\");\n    }\n}\n\nclass ShippingServiceTest {\n\n    @Test\n    void quotesFromTheCarrier() {\n        ShippingService service = new ShippingService(FeatureFlags.allOn(), new FakeCarrier());\n        assertNotNull(service.cost(OrderFixtures.oneBook()));\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            14,
+            17
+          ],
+          "trap": "stale-flag",
+          "answer": "The flag has been at 100% for over a year, so the old branch is dead code that still has to be read, kept compiling and, in theory, tested. Delete the flag and the old calculation."
+        },
+        {
+          "lines": [
+            24,
+            26
+          ],
+          "trap": "no-assert-tests",
+          "answer": "`assertNotNull` passes for any cost, right or wrong: the test covers the method without checking it. Assert the expected amount from the fake carrier."
+        }
+      ]
+    },
+    {
+      "id": "checkout-flags",
+      "code": "@Service\nclass CheckoutService {\n\n    private final FeatureFlags flags;\n    private final PaymentGateway gateway;\n    private final LegacyPaymentGateway legacyGateway;\n\n    CheckoutService(FeatureFlags flags, PaymentGateway gateway, LegacyPaymentGateway legacyGateway) {\n        this.flags = flags;\n        this.gateway = gateway;\n        this.legacyGateway = legacyGateway;\n    }\n\n    Receipt pay(Cart cart) {\n        if (flags.isEnabled(\"payments-v2\")) {\n            return gateway.charge(cart.total(), cart.customerId());\n        }\n        return legacyGateway.charge(cart.total().doubleValue(), cart.customerId());\n    }\n}\n\nclass CheckoutServiceTest {\n\n    @Test\n    void paysThroughTheNewGateway() {\n        FakeGateway gateway = new FakeGateway();\n        CheckoutService service = new CheckoutService(FeatureFlags.allOn(), gateway, new FakeLegacyGateway());\n        service.pay(CartFixtures.twoItems());\n    }\n}\n// flags.yml\n//   payments-v2:        { enabled: true, rollout: 100, created: 2023-02-01 }\n//   express-checkout:   { enabled: true, rollout: 25,  created: 2024-10-12 }",
+      "findings": [
+        {
+          "lines": [
+            15
+          ],
+          "trap": "stale-flag",
+          "answer": "`payments-v2` was created years ago and is at 100%: the legacy gateway and its branch should be gone. Turning the flag off now would send payments through code nobody has run in years. Remove the flag and the old path. (`express-checkout` is a live rollout and is fine.)"
+        },
+        {
+          "lines": [
+            25,
+            28
+          ],
+          "trap": "no-assert-tests",
+          "answer": "The test calls `pay` and checks nothing: not the receipt, not what the fake gateway was charged. It passes even if the wrong gateway or amount is used. Assert the receipt and `gateway.charges()`."
+        }
+      ]
+    },
+    {
+      "id": "pricing-flags",
+      "code": "@Service\nclass PricingService {\n\n    private final FeatureFlags flags;\n\n    PricingService(FeatureFlags flags) {\n        this.flags = flags;\n    }\n\n    BigDecimal discount(Customer customer, BigDecimal total) {\n        boolean tiered = flags.isEnabled(\"tiered-discount-2022\");\n        boolean loyalty = flags.isEnabled(\"loyalty-discount-2023\");\n        if (tiered && loyalty) return total.multiply(new BigDecimal(\"0.15\"));\n        if (tiered) return total.multiply(new BigDecimal(\"0.10\"));\n        if (loyalty) return total.multiply(new BigDecimal(\"0.05\"));\n        return BigDecimal.ZERO;\n    }\n}\n\nclass PricingServiceTest {\n\n    @Test\n    void givesTheCombinedDiscount() {\n        PricingService service = new PricingService(FeatureFlags.allOn());\n        assertThat(service.discount(Customer.gold(), new BigDecimal(\"100.00\")))\n                .isEqualByComparingTo(\"15.00\");\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            11,
+            12
+          ],
+          "trap": "stale-flag",
+          "answer": "Two old flags give four combinations, and the test checks only one (both on). Nobody knows whether turning one off still works. Flags that finished their rollout should be removed together with the branches they guard."
+        }
+      ]
+    }
   ]
 }

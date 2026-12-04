@@ -20,9 +20,10 @@
       "description": "A structure where everyone knows where things go.",
       "category": "boas-praticas",
       "explanation": {
-        "text": "**Problem:** a new developer opens the project and finds `Util2`, 800-line services and no way to tell where a new class should go.\n\n**Concept:** a consistent structure — packages by feature, with controller, service and repository inside — plus names that reveal intent and small classes with one responsibility. Javadoc is for public APIs and non-obvious decisions, not for repeating what the code says.\n\n**How it works:** when you add something, put it next to the feature it belongs to. Controllers return DTOs, never entities.",
+        "text": "**Problem:** a new developer opens the project and finds classes called `Util2` and `Helper`, an 800-line `MainService`, and no clue where a new class should go. Every change starts with half an hour of searching.\n\n**Concept:** a well-organised project works like a well-organised kitchen: you can find the knives without asking.\n\n**Packages by feature.** Group the code by what it does for the business: `orders`, `catalog`, `payments`. Inside each, the controller, service, repository and DTOs of that feature. Everything about orders is in one place, instead of scattered across giant `controllers/` and `services/` folders.\n\n**Names that say what things are.** `OrderService`, `CreateOrderRequest`. Not `Manager`, `Util`, `Data`.\n\n**Small classes with one job.** An 800-line service does ten things. Split it by responsibility.\n\n**Controllers return DTOs, never entities**, so the database structure doesn't leak into the API.\n\n**Javadoc** is for **public APIs** and decisions that aren't obvious. A comment saying \"returns the products\" on a method called `listProducts` adds nothing.\n\n**How it works:** when you add something, put it next to the feature it belongs to, and follow the patterns already in the project, even if you'd have chosen differently. Consistency is worth more than any one person's preference.",
         "code": "com.shop\n ├── orders\n │    ├── OrderController\n │    ├── OrderService\n │    ├── OrderRepository\n │    └── dto/ (CreateOrderRequest, OrderResponse)\n └── catalog\n      └── ...\n\n/**\n * Lists the products of a category.\n * @param category the category slug, e.g. \"books\"\n * @return the products, as DTOs (not entities)\n */\n@GetMapping(\"/products\")\npublic List<ProductResponse> listByCategory(@RequestParam String category) {\n    return service.listByCategory(category);\n}",
         "interviewQuestion": "How do you organize the code of a backend project?",
+        "interviewAnswer": "\"I organise packages by feature, like `orders` or `catalog`, each with its controller, service, repository and DTOs, rather than by technical layer across the whole app. I keep classes small with one responsibility and intention-revealing names, return DTOs instead of entities, and keep the project's existing conventions consistent. A new developer should be able to guess where something lives.\"",
         "references": [
           "https://martinfowler.com/bliki/PresentationDomainDataLayering.html"
         ]
@@ -38,9 +39,10 @@
       "description": "Four short rules that keep code easy to change.",
       "category": "boas-praticas",
       "explanation": {
-        "text": "**Problem:** the same rule is duplicated in five places and one of them is forgotten in the next change; or an elaborate abstraction was built for a case that never came.\n\n**Concept:** SRP (Single Responsibility): a class has one reason to change. DRY (Don't Repeat Yourself): each piece of knowledge has one representation in the code. KISS (Keep It Simple): the simplest solution that works. YAGNI (You Aren't Gonna Need It): do not build features or extension points before they are needed.\n\n**How it works:** they balance each other: DRY removes duplication, while KISS and YAGNI stop you from building abstractions too early.",
+        "text": "**Problem:** the discount rule is copied in five places; the next change updates four of them, and customers get different prices on different screens. Meanwhile, another part of the code has an elaborate plugin framework built \"in case we need it\", which nobody ever used.\n\n**Concept:** four short principles, each with a name you'll hear in interviews.\n\n**SRP** (Single Responsibility Principle): a class should have **one reason to change**. If the tax rules and the email layout both live in one class, two different people will keep editing it for unrelated reasons.\n\n**DRY** (Don't Repeat Yourself): each piece of **knowledge**, such as a business rule, lives in **one place** in the code. Change it once, and it changes everywhere.\n\n**KISS** (Keep It Simple): choose the simplest solution that works. Simple code has fewer places for bugs to hide.\n\n**YAGNI** (You Aren't Gonna Need It): don't build features or flexibility before there's a real need. Guesses about the future are usually wrong, and the unused code still has to be read and maintained.\n\n**How it works:** they balance each other. DRY pushes you to remove duplication; KISS and YAGNI stop you from building big abstractions too early. A common rule of thumb: tolerate the same code twice, extract it the third time, when you can see what the cases truly share.",
         "code": "// DRY: the discount rule lives in one place\npublic final class Discount {\n    // Money: BigDecimal, never double (0.1 + 0.2 != 0.3 in double)\n    public static BigDecimal apply(BigDecimal amount, BigDecimal percent) {\n        BigDecimal factor = BigDecimal.ONE.subtract(percent.movePointLeft(2));\n        return amount.multiply(factor).setScale(2, RoundingMode.HALF_EVEN);\n    }\n}\n\n// Every caller uses it instead of repeating the formula\nBigDecimal total = Discount.apply(subtotal, new BigDecimal(\"10\"));",
         "interviewQuestion": "What are SRP, DRY, KISS and YAGNI, and how do you apply them?",
+        "interviewAnswer": "\"SRP means a class has one reason to change. DRY means each piece of knowledge, like a business rule, has a single representation. KISS means preferring the simplest solution that works, and YAGNI means not building things before they're needed. I apply them together: I keep rules in one place and classes focused, but I don't add abstractions or extension points until a real second case appears.\"",
         "references": [
           "https://en.wikipedia.org/wiki/Single-responsibility_principle",
           "https://en.wikipedia.org/wiki/Don%27t_repeat_yourself"
@@ -57,9 +59,10 @@
       "description": "Everyday practices for the data layer.",
       "category": "boas-praticas",
       "explanation": {
-        "text": "**Problem:** most production performance problems and data bugs start in the database layer: slow queries, missing transactions, schema differences between environments.\n\n**Concept:** select only the columns you need; index the columns you filter and join on; always use parameterized queries; wrap related writes in one transaction; version the schema with migrations (Flyway); paginate lists. Each item has its own lesson in the Databases topic.\n\n**How it works:** check new queries with `EXPLAIN` and the SQL log before they reach production.",
-        "code": "PreparedStatement stmt = conn.prepareStatement(\n    \"SELECT id, name FROM users WHERE id = ?\");   // only the columns needed, parameterized\nstmt.setLong(1, id);\nResultSet rs = stmt.executeQuery();",
+        "text": "**Problem:** most performance problems and data bugs in production start in the database layer: a query that reads a whole table, a payment without a transaction, a column that exists in development but not in production.\n\n**Concept:** a short checklist, each item covered in its own lesson in the Databases topic.\n\n**Select only the columns you need**, not `SELECT *`: less data to read and send.\n\n**Index the columns you filter and join on**, so the database doesn't scan every row.\n\n**Always use parameterized queries**, never string concatenation, to avoid SQL injection.\n\n**Wrap writes that belong together in one transaction**, so they all succeed or all fail. A transfer debits one account and credits another, or does neither.\n\n**Version the schema with migrations** (Flyway or Liquibase): every table change is a numbered script in Git, applied the same way in every environment.\n\n**Paginate lists**: never return every row of a growing table.\n\n**Watch for N+1 queries** with an ORM: one query for the list, then one more for each item.\n\n**How it works:** before a new query reaches production, look at what it really does. Turn on the SQL log in development to see every statement, and run `EXPLAIN` on the important ones to check they use an index.",
+        "code": "// Only the columns needed, and a parameter instead of concatenation\nPreparedStatement stmt = conn.prepareStatement(\n    \"SELECT id, name FROM users WHERE id = ?\");\nstmt.setLong(1, id);\nResultSet rs = stmt.executeQuery();\n\n// Writes that belong together: one transaction\n@Transactional\npublic void transfer(Long from, Long to, BigDecimal amount) {\n    accounts.debit(from, amount);\n    accounts.credit(to, amount);          // if this fails, the debit is undone\n}\n\n// Lists: paginated\nPage<Order> page = orders.findByCustomerId(customerId, PageRequest.of(0, 20));\n\n-- Schema changes: a versioned migration (Flyway)\n-- src/main/resources/db/migration/V7__add_order_status_index.sql\nCREATE INDEX idx_orders_status ON orders (status);\n\n-- Check a query before production\nEXPLAIN SELECT id, total FROM orders WHERE status = 'PAID';\n-- Index Scan using idx_orders_status on orders   (good: not a Seq Scan)",
         "interviewQuestion": "Which practices do you follow to write efficient and safe SQL?",
+        "interviewAnswer": "\"I select only the columns I need, index the columns used in filters and joins, and always use parameterized queries. I group related writes in a transaction, version the schema with Flyway migrations and paginate lists. With JPA I watch out for N+1 queries, and I check important queries with `EXPLAIN` and the SQL log before they reach production.\"",
         "references": [
           "https://www.postgresql.org/docs/current/performance-tips.html"
         ]
@@ -75,9 +78,10 @@
       "description": "APIs that are predictable, and tests that keep them that way.",
       "category": "pratica",
       "explanation": {
-        "text": "**Problem:** an API without tests breaks its clients silently: a renamed field, a status code that changed, a validation that disappeared.\n\n**Concept:** design clear resource URLs, return the right status codes, validate input with `@Valid`, return errors as Problem Details, and test at every level: unit tests for rules, slices for controllers, a few end-to-end tests for critical flows.\n\n**How it works:** RestAssured (or Karate) calls the running application over HTTP, the way a client does.",
-        "code": "@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)\nclass ProductApiTest {\n    @LocalServerPort int port;\n\n    @BeforeEach\n    void setUp() { RestAssured.port = port; }\n\n    @Test\n    void listsProducts() {\n        given().when().get(\"/api/products\").then().statusCode(200);\n    }\n}",
+        "text": "**Problem:** a developer renames a JSON field from `total` to `amount`. Every test of the business rules still passes, the change is merged, and the mobile app breaks for every customer, because nothing tested the API the way a client uses it.\n\n**Concept:** an API is a **promise to its clients**, and a reliable API keeps it, on purpose.\n\n**Clear design**: resource URLs (`/orders/42`), the right HTTP methods and **status codes**.\n\n**Validate input** with `@Valid`, so bad requests get a clear **400** instead of a crash.\n\n**Consistent errors**, in the Problem Details format, so clients handle every error the same way.\n\n**Tests at every level**, like the test pyramid: **unit tests** for the business rules, **controller tests** (MockMvc) for routing, JSON and validation, and a **few end-to-end tests** that call the running application over real HTTP for the critical flows.\n\nThe end-to-end tests are the ones that catch the renamed field: they check the response **as a client sees it**.\n\n**How it works:** **RestAssured** (or Karate) calls the running application the way a client would. The test starts the app on a random free port, and RestAssured sends real requests and checks the status and the JSON body.",
+        "code": "@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)\nclass ProductApiTest {\n\n    @LocalServerPort\n    int port;                                  // the random port the app started on\n\n    @BeforeEach\n    void setUp() {\n        RestAssured.port = port;\n    }\n\n    @Test\n    void listsProducts() {\n        given()\n        .when()\n            .get(\"/api/products\")\n        .then()\n            .statusCode(200)\n            .body(\"[0].name\", equalTo(\"Java book\"))      // the JSON as a client sees it\n            .body(\"[0].price\", equalTo(89.90f));\n    }\n\n    @Test\n    void rejectsAnInvalidProduct() {\n        given()\n            .contentType(\"application/json\")\n            .body(\"{\\\"name\\\": \\\"\\\", \\\"price\\\": -1}\")\n        .when()\n            .post(\"/api/products\")\n        .then()\n            .statusCode(400);\n    }\n}",
         "interviewQuestion": "How do you make sure a REST API stays reliable?",
+        "interviewAnswer": "\"I keep the contract explicit: clear resources and status codes, input validation with `@Valid`, consistent Problem Details errors, and OpenAPI documentation. Then I test at several levels: unit tests for the rules, `@WebMvcTest` for controllers, and a few end-to-end tests with RestAssured or Karate that call the running app over HTTP and check the JSON a client would see. All of it runs in CI, and breaking changes get a new API version.\"",
         "references": [
           "https://rest-assured.io/"
         ]
@@ -93,9 +97,10 @@
       "description": "A history and a workflow the team can rely on.",
       "category": "boas-praticas",
       "explanation": {
-        "text": "**Problem:** an unreadable history, huge pull requests and constant conflicts slow the whole team down.\n\n**Concept:** small commits with clear messages (Conventional Commits), short branches named after the task, pull requests reviewed by a teammate, and a `.gitignore` from day one. Each item has its own lesson in the Version Control topic.\n\n**How it works:** integrate with main often, and keep each pull request about one thing.",
-        "code": "git switch -c feature/new-api\ngit commit -m \"feat(products): add GET /products endpoint\"\ngit push -u origin feature/new-api\n# open a pull request, get a review, merge",
+        "text": "**Problem:** the history is a list of \"fix\", \"wip\" and \"changes\"; pull requests have 2,000 lines nobody can review; and every merge means an afternoon of conflicts. The whole team slows down.\n\n**Concept:** a few habits keep a shared repository healthy. Each one has its own lesson in the Version Control topic.\n\n**Small commits, one logical change each**, with a clear message in the **Conventional Commits** format: `feat(orders): add order cancellation`. The history becomes readable, and any one change can be undone on its own.\n\n**Short-lived branches, named after the task**: `feature/cancel-order`, `fix/tax-rounding`. A branch that lives for a day merges easily; one that lives for a month conflicts with everything.\n\n**Pull requests reviewed by a teammate**, small and about **one thing**. 200 lines get a real review; 2,000 lines get \"looks good to me\".\n\n**A `.gitignore` from day one**, so build output, IDE files and `.env` secrets never get committed.\n\n**How it works:** pull from main at the start of the day, integrate with main often, and keep each pull request focused. If a change grows big, split it into several pull requests that each make sense alone.",
+        "code": "git switch main && git pull                      # start from the latest main\ngit switch -c feature/cancel-order               # a short branch, named after the task\n\ngit add src/orders/OrderService.java\ngit commit -m \"feat(orders): allow cancelling unpaid orders\"\ngit add src/orders/OrderServiceTest.java\ngit commit -m \"test(orders): cover cancelling a paid order\"\n\ngit push -u origin feature/cancel-order\n# open a pull request: what changes, why, how it was tested\n# review + green CI -> merge, delete the branch\n\ngit log --oneline -3                             # a history anyone can read\n# 4b2c1d0 test(orders): cover cancelling a paid order\n# 9f8e7d6 feat(orders): allow cancelling unpaid orders\n# 3f9a2b1 fix(tax): round to 2 decimals",
         "interviewQuestion": "How do you organize commits in a team project?",
+        "interviewAnswer": "\"I make small commits, each one logical change with a Conventional Commits message, on short-lived branches named after the task. I integrate with main often and open small, focused pull requests with a description of what, why and how it was tested, and a teammate reviews them before merging. That keeps the history readable, reviews meaningful and conflicts rare.\"",
         "references": [
           "https://www.conventionalcommits.org/en/v1.0.0/"
         ]
@@ -111,9 +116,10 @@
       "description": "How work is organized in sprints.",
       "category": "conceitos",
       "explanation": {
-        "text": "**Problem:** the team plans everything upfront, delivers months later, and finds out the plan was wrong.\n\n**Concept:** agile methods deliver software in short cycles and use feedback from each delivery instead of planning everything at the start. In Scrum, work happens in sprints of one to four weeks. Roles: the Product Owner orders the backlog; the Scrum Master removes impediments and looks after the process; the Developers build. Events: Sprint Planning (what goes into the sprint), the Daily (15 minutes for the team to inspect progress toward the sprint goal), Sprint Review (show what was delivered) and the Retrospective (how to improve the process). Kanban is the alternative without sprints: continuous flow with a limit on work in progress.\n\n**How it works:** a task is done only when it meets the team's Definition of Done — usually tests, approved code review and a green pipeline. The \"yesterday, today, blockers\" format for the Daily is common, but the Scrum Guide no longer requires it (since 2020).",
+        "text": "**Problem:** the team plans the whole project in detail at the start, builds it for six months, and only then shows it to the users, who say it isn't what they needed.\n\n**Concept:** **agile** methods deliver software in **short cycles** and use what they learn from each delivery to steer the next, like driving with your eyes on the road instead of following a map drawn months ago.\n\n**Scrum** is the most common agile framework. Work happens in **sprints**, fixed cycles of one to four weeks. It has three **roles**.\n\nThe **Product Owner** decides **what** to build and orders the **backlog** (the list of work) by value.\n\nThe **Scrum Master** looks after the **process** and helps remove **impediments** (whatever blocks the team).\n\nThe **Developers** decide **how** to build it, and build it.\n\nAnd four **events** inside each sprint.\n\n**Sprint Planning**: choose what goes into the sprint, and a **sprint goal**.\n\n**Daily Scrum**: 15 minutes each day for the team to check progress toward the goal and adjust.\n\n**Sprint Review**: show what was delivered to the stakeholders and get feedback.\n\n**Retrospective**: discuss **how the team works**, and pick improvements.\n\n**Kanban** is the main alternative: no sprints, a continuous flow of tasks across a board, with a **limit** on how many can be in progress at once.\n\n**How it works:** a task is finished only when it meets the team's **Definition of Done**, typically: reviewed, tested, pipeline green. The \"yesterday, today, blockers\" format for the Daily is common, but optional: the Scrum Guide dropped it in 2020.",
         "code": "Example Daily:\nYesterday: finished the jackson-databind upgrade and opened the PR.\nToday: address the review comments and start the Karate tests for the orders endpoint.\nBlocker: I need access to the QA environment.\n\nDefinition of Done (example):\n[ ] Code reviewed and approved\n[ ] Unit and API tests passing\n[ ] No new high or critical CVE in the scan\n[ ] Pipeline green\n[ ] The story's acceptance criteria met",
         "interviewQuestion": "What are the Scrum events, and what is each one for?",
+        "interviewAnswer": "\"Scrum has four events inside the sprint. Sprint Planning decides what goes into the sprint and sets the sprint goal. The Daily Scrum is a 15-minute check on progress toward that goal. The Sprint Review shows the increment to stakeholders and gathers feedback. The Retrospective improves how the team works. The sprint itself is the container for all of them, usually one to four weeks.\"",
         "references": [
           "https://scrumguides.org/scrum-guide.html",
           "https://agilemanifesto.org/"
@@ -130,9 +136,10 @@
       "description": "Measure first, then optimize — and automate delivery.",
       "category": "boas-praticas",
       "explanation": {
-        "text": "**Problem:** optimizing by guessing: weeks spent tuning code that was never the bottleneck.\n\n**Concept:** measure before changing anything (metrics, profiling, `EXPLAIN`), then fix the biggest bottleneck. Common wins: caching read-heavy data, moving non-urgent work out of the request (`@Async` or a queue), small Docker images, and an automated CI/CD pipeline with monitoring (Prometheus) to see the effect.\n\n**How it works:** change one thing at a time and measure again; otherwise you never know what helped.",
-        "code": "name: CI\non: [push]\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/setup-java@v4\n        with: { distribution: temurin, java-version: '21', cache: maven }\n      - run: ./mvnw -B verify",
+        "text": "**Problem:** the application is slow, and a developer spends two weeks rewriting a loop that turns out to take 2 ms. The real problem, a query run 300 times per request, is untouched.\n\n**Concept:** **measure before you change anything.** Guessing where a program is slow is wrong surprisingly often. Like a doctor: examine first, then treat.\n\n**Measure**: metrics (Spring Boot Actuator with Prometheus), a **profiler** that shows where the time goes, the SQL log and `EXPLAIN` for queries.\n\n**Fix the biggest bottleneck first**, then measure again. The second-biggest problem may be much smaller than you thought.\n\nThe usual winners, once measured:\n\n**Database**: N+1 queries, missing indexes, loading more data than needed.\n\n**Caching** data that is read often and changes rarely, such as the product catalogue (`@Cacheable`).\n\n**Moving slow, non-urgent work out of the request**: send the confirmation email from a queue, not while the customer waits.\n\nOn the delivery side, **small Docker images** start and download faster, and an **automated CI/CD pipeline** turns deploys from an event into a routine. **Monitoring** shows whether a change actually helped in production.\n\n**How it works:** **change one thing at a time**, and measure after each. Change five things at once, and you'll never know which one helped, or which one made it worse.",
+        "code": "Measure first: one request to GET /orders/42 takes 1,900 ms. Where does it go?\n  controller + JSON       12 ms\n  business rules           6 ms\n  database             1,850 ms   <- 301 queries (N+1: one per order item)\n  other                   32 ms\n\n// Fix the biggest one: load the items in the same query\n@Query(\"SELECT o FROM Order o JOIN FETCH o.items WHERE o.id = :id\")\nOptional<Order> findWithItems(@Param(\"id\") Long id);\n// Measure again: 1 query, 45 ms total\n\n// Read-heavy, rarely changing data: cache it\n@Cacheable(\"categories\")\npublic List<Category> allCategories() { return repository.findAll(); }\n\n// Slow and not urgent: out of the request\n@Async\npublic void sendConfirmation(Order order) { email.send(order); }",
         "interviewQuestion": "Which practices would you use to make deployments and the application faster?",
+        "interviewAnswer": "\"For the application, I measure first with metrics, profiling and the SQL log, then fix the biggest bottleneck, usually N+1 queries, missing indexes or loading too much data, and add caching or move non-urgent work async where it's justified, changing one thing at a time. For deployments, an automated CI/CD pipeline with cached builds, small Docker images and monitoring makes releases fast and routine and shows whether a change actually helped.\"",
         "references": [
           "https://docs.spring.io/spring-boot/reference/actuator/metrics.html"
         ]
@@ -148,9 +155,10 @@
       "description": "Code that explains itself.",
       "category": "boas-praticas",
       "explanation": {
-        "text": "**Problem:** `int d; List<int[]> lst = get(1);` — reading the code means guessing what each name means.\n\n**Concept:** names should reveal intent: what it is, why it exists, how it is used. Prefer domain terms (`calculateShipping`, `pendingOrders`) to abbreviations (`calc`, `lst`, `tmp`). Methods are verbs, classes are nouns, booleans read like questions (`isActive`, `hasStock`). When a comment explains *what* the code does, a better name or an extracted method usually removes the need; comments are for the *why*.\n\n**How it works:** rename freely — the IDE does it safely — whenever a name stops matching what the code does.",
+        "text": "**Problem:** `int d; List<int[]> lst = get(1); if (u.s == 2)`. To understand three lines you have to guess what `d`, `lst`, `get(1)` and `s == 2` mean, or go and read five other files.\n\n**Concept:** a good name **explains itself**: what the thing is, why it exists, how it's used, without the reader looking anywhere else. Code is read far more often than it is written, so a few extra letters pay for themselves many times.\n\n**Use the business's words.** `calculateShipping`, `pendingOrders`, `isBlocked`, the terms the business people use, not `calc`, `lst`, `tmp` or `data`.\n\n**Methods are verbs** (`cancelOrder`, `findByEmail`), **classes are nouns** (`Invoice`, `ShippingCalculator`), and **booleans read like questions** (`isActive`, `hasStock`, `canRetry`).\n\n**Replace magic numbers with names**: `u.s == 2` becomes `user.isBlocked()`, or a constant `OrderStatus.PENDING`.\n\nAnd good names reduce the need for **comments**. A comment that explains **what** the code does is usually a sign that a name is missing: rename the variable, or extract the lines into a method whose name says it. Keep comments for the **why**: a business reason, a surprising decision, a workaround.\n\n**How it works:** rename as soon as a name stops matching what the code does. The IDE's rename (Shift+F6 in IntelliJ) updates every use safely.",
         "code": "// Before\nint d; // days since creation\nList<int[]> lst = get(1);\nif (u.s == 2) { ... }\n\n// After\nint daysSinceCreation;\nList<Order> pendingOrders = findOrdersByStatus(OrderStatus.PENDING);\nif (user.isBlocked()) { ... }",
         "interviewQuestion": "How do good names reduce the need for comments?",
+        "interviewAnswer": "\"A good name says what something is and why it exists, so the reader doesn't need a comment to explain it. When I'm about to write a comment that describes what the code does, I usually rename a variable or extract a method whose name says it instead, and I keep comments for the why, like a business reason or a non-obvious decision. I use domain terms, verbs for methods and questions for booleans.\"",
         "references": [
           "https://martinfowler.com/bliki/TwoHardThings.html"
         ]
@@ -166,9 +174,10 @@
       "description": "Failing in a visible, diagnosable way.",
       "category": "boas-praticas",
       "explanation": {
-        "text": "**Problem:** a production error with no log, or the same error logged four times with no context — either way, nobody can tell what happened.\n\n**Concept:** never swallow exceptions (empty `catch`). Use the right levels: ERROR for failures that need action, WARN for abnormal but recoverable situations, INFO for business events, DEBUG for diagnosis. Include context (order and user ids) with SLF4J placeholders, and never log passwords, tokens or personal data.\n\n**How it works:** pass the exception as the last argument, so the stack trace is logged.",
-        "code": "private static final Logger log = LoggerFactory.getLogger(PaymentService.class);\n\npublic void process(Order order) {\n    try {\n        gateway.charge(order);\n        log.info(\"Payment approved orderId={} amount={}\", order.id(), order.total());\n    } catch (GatewayUnavailableException e) {\n        log.warn(\"Gateway unavailable, orderId={} will be retried\", order.id(), e);\n        queue.reschedule(order);\n    }\n}",
+        "text": "**Problem:** an order failed in production. Either there's nothing in the log at all, because someone wrote an empty `catch`, or the same error appears four times, logged at every layer, without saying which order or which customer.\n\n**Concept:** a few rules make logs useful when you need them most.\n\n**Never swallow exceptions.** An empty `catch {}` hides the problem: the application carries on in a broken state, and nobody ever learns why. Handle the error, or let it go up.\n\n**Log an error once**, at the place that handles it. Not at every layer it passes through.\n\n**Use the levels for what they mean.** **ERROR**: something failed and needs someone's attention. **WARN**: something unusual happened, but the application recovered. **INFO**: normal business events (order placed, payment approved). **DEBUG**: detail for diagnosis, normally off.\n\n**Include context**: the order id, the customer id, the amount. Use SLF4J **placeholders**, `log.info(\"Order {} paid\", id)`, rather than string concatenation.\n\n**Pass the exception as the last argument**, `log.warn(\"...\", id, e)`, so the **stack trace** is logged too.\n\n**Never log** passwords, tokens, card numbers or personal data.\n\n**How it works:** when you write a log line, imagine reading it at 3 a.m. during an incident: does it tell you what happened, to which order, and why?",
+        "code": "private static final Logger log = LoggerFactory.getLogger(PaymentService.class);\n\npublic void process(Order order) {\n    try {\n        gateway.charge(order);\n        log.info(\"Payment approved orderId={} amount={}\", order.id(), order.total());\n    } catch (GatewayUnavailableException e) {\n        log.warn(\"Gateway unavailable, orderId={} will be retried\", order.id(), e);   // e last: stack trace\n        queue.reschedule(order);\n    }\n}\n\n// WRONG: the error disappears\ntry {\n    gateway.charge(order);\n} catch (Exception e) {\n}\n\n// WRONG: no context, no stack trace, a secret in the log\nlog.error(\"Payment failed\");\nlog.error(\"Payment failed: \" + e.getMessage());\nlog.info(\"Charging card {}\", order.cardNumber());\n\n// Output of the good version\n// WARN  PaymentService - Gateway unavailable, orderId=4711 will be retried\n// com.shop.payments.GatewayUnavailableException: 503 from gateway\n//     at com.shop.payments.Gateway.charge(Gateway.java:58) ...",
         "interviewQuestion": "Which common mistakes do you avoid when handling exceptions and writing logs?",
+        "interviewAnswer": "\"I never swallow exceptions with an empty catch, and I log each error once, where it's handled, not at every layer. I use the levels deliberately: ERROR for failures that need action, WARN for recoverable problems, INFO for business events. I include context like ids with SLF4J placeholders and pass the exception as the last argument so the stack trace is kept. And I never log secrets or personal data.\"",
         "references": [
           "https://www.slf4j.org/manual.html"
         ]
@@ -184,9 +193,10 @@
       "description": "How to review a teammate's pull request.",
       "category": "boas-praticas",
       "explanation": {
-        "text": "Start with the goal: does the PR solve the problem it describes? Then correctness and edge cases, tests covering the behavior, readability and names, security (input validation, secrets) and performance impact. Small PRs get reviewed better and faster.\n\nKeep comments objective and about the code, not the person, and say which ones are blocking and which are suggestions.",
+        "text": "**Problem:** a teammate asks you to review their pull request. You scroll through 300 lines, spot a misplaced brace, write \"LGTM\" (\"looks good to me\"), and miss the missing permission check.\n\n**Concept:** a good review goes from the **big questions** to the **small ones**, like checking a house: first whether it stands where it should, then whether the doors lock, and only at the end the paint.\n\n**The goal**: does the change solve the problem the description promises? Is it the right approach?\n\n**Correctness**: does it work, including the **edge cases**: empty lists, null values, zero, the same request twice?\n\n**Tests**: is the new behaviour tested, error cases included? Would the tests fail if the code were wrong?\n\n**Security**: is external input validated? Is access checked? No secrets, and no personal data in the logs?\n\n**Performance**: any new query inside a loop (N+1)? Loading a whole table?\n\n**Readability**: clear names, simple structure. Style details last; a formatter or linter should catch most of them anyway.\n\n**How it works:** write comments about **the code, not the person**: \"this can be null when the cart is empty\" rather than \"you forgot null\". Say clearly which comments **block** the merge and which are **suggestions**. And ask questions when you don't understand: often the answer belongs in the code as a better name or a comment.",
         "code": "Review checklist:\n[ ] The description explains what changes and why\n[ ] There are tests for the new behavior and for the error cases\n[ ] No secret, password or sensitive data in the code or the logs\n[ ] External input is validated\n[ ] New queries do not cause N+1 or load too much data\n[ ] CI is green",
         "interviewQuestion": "What do you look for when reviewing a pull request?",
+        "interviewAnswer": "\"I start with the goal: does it solve the problem in the description, the right way? Then correctness and edge cases, tests that cover the new behaviour and the error paths, security issues like input validation, access control and secrets, and performance, such as N+1 queries. Readability and style come last. My comments are about the code, and I mark which ones are blocking and which are suggestions.\"",
         "references": [
           "https://google.github.io/eng-practices/review/reviewer/"
         ]
@@ -198,9 +208,10 @@
       "description": "How to prepare a pull request and answer review comments.",
       "category": "boas-praticas",
       "explanation": {
-        "text": "A good pull request makes the review easy: one subject per PR, and a description with what changes, why, and how it was tested, plus a link to the task or the CVE. Comments are about the code, not about you: answer every one, fix what is requested or explain with arguments why you would keep it, and resolve a thread only after handling it.\n\nWhen a discussion gets long, a quick call settles it better than ten comments. For an intern, reviewing teammates' PRs is also a great way to learn the codebase.",
+        "text": "**Problem:** you open your pull request and it has 23 comments. The first reaction is to feel criticised, or to defend every line.\n\n**Concept:** review comments are about **the code**, not about you. Every comment is a free lesson, or a bug that won't reach production.\n\nIt starts **before** the review, by making the pull request easy to review.\n\n**One subject per PR.** A focused change gets a focused review.\n\n**A description** that says **what** changes, **why**, and **how it was tested**, plus a link to the task or the CVE.\n\nThen, for the comments:\n\n**Answer every one.** Either fix what's asked, or explain with arguments why you'd keep it as it is. \"Done\" is a fine answer.\n\n**Resolve a thread only after handling it**, so the reviewer can see nothing was skipped.\n\n**Ask** when you don't understand a comment, instead of guessing.\n\n**When a discussion gets long**, more than a couple of rounds, a quick call settles it better than ten more comments. Write the conclusion back in the thread for the record.\n\n**How it works:** reviewing **other people's** pull requests is also one of the best ways to learn a codebase quickly, so as a newcomer, review as much as you can.",
         "code": "PR description template:\n\n## What changes\nUpgrades jackson-databind from 2.17.1 to 2.17.2.\n\n## Why\nFixes CVE-XXXX-YYYY (CVSS 7.5), reported by Dependency-Check.\n\n## How it was tested\n- mvn verify (unit and integration)\n- Karate tests for the customers API in the QA environment\n\n## Task\nJIRA-123",
         "interviewQuestion": "How do you react when your pull request gets many comments?",
+        "interviewAnswer": "\"I take it as feedback on the code, not on me, and as a chance to learn. I go through every comment: I fix what's right, ask when I don't understand, and explain my reasoning when I'd keep something as it is. I resolve threads only after handling them, and if a discussion goes back and forth I suggest a quick call and write the outcome in the thread. If there are many comments, I also ask myself whether the PR was too big.\"",
         "references": [
           "https://google.github.io/eng-practices/review/developer/"
         ]
@@ -212,9 +223,10 @@
       "description": "The most common risks in web applications.",
       "category": "boas-praticas",
       "explanation": {
-        "text": "**Problem:** most breaches exploit a short list of well-known mistakes, not exotic attacks.\n\n**Concept:** the OWASP Top 10 lists the most critical risks in web applications. Among them: broken access control (check that the user may access *that* resource, not only that they are logged in), injection (use parameterized queries), cryptographic failures (HTTPS, and passwords hashed with BCrypt) and vulnerable components (keep dependencies updated and scanned in CI). Secrets go in environment variables or vaults, never in the repository.\n\n**How it works:** check ownership in the query itself, so another user's data never even loads. Returning 404 for someone else's resource also avoids revealing that it exists.",
+        "text": "**Problem:** most security breaches don't use exotic techniques. They exploit a short list of well-known, everyday mistakes, the same ones year after year.\n\n**Concept:** the **OWASP Top 10** is that list: the ten most critical risks in web applications, published by OWASP, a non-profit security community. The ones a Java backend developer meets most:\n\n**Broken access control**, number one on the list. Checking that the user is **logged in**, but not that they may access **that particular** resource. Customer A changes the URL from `/orders/41` to `/orders/42` and sees customer B's order. Like a hotel key card that opens every room.\n\n**Injection**: user input treated as part of a command, such as SQL injection. Fix: parameterized queries.\n\n**Cryptographic failures**: data sent without HTTPS, or passwords stored in plain text or with a weak hash. Fix: HTTPS everywhere, and passwords hashed with **BCrypt**, a slow hashing algorithm designed for passwords.\n\n**Vulnerable and outdated components**: old libraries with known CVEs. Fix: keep dependencies updated and scanned in CI.\n\nAnd secrets go in environment variables or a vault, never in the repository.\n\n**How it works:** for access control, put the ownership check **in the query itself**: `findByIdAndCustomerId`. Another customer's order is then never even loaded, and answering **404** instead of 403 avoids confirming that order 42 exists at all.",
         "code": "// Access control: the query already filters by the owner\n@GetMapping(\"/orders/{id}\")\nOrderResponse get(@PathVariable Long id, @AuthenticationPrincipal Jwt jwt) {\n    // another customer's order = 404 (does not reveal that it exists)\n    Order order = repository.findByIdAndCustomerId(id, jwt.getSubject())\n        .orElseThrow(() -> new OrderNotFoundException(id));\n    return OrderResponse.from(order);\n}\n\n// Password hash\nString hash = new BCryptPasswordEncoder().encode(password);",
         "interviewQuestion": "Name OWASP Top 10 risks and how to mitigate them in a Java API.",
+        "interviewAnswer": "\"Broken access control is the top risk: I check ownership on every request, ideally in the query itself, like `findByIdAndCustomerId`, not just whether the user is logged in. Injection is prevented with parameterized queries. Cryptographic failures with HTTPS everywhere and BCrypt for passwords. Vulnerable components by keeping dependencies updated and scanned in CI. I also validate input, keep secrets out of the code and return generic error messages.\"",
         "references": [
           "https://owasp.org/www-project-top-ten/"
         ]
@@ -223,6 +235,216 @@
         "text": "Checking only that the user is logged in. Any authenticated user reads any order just by changing the id in the URL (an IDOR, insecure direct object reference).",
         "code": "// WRONG: authenticated is not the same as authorized\n@GetMapping(\"/orders/{id}\")\nOrderResponse get(@PathVariable Long id) {\n    return OrderResponse.from(repository.findById(id).orElseThrow());\n}\n// GET /orders/1, /orders/2, /orders/3 ... -> every customer's orders"
       }
+    }
+  ],
+  "traps": [
+    {
+      "id": "utils-class",
+      "section": "code-organization"
+    },
+    {
+      "id": "false-dry",
+      "section": "design-principles-srp-dry-kiss-and-yagni"
+    },
+    {
+      "id": "select-star",
+      "section": "databases"
+    },
+    {
+      "id": "happy-path-only",
+      "section": "apis-and-testing"
+    },
+    {
+      "id": "side-effect-name",
+      "section": "meaningful-names"
+    },
+    {
+      "id": "log-and-rethrow",
+      "section": "logging-and-error-handling"
+    },
+    {
+      "id": "idor",
+      "section": "security-basics-owasp"
+    }
+  ],
+  "drills": [
+    {
+      "id": "order-endpoints",
+      "code": "@RestController\npublic class OrderController {\n\n    private static final Logger log = LoggerFactory.getLogger(OrderController.class);\n\n    private final OrderService orders;\n\n    public OrderController(OrderService orders) {\n        this.orders = orders;\n    }\n\n    @GetMapping(\"/orders/{id}\")\n    public OrderResponse get(@PathVariable Long id) {\n        try {\n            return orders.find(id);\n        } catch (OrderLookupException e) {\n            log.error(\"Request failed\", e);\n            throw e;\n        }\n    }\n}\n\n@Service\npublic class OrderService {\n\n    private static final Logger log = LoggerFactory.getLogger(OrderService.class);\n\n    private final JdbcTemplate jdbc;\n\n    public OrderService(JdbcTemplate jdbc) {\n        this.jdbc = jdbc;\n    }\n\n    public OrderResponse find(Long id) {\n        try {\n            return jdbc.queryForObject(\"SELECT * FROM orders WHERE id = ?\", OrderResponse.MAPPER, id);\n        } catch (DataAccessException e) {\n            log.error(\"Could not load order\", e);\n            throw new OrderLookupException(id, e);\n        }\n    }\n\n    public boolean checkCoupon(Order order, String code) {\n        Coupon coupon = coupons.findByCode(code).orElseThrow();\n        order.apply(coupon);\n        coupons.markUsed(coupon);\n        return true;\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            13
+          ],
+          "trap": "idor",
+          "answer": "Any logged-in user reads any order by changing the id in the URL. Check that the order belongs to the caller (`orders.find(id, currentUser)`, answering 404 otherwise)."
+        },
+        {
+          "lines": [
+            17,
+            38
+          ],
+          "trap": "log-and-rethrow",
+          "answer": "The service logs and rethrows, then the controller logs the same error again: one problem shows up twice (more with more layers). Rethrow with context, and log once where the error is handled (a `@RestControllerAdvice`)."
+        },
+        {
+          "lines": [
+            36
+          ],
+          "trap": "select-star",
+          "answer": "`SELECT *` fetches every column, including ones nobody uses, and the mapper breaks silently when a column is added or renamed. Name the columns the response needs."
+        },
+        {
+          "lines": [
+            43
+          ],
+          "trap": "side-effect-name",
+          "answer": "\"check\" sounds like a read, but it applies the coupon and marks it used. Name it for what it does (`applyCoupon`), or split the check from the change."
+        }
+      ]
+    },
+    {
+      "id": "fees-and-utils",
+      "code": "public class Utils {\n\n    public static String formatTaxId(String raw) {\n        return raw.replaceAll(\"(\\\\d{3})(\\\\d{3})(\\\\d{3})(\\\\d{2})\", \"$1.$2.$3-$4\");\n    }\n\n    public static BigDecimal fee(BigDecimal amount) {\n        return amount.multiply(new BigDecimal(\"0.02\")).setScale(2, RoundingMode.HALF_EVEN);\n    }\n\n    public static void sendWelcomeEmail(String to) {\n        Mailer.send(to, \"Welcome!\", Templates.welcome());\n    }\n}\n\n@Service\npublic class BillingService {\n\n    public BigDecimal cardFee(BigDecimal amount) {\n        return Utils.fee(amount);\n    }\n\n    public BigDecimal lateInterest(BigDecimal overdueAmount) {\n        return Utils.fee(overdueAmount);\n    }\n\n    public Customer getCustomer(Long id) {\n        Customer customer = customers.findById(id).orElseGet(() -> customers.save(new Customer(id)));\n        customer.setLastSeen(Instant.now());\n        return customers.save(customer);\n    }\n}\n\nclass BillingServiceTest {\n\n    private final BillingService billing = new BillingService();\n\n    @Test\n    void chargesTwoPercentCardFee() {\n        assertThat(billing.cardFee(new BigDecimal(\"100.00\"))).isEqualByComparingTo(\"2.00\");\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            1
+          ],
+          "trap": "utils-class",
+          "answer": "A catch-all `Utils`: tax-id formatting, money rules and email sending in one class that everything depends on, and nobody knows what is inside. Put each helper with its feature (`TaxIdFormatter`, `FeeCalculator`, `EmailSender`)."
+        },
+        {
+          "lines": [
+            7
+          ],
+          "trap": "false-dry",
+          "answer": "Card fees and late-payment interest share a formula today, so they were merged into one `fee`. When the interest rate changes, card fees change too. DRY is about the same knowledge: give each rule its own method."
+        },
+        {
+          "lines": [
+            27
+          ],
+          "trap": "side-effect-name",
+          "answer": "`getCustomer` creates customers and updates `lastSeen`: a getter that writes. Callers using it \"just to read\" change data. Split it (`findCustomer`, `recordVisit`), or name it for what it does."
+        },
+        {
+          "lines": [
+            39
+          ],
+          "trap": "happy-path-only",
+          "answer": "Only the success case is tested. Zero, negative and rounding cases (`0.005`) are where money bugs live: test them too."
+        }
+      ]
+    },
+    {
+      "id": "product-api-and-test",
+      "code": "@RestController\n@RequestMapping(\"/stores/{storeId}/products\")\npublic class StoreProductController {\n\n    private final JdbcTemplate jdbc;\n\n    public StoreProductController(JdbcTemplate jdbc) {\n        this.jdbc = jdbc;\n    }\n\n    @GetMapping(\"/{productId}\")\n    public ProductRow get(@PathVariable Long storeId, @PathVariable Long productId) {\n        return jdbc.queryForObject(\"SELECT * FROM products WHERE id = ?\", ProductRow.MAPPER, productId);\n    }\n\n    @DeleteMapping(\"/{productId}\")\n    @PreAuthorize(\"hasRole('STORE_OWNER')\")\n    public void delete(@PathVariable Long storeId, @PathVariable Long productId) {\n        jdbc.update(\"DELETE FROM products WHERE id = ?\", productId);\n    }\n}\n\n@WebMvcTest(StoreProductController.class)\nclass StoreProductControllerTest {\n\n    @Autowired MockMvc mvc;\n    @MockitoBean JdbcTemplate jdbc;\n\n    @Test\n    void returnsProduct() throws Exception {\n        when(jdbc.queryForObject(anyString(), any(RowMapper.class), eq(7L))).thenReturn(new ProductRow(7L, \"Mug\"));\n        mvc.perform(get(\"/stores/1/products/7\")).andExpect(status().isOk());\n    }\n}\n\npublic class Prices {\n\n    public static BigDecimal withMargin(BigDecimal cost) {\n        return cost.multiply(new BigDecimal(\"1.30\"));\n    }\n}\n\n// used by the retail price list and by the shipping quote for oversized items",
+      "findings": [
+        {
+          "lines": [
+            13
+          ],
+          "trap": "select-star",
+          "answer": "`SELECT *` loads columns the response does not use and breaks the mapper when the table changes. Name the columns. (The `storeId` is also ignored: a product of another store is returned.)"
+        },
+        {
+          "lines": [
+            19
+          ],
+          "trap": "idor",
+          "answer": "Any store owner can delete any store's product: the role is checked, but not that `productId` belongs to `storeId`, nor that the caller owns that store. Add both conditions (`WHERE id = ? AND store_id = ?`, plus an ownership check)."
+        },
+        {
+          "lines": [
+            30
+          ],
+          "trap": "happy-path-only",
+          "answer": "Only the success case is tested. The 404 for an unknown product and the 403 for another store are part of the contract and are what breaks unnoticed."
+        },
+        {
+          "lines": [
+            38
+          ],
+          "trap": "false-dry",
+          "answer": "Retail margin and the oversized-shipping surcharge are different rules that happen to be 30% today; sharing `withMargin` means a price change silently changes shipping quotes. Keep two methods."
+        }
+      ]
+    },
+    {
+      "id": "invoice-repository",
+      "code": "public final class CommonUtils {\n\n    public static String slug(String text) { return text.toLowerCase().replace(' ', '-'); }\n\n    public static boolean isWeekend(LocalDate date) { return date.getDayOfWeek().getValue() >= 6; }\n\n    public static BigDecimal percentOf(BigDecimal amount, String percent) {\n        return amount.multiply(new BigDecimal(percent)).divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_EVEN);\n    }\n}\n\n@Repository\npublic class InvoiceRepository {\n\n    private static final Logger log = LoggerFactory.getLogger(InvoiceRepository.class);\n\n    private final JdbcTemplate jdbc;\n\n    public InvoiceRepository(JdbcTemplate jdbc) {\n        this.jdbc = jdbc;\n    }\n\n    public List<InvoiceRow> overdue(LocalDate today) {\n        try {\n            return jdbc.query(\"SELECT * FROM invoices WHERE due_date < ? AND paid = false\",\n                    InvoiceRow.MAPPER, today);\n        } catch (DataAccessException e) {\n            log.error(\"DB error\", e);\n            throw new InvoiceException(\"Could not load overdue invoices\", e);\n        }\n    }\n}\n\n// used for the sales tax (percentOf(total, \"8.5\")) and for the agent commission (percentOf(total, \"8.5\"))",
+      "findings": [
+        {
+          "lines": [
+            1
+          ],
+          "trap": "utils-class",
+          "answer": "`CommonUtils` mixes text, dates and money: it grows forever and every module depends on it. Move each helper next to the code that uses it, in a class named for what it does."
+        },
+        {
+          "lines": [
+            7
+          ],
+          "trap": "false-dry",
+          "answer": "Sales tax and agent commission both use 8.5% through one helper. They change for different reasons (law vs contract): keep a `SalesTax` rule and a `Commission` rule, even if the formula is the same today."
+        },
+        {
+          "lines": [
+            25
+          ],
+          "trap": "select-star",
+          "answer": "Name the columns: `SELECT *` fetches everything (including large columns such as the PDF) and changes meaning when the table changes."
+        },
+        {
+          "lines": [
+            28
+          ],
+          "trap": "log-and-rethrow",
+          "answer": "Logged here and thrown with the cause: whoever handles it will log it again. Rethrow with context and let the handler log once."
+        }
+      ]
+    },
+    {
+      "id": "account-settings",
+      "code": "public class AccountUtils {\n\n    public static String maskEmail(String email) { return email.replaceAll(\"(?<=.).(?=[^@]*@)\", \"*\"); }\n\n    public static int age(LocalDate birthDate) { return Period.between(birthDate, LocalDate.now()).getYears(); }\n\n    public static void audit(String action) { AuditLog.write(action); }\n}\n\n@RestController\n@RequestMapping(\"/accounts\")\npublic class AccountController {\n\n    private static final Logger log = LoggerFactory.getLogger(AccountController.class);\n\n    private final AccountService accounts;\n\n    public AccountController(AccountService accounts) {\n        this.accounts = accounts;\n    }\n\n    @PutMapping(\"/{accountId}/email\")\n    public void changeEmail(@PathVariable Long accountId, @Valid @RequestBody ChangeEmail request) {\n        try {\n            accounts.changeEmail(accountId, request.email());\n        } catch (AccountException e) {\n            log.error(\"Email change failed for account {}\", accountId, e);\n            throw e;\n        }\n    }\n\n    @GetMapping(\"/{accountId}/verified\")\n    public boolean isVerified(@PathVariable Long accountId) {\n        return accounts.validateAccount(accountId);\n    }\n}\n\n@Service\npublic class AccountService {\n\n    public boolean validateAccount(Long accountId) {\n        Account account = repository.findById(accountId).orElseThrow();\n        if (!account.isVerified()) {\n            mailer.sendVerificationEmail(account.getEmail());\n        }\n        return account.isVerified();\n    }\n}\n\nclass AccountControllerTest {\n\n    @Test\n    void changesEmail() { /* PUT /accounts/1/email -> 204 */ }\n}",
+      "findings": [
+        {
+          "lines": [
+            1
+          ],
+          "trap": "utils-class",
+          "answer": "Masking, age calculation and auditing in one `AccountUtils`: unrelated helpers in one bag. Give each one a home with a meaningful name."
+        },
+        {
+          "lines": [
+            23
+          ],
+          "trap": "idor",
+          "answer": "Any authenticated user can change the email of any account by changing the id, which is account takeover (the attacker then resets the password). Take the account from the authenticated user, or verify ownership."
+        },
+        {
+          "lines": [
+            27
+          ],
+          "trap": "log-and-rethrow",
+          "answer": "Logged here and rethrown, so the central handler logs it again. Log once."
+        },
+        {
+          "lines": [
+            41
+          ],
+          "trap": "side-effect-name",
+          "answer": "`validateAccount`, called by a GET, sends an email every time the page polls it. Separate the query (`isVerified`) from the action (`resendVerification`)."
+        },
+        {
+          "lines": [
+            53
+          ],
+          "trap": "happy-path-only",
+          "answer": "Only the success case. Test the 400 for an invalid email, the 409 for an email already in use, and the 403/404 for someone else's account."
+        }
+      ]
     }
   ]
 }

@@ -19,9 +19,10 @@
       "description": "Data and behavior together, each object protecting its own rules.",
       "category": "conceitos",
       "explanation": {
-        "text": "**Problem:** in procedural code the data sits in one place and the functions everywhere else. Any function can change any data, so a rule like \"the balance is never negative\" is checked in ten places — and forgotten in the eleventh.\n\n**Concept:** object-oriented programming groups data and the behavior that works on it into objects. A class is the blueprint; an object is an instance of it with its own state. Objects collaborate by calling each other's methods, and each one guards its own rules.\n\n**How it works:** the rule lives inside the class, in the method that changes the data. Callers ask the object to do something (`account.withdraw(50)`) instead of reaching into its data.",
-        "code": "public class BankAccount {\n    private BigDecimal balance = BigDecimal.ZERO;   // state\n\n    public void deposit(BigDecimal amount) {        // behavior\n        balance = balance.add(amount);\n    }\n\n    public void withdraw(BigDecimal amount) {\n        if (balance.compareTo(amount) < 0) throw new IllegalStateException(\"Insufficient funds\");\n        balance = balance.subtract(amount);         // the rule lives here, once\n    }\n}\n\nBankAccount ana = new BankAccount();     // two objects, each with its own state\nBankAccount bruno = new BankAccount();\nana.deposit(new BigDecimal(\"100\"));",
+        "text": "**Problem:** imagine a bank program where the account balance is a plain number, and any function anywhere can change it. The rule \"the balance is never negative\" has to be checked in ten places, and someone forgets it in the eleventh.\n\n**Concept:** **object-oriented programming** (OOP) keeps the data and the code that works on it together, in one unit called an **object**. The object protects its own rules: nobody changes the balance directly; everybody asks the account to do it.\n\nA **class** is the blueprint, like the plan of a house. An **object** is one house built from that plan. You can build many objects from one class, and each has its own data: Ana's account and Bruno's account are both `BankAccount` objects, with different balances.\n\nThe data inside an object is its **state** (the balance); the things it can do are its **behaviour** (deposit, withdraw).\n\n**How it works:** the rule lives in one place, inside the method that changes the data. Callers don't reach into the object; they ask it to act (`account.withdraw(50)`), and the object says yes or no.",
+        "code": "public class BankAccount {\n    private BigDecimal balance = BigDecimal.ZERO;    // state: hidden inside\n\n    public void deposit(BigDecimal amount) {         // behaviour\n        balance = balance.add(amount);\n    }\n\n    public void withdraw(BigDecimal amount) {\n        if (balance.compareTo(amount) < 0) {         // the rule, written once\n            throw new IllegalStateException(\"Insufficient funds\");\n        }\n        balance = balance.subtract(amount);\n    }\n\n    public BigDecimal getBalance() { return balance; }\n}\n\nBankAccount ana = new BankAccount();       // two objects from one class\nBankAccount bruno = new BankAccount();\n\nana.deposit(new BigDecimal(\"100\"));\nana.getBalance();                          // 100\nbruno.getBalance();                        // 0: each object has its own state\n\nana.withdraw(new BigDecimal(\"500\"));       // IllegalStateException: the rule protects it\n// ana.balance = new BigDecimal(\"-500\");   // does not compile: balance is private",
         "interviewQuestion": "What is OOP and why is it so widely used in Java?",
+        "interviewAnswer": "\"OOP organizes code into objects that keep their data and the behaviour that changes it together. A class is the blueprint and objects are instances with their own state. Each object protects its own rules, so a rule like 'the balance is never negative' lives in one method instead of being repeated everywhere. That makes large codebases easier to change, which is why Java is built around it.\"",
         "references": [
           "https://docs.oracle.com/javase/tutorial/java/concepts/"
         ]
@@ -37,9 +38,10 @@
       "description": "Encapsulation, inheritance, polymorphism and abstraction.",
       "category": "conceitos",
       "explanation": {
-        "text": "**Problem:** interviews always ask for the four pillars, but each one exists to solve a real problem in code that keeps changing.\n\n**Concept:** Encapsulation: hide the state and expose operations. Inheritance: reuse and specialize an existing type. Polymorphism: the same call behaves according to the object's real type. Abstraction: depend on what something does, not on how it does it (interfaces, abstract classes).\n\n**How it works:** in the example, `Shape` is the abstraction, each class keeps its fields private (encapsulation), `Square` specializes `Rectangle` (inheritance), and `shape.area()` runs the right version for each object (polymorphism).",
-        "code": "public interface Shape { double area(); }                 // abstraction\n\npublic class Circle implements Shape {\n    private final double radius;                           // encapsulation\n    public Circle(double radius) { this.radius = radius; }\n    public double area() { return Math.PI * radius * radius; }\n}\n\npublic class Rectangle implements Shape {\n    protected final double width, height;\n    public Rectangle(double width, double height) { this.width = width; this.height = height; }\n    public double area() { return width * height; }\n}\n\npublic class Square extends Rectangle {                    // inheritance (safe: Rectangle has no setters — see LSP in SOLID)\n    public Square(double side) { super(side, side); }\n}\n\nList<Shape> shapes = List.of(new Circle(1), new Square(2));\ndouble total = shapes.stream().mapToDouble(Shape::area).sum();   // polymorphism",
+        "text": "**Problem:** interviews almost always ask for \"the four pillars of OOP\". Learning them as four definitions is easy to forget; seeing each one solve a problem in one small example is easier to remember.\n\n**Concept:** the example below is a drawing app with shapes.\n\n**Abstraction**: work with *what* something does and ignore *how*. The app only knows \"a `Shape` has an area\"; it doesn't care how each shape calculates it. Like driving a car without knowing how the engine works.\n\n**Encapsulation**: each object hides its data and exposes only safe operations. A `Circle` keeps its `radius` private.\n\n**Inheritance**: a new class reuses an existing one and specializes it. A `Square` is a `Rectangle` with equal sides, so it extends `Rectangle` instead of rewriting it.\n\n**Polymorphism**: \"many forms\": the same call does the right thing for each object. `shape.area()` runs the circle's formula for a circle and the rectangle's for a square.\n\n**How it works:** in the example the total area of mixed shapes is calculated with one loop and no `if (shape is a circle)`. Adding a triangle means one new class; the loop doesn't change.",
+        "code": "public interface Shape {                         // abstraction: what, not how\n    double area();\n}\n\npublic class Circle implements Shape {\n    private final double radius;                 // encapsulation: hidden data\n    public Circle(double radius) { this.radius = radius; }\n    public double area() { return Math.PI * radius * radius; }\n}\n\npublic class Rectangle implements Shape {\n    protected final double width, height;\n    public Rectangle(double width, double height) { this.width = width; this.height = height; }\n    public double area() { return width * height; }\n}\n\npublic class Square extends Rectangle {          // inheritance: a Square is a Rectangle\n    public Square(double side) { super(side, side); }\n}\n\nList<Shape> shapes = List.of(new Circle(1), new Square(2), new Rectangle(2, 3));\ndouble total = 0;\nfor (Shape shape : shapes) {\n    total += shape.area();                       // polymorphism: each shape's own formula\n}\n// total = 3.14 + 4.0 + 6.0 = 13.14",
         "interviewQuestion": "What are the four pillars of OOP? Give an example of each.",
+        "interviewAnswer": "\"Encapsulation: an object hides its data and exposes safe methods, like a private balance with a `deposit` method. Inheritance: a class reuses and specializes another, like `Square` extending `Rectangle`. Polymorphism: the same call runs different code depending on the real object, like `shape.area()` for different shapes. Abstraction: code depends on what something does, through an interface like `Shape`, not on how it does it.\"",
         "references": [
           "https://docs.oracle.com/javase/tutorial/java/concepts/"
         ]
@@ -55,9 +57,10 @@
       "description": "Creating objects that are valid from the start.",
       "category": "pratica",
       "explanation": {
-        "text": "**Problem:** a new `Order` with no customer or a negative total is invalid from the moment it exists, and the bug surfaces later, far away.\n\n**Concept:** a constructor runs when `new` creates the object. It has the class name and no return type, and its job is to leave the object in a valid state. If a class declares no constructor, the compiler adds a no-argument one; declaring any constructor removes it. Fields not set get default values (0, false, null).\n\n**How it works:** require the mandatory data as parameters and validate it before assigning. `this(...)` calls another constructor of the same class, so the validation stays in one place.",
-        "code": "public class Order {\n    private final String customer;\n    private final BigDecimal total;\n\n    public Order(String customer, BigDecimal total) {\n        if (customer == null || customer.isBlank()) throw new IllegalArgumentException(\"Customer is required\");\n        if (total.signum() < 0) throw new IllegalArgumentException(\"Total cannot be negative\");\n        this.customer = customer;\n        this.total = total;\n    }\n\n    public Order(String customer) {\n        this(customer, BigDecimal.ZERO);   // reuses the main constructor\n    }\n}",
+        "text": "**Problem:** someone creates an `Order` with no customer and a negative total. The object exists, looks normal, and the bug only shows up much later, far from where it started.\n\n**Concept:** a **constructor** is the special code that runs when you write `new Order(...)`. It has the same name as the class and no return type. Its job is to make sure the new object starts **valid**: if the data is wrong, it refuses to create the object.\n\nIf you write no constructor at all, Java adds an empty one with no parameters for you. As soon as you write any constructor, that free one disappears.\n\nFields you don't set get default values: 0 for numbers, `false` for `boolean`, `null` for objects.\n\nA class can have several constructors with different parameters. One can call another with **`this(...)`**, so the validation is written only once.\n\n**How it works:** ask for the required data as constructor parameters, check it, and only then store it. Then no invalid object can ever exist, and the rest of the code doesn't need to keep checking.",
+        "code": "public class Order {\n    private final String customer;\n    private final BigDecimal total;\n\n    public Order(String customer, BigDecimal total) {          // the main constructor\n        if (customer == null || customer.isBlank()) {\n            throw new IllegalArgumentException(\"Customer is required\");\n        }\n        if (total.signum() < 0) {\n            throw new IllegalArgumentException(\"Total cannot be negative\");\n        }\n        this.customer = customer;\n        this.total = total;\n    }\n\n    public Order(String customer) {                            // a shortcut\n        this(customer, BigDecimal.ZERO);                       // reuses the checks above\n    }\n}\n\nOrder ok = new Order(\"Ana\", new BigDecimal(\"50\"));       // valid\nOrder empty = new Order(\"Bruno\");                        // total 0\nOrder bad = new Order(\"\", new BigDecimal(\"50\"));         // IllegalArgumentException\n// new Order();                                          // does not compile: no such constructor",
         "interviewQuestion": "What is a constructor for, and what happens if a class does not declare one?",
+        "interviewAnswer": "\"A constructor runs when the object is created with `new` and its job is to leave the object in a valid state, so I require the mandatory data as parameters and validate it there. If a class declares no constructor, the compiler adds a no-argument one; once I declare any constructor, that default one is gone. I use `this(...)` to chain constructors so the validation lives in one place.\"",
         "references": [
           "https://docs.oracle.com/javase/tutorial/java/javaOO/constructors.html"
         ]
@@ -73,9 +76,10 @@
       "description": "Controlled access to private fields.",
       "category": "boas-praticas",
       "explanation": {
-        "text": "**Problem:** with a public `age` field, any code anywhere can set it to -5.\n\n**Concept:** a getter reads a private field and a setter changes it — and can validate first. They are part of encapsulation: the class controls access and can change how it stores the data later without breaking callers.\n\n**How it works:** add a getter when other classes need to read a value. Add a setter only when the value really changes after creation, and validate it. For business changes, a method named after the action (`deposit`, `cancel`) says more than a generic setter.",
-        "code": "public class Person {\n    private int age;\n\n    public int getAge() { return age; }\n\n    public void setAge(int age) {\n        if (age < 0) throw new IllegalArgumentException(\"Invalid age: \" + age);\n        this.age = age;\n    }\n}",
+        "text": "**Problem:** a `Person` class has a public `age` field. Any code anywhere can write `person.age = -5`, and nothing stops it.\n\n**Concept:** make the field `private` and give controlled access through methods.\n\nA **getter** reads the value: `getAge()`.\n\nA **setter** changes it: `setAge(30)`. Because it is a method, it can check the value first and refuse `-5`.\n\nThis is part of encapsulation. There is a second benefit: the class can later change how it stores the data (say, store the birth date and calculate the age) without breaking the code that calls `getAge()`.\n\n**How it works:** add a getter when other classes need to read a value. Add a setter only when the value really should change after the object is created, and validate it. Many values should never change (an id, a creation date): no setter for them. And for business actions, a method named after the action says more than a setter: `account.deposit(100)` instead of `account.setBalance(...)`, `order.cancel()` instead of `order.setStatus(CANCELLED)`.",
+        "code": "public class Person {\n    private final String id;          // never changes: no setter\n    private int age;\n\n    public Person(String id, int age) {\n        this.id = id;\n        setAge(age);                  // reuse the same check\n    }\n\n    public String getId() { return id; }\n\n    public int getAge() { return age; }\n\n    public void setAge(int age) {\n        if (age < 0) {\n            throw new IllegalArgumentException(\"Invalid age: \" + age);\n        }\n        this.age = age;\n    }\n}\n\nPerson ana = new Person(\"p-1\", 30);\nana.getAge();                 // 30\nana.setAge(31);               // OK\nana.setAge(-5);               // IllegalArgumentException\n// ana.age = -5;              // does not compile: age is private\n\n// Business actions instead of generic setters\norder.cancel();               // clearer than order.setStatus(OrderStatus.CANCELLED)",
         "interviewQuestion": "Why use getters and setters instead of public fields, and when should a class not have setters?",
+        "interviewAnswer": "\"With a public field anyone can put any value in it. Getters and setters keep the field private, so the setter can validate and the class can change how it stores the data without breaking callers. A class shouldn't have setters for values that must not change after creation, like an id, and for business changes I prefer methods named after the action, like `cancel()` or `deposit()`, or an immutable object.\"",
         "references": [
           "https://docs.oracle.com/javase/tutorial/java/javaOO/accesscontrol.html"
         ]
@@ -91,9 +95,10 @@
       "description": "A contract, or a partial implementation.",
       "category": "conceitos",
       "explanation": {
-        "text": "**Problem:** several payment methods share a contract (`pay`), and some of them also share code. Where does each part belong?\n\n**Concept:** an interface is a contract: what a type can do. A class can implement many interfaces; methods are abstract by default, and since Java 8 an interface can also have `default` and `static` methods, but no instance state. An abstract class is a partial implementation: it can have fields, constructors, implemented and abstract methods, and a class extends only one. Neither can be instantiated.\n\n**How it works:** default to interfaces for contracts — Spring injects dependencies by interface. Use an abstract class when subclasses share state and the same algorithm, with only some steps different (the Template Method pattern).",
-        "code": "public interface PaymentMethod {\n    Receipt pay(BigDecimal amount);\n    default boolean supportsRefund() { return false; }     // default method\n}\n\npublic abstract class CardPayment implements PaymentMethod {\n    protected final String cardNumber;                     // shared state\n    protected CardPayment(String cardNumber) { this.cardNumber = cardNumber; }\n\n    public Receipt pay(BigDecimal amount) {                // shared algorithm\n        validate(amount);\n        return charge(amount);\n    }\n    protected abstract Receipt charge(BigDecimal amount);  // each card type fills this in\n    private void validate(BigDecimal amount) { ... }\n}\n\npublic class CreditCard extends CardPayment { ... }\npublic class Pix implements PaymentMethod { ... }",
+        "text": "**Problem:** a shop accepts credit card, debit card and Pix. All of them must be able to `pay`. The two card types also share a lot of code (checking the card number, the amount). Where do you put the shared promise, and where the shared code?\n\n**Concept:** an **interface** is a promise, a list of what a type can do: \"anything that is a `PaymentMethod` has a `pay` method\". It says nothing about how. A class can promise many things at once, so it can implement several interfaces. Since Java 8, an interface can also contain ready-made `default` methods, but it cannot hold data (fields that change).\n\nAn **abstract class** is a half-built class. It can have fields, a constructor and finished methods, plus some **abstract** methods with no body that the subclasses must fill in. A class can extend only one class.\n\nYou cannot create an object directly from either one (`new PaymentMethod()` doesn't compile): they exist to be completed.\n\n**How it works:** use an interface for the promise; this is the default choice, and Spring injects dependencies by interface. Use an abstract class when several classes share data and the same steps, and only some steps differ. Below, both cards share the validation and fill in only `charge`.",
+        "code": "public interface PaymentMethod {                     // the promise\n    Receipt pay(BigDecimal amount);\n    default boolean supportsRefund() { return false; }  // a ready-made default\n}\n\npublic abstract class CardPayment implements PaymentMethod {\n    protected final String cardNumber;                 // shared data\n    protected CardPayment(String cardNumber) { this.cardNumber = cardNumber; }\n\n    public Receipt pay(BigDecimal amount) {            // shared steps\n        if (amount.signum() <= 0) throw new IllegalArgumentException(\"Invalid amount\");\n        return charge(amount);\n    }\n\n    protected abstract Receipt charge(BigDecimal amount);   // each card fills this in\n}\n\npublic class CreditCard extends CardPayment {\n    public CreditCard(String number) { super(number); }\n    protected Receipt charge(BigDecimal amount) { return Receipt.credit(cardNumber, amount); }\n}\n\npublic class Pix implements PaymentMethod {            // no shared code needed\n    public Receipt pay(BigDecimal amount) { return Receipt.pix(amount); }\n}\n\nList<PaymentMethod> methods = List.of(new CreditCard(\"4111...\"), new Pix());\n// new PaymentMethod();   // does not compile: an interface cannot be instantiated",
         "interviewQuestion": "What is the difference between an abstract class and an interface, and when do you use each?",
+        "interviewAnswer": "\"An interface is a contract: it says what a type can do, a class can implement many of them, and it has no instance state, though it can have default methods. An abstract class is a partial implementation: it can have fields, constructors and finished methods, but a class can extend only one. I default to interfaces, and use an abstract class when subclasses share state and the same steps with only some parts different.\"",
         "references": [
           "https://docs.oracle.com/javase/tutorial/java/IandI/abstract.html",
           "https://docs.oracle.com/javase/tutorial/java/IandI/createinterface.html"
@@ -110,9 +115,10 @@
       "description": "Same name, different parameters — or the same method, replaced.",
       "category": "conceitos",
       "explanation": {
-        "text": "**Problem:** two different mechanisms with similar names, often confused in interviews and in code.\n\n**Concept:** overloading is several methods with the same name and different parameter lists, in the same class; the compiler chooses by the argument types, at compile time. Overriding is a subclass replacing an inherited method with the same signature; the JVM chooses by the object's real type, at runtime. `@Override` asks the compiler to check that you are really overriding.\n\n**How it works:** in the example, `print(5)` picks the `int` version when compiling. `a.sound()` runs the `Dog` version even though the variable type is `Animal`.",
-        "code": "public class Printer {\n    void print(int n)    { System.out.println(\"int \" + n); }     // overloads\n    void print(String s) { System.out.println(\"text \" + s); }\n}\n\nclass Animal { String sound() { return \"...\"; } }\nclass Dog extends Animal {\n    @Override String sound() { return \"Woof\"; }                    // override\n}\n\nAnimal a = new Dog();\na.sound();                 // \"Woof\": decided at runtime by the real type\nnew Printer().print(5);    // \"int 5\": decided at compile time by the argument",
+        "text": "**Problem:** two ideas with almost the same name, which interviews love to mix up.\n\n**Concept:** **overloading** means one class has several methods with the **same name but different parameters**. Like a \"print\" button that accepts a number or a text. Java decides which one to call by looking at the arguments, **when it compiles** the code.\n\n**Overriding** means a **subclass replaces** a method it inherited, with exactly the same name and parameters. Like a dog giving its own answer to \"what sound do you make?\". Java decides which version to run by looking at the real object, **while the program runs**, even if the variable is declared as the parent type.\n\nPut `@Override` on an overriding method: the compiler then checks that you really are replacing a parent method. With a typo in the name and no `@Override`, you silently create a new method instead.\n\nAn easy way to remember: over**load** = load more versions into the same class; over**ride** = the child rides over the parent's version.",
+        "code": "// Overloading: same name, different parameters, same class\npublic class Printer {\n    void print(int number)  { System.out.println(\"number \" + number); }\n    void print(String text) { System.out.println(\"text \" + text); }\n    void print(String text, int copies) { System.out.println(text + \" x\" + copies); }\n}\n\nPrinter printer = new Printer();\nprinter.print(5);              // \"number 5\"  (chosen when compiling, by the argument)\nprinter.print(\"hi\");           // \"text hi\"\nprinter.print(\"hi\", 3);        // \"hi x3\"\n\n// Overriding: the subclass replaces the parent's version\nclass Animal {\n    String sound() { return \"...\"; }\n}\nclass Dog extends Animal {\n    @Override\n    String sound() { return \"Woof\"; }\n}\nclass Cat extends Animal {\n    @Override\n    String sound() { return \"Meow\"; }\n}\n\nAnimal pet = new Dog();        // variable type: Animal, real object: Dog\npet.sound();                   // \"Woof\"  (chosen while running, by the real object)\npet = new Cat();\npet.sound();                   // \"Meow\"",
         "interviewQuestion": "What is the difference between overloading and overriding?",
+        "interviewAnswer": "\"Overloading is several methods with the same name and different parameters in the same class, and the compiler picks one from the argument types at compile time. Overriding is a subclass replacing an inherited method with the same signature, and the JVM picks the version from the object's real type at runtime. I always mark overrides with `@Override` so the compiler catches a wrong signature.\"",
         "references": [
           "https://docs.oracle.com/javase/tutorial/java/javaOO/methods.html",
           "https://docs.oracle.com/javase/tutorial/java/IandI/override.html"
@@ -129,9 +135,10 @@
       "description": "Referring to the current object and to the parent class.",
       "category": "pratica",
       "explanation": {
-        "text": "**Problem:** a parameter with the same name as a field hides the field, and a subclass needs to run its parent's setup before its own.\n\n**Concept:** `this` refers to the current object: `this.name` is the field, as opposed to the `name` parameter, and `this(...)` calls another constructor of the same class. `super` refers to the parent class: `super(...)` calls the parent constructor and must be the first statement; `super.method()` calls the parent's version of an overridden method.\n\n**How it works:** a subclass constructor always calls a parent constructor — explicitly with `super(...)`, or implicitly the no-argument one.",
-        "code": "public class Employee {\n    protected final String name;\n    public Employee(String name) { this.name = name; }    // this.name = field, name = parameter\n    public String badge() { return name; }\n}\n\npublic class Manager extends Employee {\n    private final String team;\n    public Manager(String name, String team) {\n        super(name);                                      // parent constructor, first line\n        this.team = team;\n    }\n    @Override\n    public String badge() {\n        return super.badge() + \" (manager, \" + team + \")\";   // parent version + more\n    }\n}",
+        "text": "**Problem:** a constructor parameter is called `name`, and so is the field. Inside the constructor, which `name` is which? And a `Manager` is an `Employee`: how does it run the employee's setup before its own?\n\n**Concept:** **`this`** means \"this object, the one running the code\".\n\n`this.name` is the object's field, while plain `name` is the parameter. Without `this.`, `name = name` just assigns the parameter to itself and the field stays empty.\n\n`this(...)` calls another constructor of the same class.\n\n**`super`** means \"my parent class\".\n\n`super(...)` calls the parent's constructor. It must be the first line of the child's constructor, because the parent part of the object is built first.\n\n`super.method()` calls the parent's version of a method you have overridden, so you can add to it instead of rewriting it.\n\n**How it works:** a child constructor always calls a parent constructor. If you don't write `super(...)`, Java calls the parent's no-argument constructor for you, and if the parent doesn't have one, the code doesn't compile.",
+        "code": "public class Employee {\n    protected final String name;\n\n    public Employee(String name) {\n        this.name = name;          // this.name = the field, name = the parameter\n        // name = name;            // would do nothing: the field stays unset\n    }\n\n    public String badge() { return name; }\n}\n\npublic class Manager extends Employee {\n    private final String team;\n\n    public Manager(String name, String team) {\n        super(name);               // build the Employee part first\n        this.team = team;\n    }\n\n    @Override\n    public String badge() {\n        return super.badge() + \" (manager, \" + team + \")\";   // parent's version + more\n    }\n}\n\nEmployee ana = new Employee(\"Ana\");\nana.badge();                      // \"Ana\"\nEmployee bia = new Manager(\"Bia\", \"Payments\");\nbia.badge();                      // \"Bia (manager, Payments)\"",
         "interviewQuestion": "What do this and super refer to, and when do you use each?",
+        "interviewAnswer": "\"`this` is the current object: I use `this.name` to tell the field apart from a parameter with the same name, and `this(...)` to call another constructor of the same class. `super` is the parent class: `super(...)` calls the parent constructor and must be the first line, and `super.method()` calls the parent's version of a method I overrode, usually to extend it.\"",
         "references": [
           "https://docs.oracle.com/javase/tutorial/java/javaOO/thiskey.html",
           "https://docs.oracle.com/javase/tutorial/java/IandI/super.html"
@@ -148,9 +155,10 @@
       "description": "\"Has a\" versus \"is a\".",
       "category": "boas-praticas",
       "explanation": {
-        "text": "**Problem:** an inheritance tree keeps growing: `EmailNotifier`, `SmsNotifier`, `EmailRetryNotifier`, `SmsRetryNotifier`... every combination of features becomes a new class.\n\n**Concept:** inheritance means \"is a\": the relationship is fixed at compile time and the subclass depends on its parent's internals. Composition means \"has a\": an object holds another and delegates work to it, so parts can be swapped and combined.\n\n**How it works:** prefer composition. Inherit only when it is a real \"is a\" and the parent was designed to be extended. In the example, any channel can be combined with any number of attempts, without new classes.",
-        "code": "public interface Channel { void send(String to, String message); }\n\npublic class Notifier {\n    private final Channel channel;          // has a channel\n    private final int attempts;\n\n    public Notifier(Channel channel, int attempts) {\n        this.channel = channel;\n        this.attempts = attempts;\n    }\n\n    public void notify(String to, String message) {\n        for (int i = 1; i <= attempts; i++) {\n            try { channel.send(to, message); return; }\n            catch (RuntimeException e) { if (i == attempts) throw e; }\n        }\n    }\n}\n\nnew Notifier(new EmailChannel(), 3);    // email with retry\nnew Notifier(new SmsChannel(), 1);      // SMS without retry — no new class",
+        "text": "**Problem:** a notification system starts with `EmailNotifier` and `SmsNotifier`. Then you need retries: `EmailRetryNotifier`, `SmsRetryNotifier`. Then logging: four more classes. Every combination of features becomes a new class.\n\n**Concept:** there are two ways to reuse code.\n\n**Inheritance** means \"**is a**\": a `Dog` is an `Animal`. The child is welded to its parent: the relationship is fixed when you write the code, and changes inside the parent can break the child.\n\n**Composition** means \"**has a**\": a car *has an* engine. The object keeps another object in a field and asks it to do part of the work. The parts can be swapped and combined freely, like Lego pieces.\n\nIn the example, a `Notifier` *has a* `Channel` (email or SMS) and a number of attempts. Any channel works with any number of attempts, and there are no new classes for the combinations.\n\n**How it works:** prefer composition. Use inheritance only when the child really *is a* kind of the parent, and the parent was designed to be extended. The usual advice is \"favour composition over inheritance\".",
+        "code": "// With inheritance: one class per combination\n// class EmailNotifier, class SmsNotifier,\n// class EmailRetryNotifier extends EmailNotifier, class SmsRetryNotifier extends SmsNotifier ...\n\n// With composition: small parts, combined\npublic interface Channel {\n    void send(String to, String message);\n}\n\npublic class EmailChannel implements Channel {\n    public void send(String to, String message) { System.out.println(\"Email to \" + to); }\n}\n\npublic class SmsChannel implements Channel {\n    public void send(String to, String message) { System.out.println(\"SMS to \" + to); }\n}\n\npublic class Notifier {\n    private final Channel channel;          // has a channel\n    private final int attempts;             // has a retry setting\n\n    public Notifier(Channel channel, int attempts) {\n        this.channel = channel;\n        this.attempts = attempts;\n    }\n\n    public void deliver(String to, String message) {\n        for (int i = 1; i <= attempts; i++) {\n            try {\n                channel.send(to, message);  // delegate the real work\n                return;\n            } catch (RuntimeException e) {\n                if (i == attempts) throw e;\n            }\n        }\n    }\n}\n\nNotifier emailWithRetry = new Notifier(new EmailChannel(), 3);\nNotifier smsOnce = new Notifier(new SmsChannel(), 1);   // a new combination, no new class",
         "interviewQuestion": "Why is composition often preferred over inheritance?",
+        "interviewAnswer": "\"Inheritance ties the subclass to its parent's internals and fixes the relationship at compile time, so hierarchies grow one class per combination and break when the parent changes. With composition an object holds other objects and delegates to them, so behaviour can be combined and swapped, and tested with fakes. I use inheritance only for a true 'is-a' relationship and a parent designed for it; otherwise I compose.\"",
         "references": [
           "https://en.wikipedia.org/wiki/Composition_over_inheritance"
         ]
@@ -166,9 +174,10 @@
       "description": "Objects that never change after creation.",
       "category": "pratica",
       "explanation": {
-        "text": "**Problem:** an object shared by two parts of the code is changed by one of them, and the other sees its value change \"by itself\". With threads, it gets worse.\n\n**Concept:** an immutable object cannot change after construction: `final` fields, no setters, and copies of any mutable input. It is safe to share, to cache and to use as a map key. A record (Java 16) declares an immutable data class in one line and generates the constructor, accessors (`amount()`, not `getAmount()`), `equals`, `hashCode` and `toString`. A compact constructor validates the data.\n\n**How it works:** to \"change\" an immutable object, return a new one, the way `String` and `BigDecimal` do.",
-        "code": "public record Money(BigDecimal amount, String currency) {\n    public Money {                                       // compact constructor: validation\n        if (amount.signum() < 0) throw new IllegalArgumentException(\"Negative amount\");\n        Objects.requireNonNull(currency);\n    }\n    public Money plus(Money other) {                     // \"changing\" returns a new object\n        if (!currency.equals(other.currency)) throw new IllegalArgumentException(\"Different currencies\");\n        return new Money(amount.add(other.amount), currency);\n    }\n}\n\nMoney price = new Money(new BigDecimal(\"10.00\"), \"BRL\");\nprice.amount();                                          // accessor: amount(), not getAmount()\nMoney total = price.plus(price);                         // price is unchanged",
+        "text": "**Problem:** two parts of the program share the same `Money` object. One of them changes the amount, and the other sees its price change \"by itself\". With several threads it gets worse: values change in the middle of a calculation.\n\n**Concept:** an **immutable** object can't be changed after it is created, just like `String`. To make one: all fields `final`, no setters, and copies of anything changeable you receive. An immutable object is safe to share, to cache and to use as a `HashMap` key, because nobody can change it under you.\n\nTo \"change\" an immutable object, you create a new one with the new value. `price.plus(tax)` returns a new `Money` and leaves `price` as it was.\n\nA **record** (Java 16) writes an immutable data class in one line: `record Money(BigDecimal amount, String currency)`. Java generates the constructor, a read method for each field (`amount()`, not `getAmount()`), `equals`, `hashCode` and `toString`.\n\nTo validate the data, a record has a **compact constructor**: a constructor block without the parameter list, which runs its checks before the fields are set.\n\n**How it works:** use records for values that are only data: money, an address, a request or response DTO. Use a normal class when the object has an identity and a life cycle, like an order that moves from created to paid.",
+        "code": "public record Money(BigDecimal amount, String currency) {\n    public Money {                                   // compact constructor: validation\n        if (amount.signum() < 0) throw new IllegalArgumentException(\"Negative amount\");\n        Objects.requireNonNull(currency, \"currency\");\n    }\n\n    public Money plus(Money other) {                 // \"changing\" = a new object\n        if (!currency.equals(other.currency)) {\n            throw new IllegalArgumentException(\"Different currencies\");\n        }\n        return new Money(amount.add(other.amount), currency);\n    }\n}\n\nMoney price = new Money(new BigDecimal(\"10.00\"), \"BRL\");\nMoney total = price.plus(price);\n\nprice.amount();                     // 10.00: price did not change\ntotal.amount();                     // 20.00\nprice.toString();                   // \"Money[amount=10.00, currency=BRL]\"\nprice.equals(new Money(new BigDecimal(\"10.00\"), \"BRL\"));   // true: same values\n\nnew Money(new BigDecimal(\"-1\"), \"BRL\");   // IllegalArgumentException\n// price.amount = ...;              // does not compile: record fields are final",
         "interviewQuestion": "What makes an object immutable, and how do records help?",
+        "interviewAnswer": "\"An immutable object can't change after construction: `final` fields, no setters, and defensive copies of mutable inputs. That makes it safe to share between threads and to use as a map key; to change it you return a new object, like `String` does. A record declares an immutable data class in one line and generates the constructor, accessors, `equals`, `hashCode` and `toString`, and I validate in the compact constructor.\"",
         "references": [
           "https://openjdk.org/jeps/395",
           "https://docs.oracle.com/en/java/javase/21/language/records.html"
@@ -185,9 +194,10 @@
       "description": "Replacing if/else chains with implementations.",
       "category": "pratica",
       "explanation": {
-        "text": "**Problem:** shipping cost is calculated with an if/else per carrier. Every new carrier edits the same method and risks breaking the others.\n\n**Concept:** each implementation of an interface carries its own rule, and the client depends only on the interface. New variations come in as new classes, without touching existing code (the Open/Closed principle). This is the Strategy pattern.\n\n**How it works:** `Checkout` receives a `ShippingCost` and never asks which one it is. Adding a carrier means writing one new class; `Checkout` and the other carriers stay as they are.",
-        "code": "interface ShippingCost {\n    BigDecimal calculate(BigDecimal weight);\n}\n\nclass ExpressShipping implements ShippingCost {\n    public BigDecimal calculate(BigDecimal weight) { return weight.multiply(new BigDecimal(\"12.50\")); }\n}\n\nclass StandardShipping implements ShippingCost {\n    public BigDecimal calculate(BigDecimal weight) { return weight.multiply(new BigDecimal(\"7.90\")); }\n}\n\nclass Checkout {\n    private final ShippingCost shipping;\n    Checkout(ShippingCost shipping) { this.shipping = shipping; }\n\n    BigDecimal total(BigDecimal subtotal, BigDecimal weight) {\n        return subtotal.add(shipping.calculate(weight));\n    }\n}",
+        "text": "**Problem:** shipping cost is calculated in one method with `if (carrier == \"EXPRESS\") ... else if (carrier == \"STANDARD\") ...`. Every new carrier means editing that method again, and each edit risks breaking the carriers that already worked.\n\n**Concept:** move each rule into its own class, all promising the same interface, `ShippingCost`. The checkout only knows the interface: it calls `shipping.calculate(weight)` and never asks which carrier it is. Each object answers with its own rule. That is **polymorphism** put to work.\n\nA new carrier is now one **new class**, and nothing existing is edited. Code that is open to new behaviour without changing what already works follows the **Open/Closed principle** (the \"O\" in SOLID). This shape, interchangeable rules behind one interface, is called the **Strategy** pattern.\n\n**How it works:** look for an `if`/`else` or `switch` on a type or a kind (\"if express... if standard...\"). That is usually a sign that each branch wants to be its own class behind an interface.",
+        "code": "// Before: every carrier edits this method\nBigDecimal shipping(String carrier, BigDecimal weight) {\n    if (carrier.equals(\"EXPRESS\")) return weight.multiply(new BigDecimal(\"12.50\"));\n    else if (carrier.equals(\"STANDARD\")) return weight.multiply(new BigDecimal(\"7.90\"));\n    else throw new IllegalArgumentException(carrier);\n}\n\n// After: one class per rule, one interface\ninterface ShippingCost {\n    BigDecimal calculate(BigDecimal weight);\n}\n\nclass ExpressShipping implements ShippingCost {\n    public BigDecimal calculate(BigDecimal weight) { return weight.multiply(new BigDecimal(\"12.50\")); }\n}\n\nclass StandardShipping implements ShippingCost {\n    public BigDecimal calculate(BigDecimal weight) { return weight.multiply(new BigDecimal(\"7.90\")); }\n}\n\nclass FreeShipping implements ShippingCost {            // new rule: new class, nothing else edited\n    public BigDecimal calculate(BigDecimal weight) { return BigDecimal.ZERO; }\n}\n\nclass Checkout {\n    private final ShippingCost shipping;\n    Checkout(ShippingCost shipping) { this.shipping = shipping; }\n\n    BigDecimal total(BigDecimal subtotal, BigDecimal weight) {\n        return subtotal.add(shipping.calculate(weight));   // never asks which one\n    }\n}\n\nnew Checkout(new ExpressShipping()).total(new BigDecimal(\"100\"), new BigDecimal(\"2\"));   // 125.00\nnew Checkout(new FreeShipping()).total(new BigDecimal(\"100\"), new BigDecimal(\"2\"));      // 100",
         "interviewQuestion": "How does polymorphism replace if/else chains by type?",
+        "interviewAnswer": "\"Instead of an if/else on the type, each variation becomes a class implementing the same interface, and the client calls the interface method without knowing which implementation it has. The right code runs because of the object's real type. Adding a variation means adding a class, not editing existing code, which is the Open/Closed principle; this is the Strategy pattern.\"",
         "references": [
           "https://refactoring.guru/design-patterns/strategy"
         ]
@@ -203,9 +213,10 @@
       "description": "Enums are full classes in Java.",
       "category": "pratica",
       "explanation": {
-        "text": "**Problem:** a status stored as a String or an int (\"PAID\", 2): typos compile, invalid values are accepted, and the rule \"can this order be cancelled?\" is scattered around the code.\n\n**Concept:** an enum is a fixed, type-safe set of constants. In Java an enum is a class: it can have fields, a constructor and methods. It works with `switch` (exhaustive, no `default` needed) and with `EnumMap` and `EnumSet`.\n\n**How it works:** put the rules that depend on the status into the enum itself, so they live in one place.",
-        "code": "public enum OrderStatus {\n    CREATED(true), PAID(true), SHIPPED(false), DELIVERED(false);\n\n    private final boolean cancellable;\n    OrderStatus(boolean cancellable) { this.cancellable = cancellable; }\n    public boolean canCancel() { return cancellable; }\n}\n\nif (order.status().canCancel()) { ... }\n\nString label = switch (status) {      // exhaustive: no default needed\n    case CREATED -> \"Awaiting payment\";\n    case PAID -> \"Payment approved\";\n    case SHIPPED -> \"On the way\";\n    case DELIVERED -> \"Delivered\";\n};",
+        "text": "**Problem:** an order status is stored as text, like `\"PAID\"`. A typo such as `\"PIAD\"` compiles and runs, any string is accepted, and the rule \"which statuses can be cancelled?\" ends up repeated in many places.\n\n**Concept:** an **enum** is a type with a fixed list of possible values, such as `CREATED`, `PAID`, `SHIPPED`, `DELIVERED`. The compiler knows the list, so a typo doesn't compile and nothing outside the list can sneak in.\n\nIn Java an enum is a real class: each value can carry data (fields), and the enum can have a constructor and methods. So the rule \"can this status be cancelled?\" can live inside the enum itself, in one place.\n\nEnums also work well with `switch`: a switch expression over an enum that lists every value needs no `default`, and if someone adds a new status later, the compiler points at every switch that forgot it.\n\n**How it works:** use an enum whenever a value comes from a fixed set (status, payment type, size). Put the rules that depend on that value into the enum.",
+        "code": "// With text: typos compile, rules spread around\nString status = \"PIAD\";                         // nobody notices\nif (status.equals(\"CREATED\") || status.equals(\"PAID\")) { cancel(order); }\n\n// With an enum\npublic enum OrderStatus {\n    CREATED(true), PAID(true), SHIPPED(false), DELIVERED(false);\n\n    private final boolean cancellable;          // data carried by each value\n\n    OrderStatus(boolean cancellable) { this.cancellable = cancellable; }\n\n    public boolean canCancel() { return cancellable; }   // the rule, in one place\n}\n\nOrderStatus current = OrderStatus.PAID;\n// OrderStatus typo = OrderStatus.PIAD;        // does not compile\ncurrent.canCancel();                           // true\nOrderStatus.SHIPPED.canCancel();               // false\nOrderStatus.valueOf(\"PAID\");                   // text -> enum (e.g. from JSON)\n\nString label = switch (current) {              // every value listed: no default needed\n    case CREATED -> \"Awaiting payment\";\n    case PAID -> \"Payment approved\";\n    case SHIPPED -> \"On the way\";\n    case DELIVERED -> \"Delivered\";\n};                                             // \"Payment approved\"",
         "interviewQuestion": "What advantages does an enum have over a list of constants?",
+        "interviewAnswer": "\"An enum is a type-safe fixed set of values, so typos and invalid values don't compile, unlike String or int constants. In Java an enum is a class, so each value can carry fields and the enum can have methods, which keeps rules like `canCancel()` in one place. It also works with exhaustive switch expressions, `EnumMap` and `EnumSet`.\"",
         "references": [
           "https://docs.oracle.com/javase/tutorial/java/javaOO/enum.html"
         ]
@@ -214,6 +225,194 @@
         "text": "Saving enums by position. JPA's default (`EnumType.ORDINAL`) stores 0, 1, 2...; add a constant in the middle and every saved row now means a different status. Save the name.",
         "code": "// WRONG: @Enumerated defaults to ORDINAL — the position is saved\n@Enumerated\nprivate OrderStatus status;\n// insert a new constant before PAID and every saved PAID order now reads as another status\n\n// RIGHT: save the name\n@Enumerated(EnumType.STRING)\nprivate OrderStatus status;"
       }
+    }
+  ],
+  "traps": [
+    {
+      "id": "anemic-model",
+      "section": "what-is-object-oriented-programming"
+    },
+    {
+      "id": "type-switch",
+      "section": "polymorphism-with-interfaces"
+    },
+    {
+      "id": "setter-construction",
+      "section": "constructors"
+    },
+    {
+      "id": "setter-for-everything",
+      "section": "getters-and-setters"
+    },
+    {
+      "id": "overload-not-override",
+      "section": "overloading-vs-overriding"
+    },
+    {
+      "id": "self-assignment",
+      "section": "this-and-super"
+    },
+    {
+      "id": "mutable-record-component",
+      "section": "immutability-and-records"
+    },
+    {
+      "id": "ordinal-enum",
+      "section": "enums-with-behavior"
+    }
+  ],
+  "drills": [
+    {
+      "id": "account-transfer",
+      "code": "public class Account {\n\n    private Long id;\n    private String owner;\n    private BigDecimal balance;\n\n    public Account() {\n    }\n\n    public Long getId() { return id; }\n    public void setId(Long id) { this.id = id; }\n    public String getOwner() { return owner; }\n    public void setOwner(String owner) { this.owner = owner; }\n    public BigDecimal getBalance() { return balance; }\n    public void setBalance(BigDecimal balance) { this.balance = balance; }\n}\n\npublic class AccountService {\n\n    public Account open(String owner) {\n        Account account = new Account();\n        account.setOwner(owner);\n        return account;\n    }\n\n    public void transfer(Account from, Account to, BigDecimal amount) {\n        if (from.getBalance().compareTo(amount) < 0) {\n            throw new IllegalStateException(\"Insufficient funds\");\n        }\n        from.setBalance(from.getBalance().subtract(amount));\n        to.setBalance(to.getBalance().add(amount));\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            7,
+            21,
+            22
+          ],
+          "trap": "setter-construction",
+          "answer": "An empty constructor, then setters. `open` never sets the balance, so a new account has a `null` balance and its first transfer throws `NullPointerException`. Put the required data in the constructor (`new Account(owner)` starting at `BigDecimal.ZERO`) so an account can never exist half-built."
+        },
+        {
+          "lines": [
+            11,
+            15
+          ],
+          "trap": "setter-for-everything",
+          "answer": "Public setters for the id and the balance: any code can change an account's identity or set any balance, skipping every rule. Drop `setId`, and change the balance only through `deposit` and `withdraw`."
+        },
+        {
+          "lines": [
+            27,
+            30,
+            31
+          ],
+          "trap": "anemic-model",
+          "answer": "The rule lives outside the object: `Account` is a bag of data and the service does the checking and the arithmetic. Every other service that moves money must repeat it, and nothing checks that `amount` is positive (a negative transfer moves money the other way). Move it into the class: `from.withdraw(amount); to.deposit(amount);`, each validating its input."
+        }
+      ]
+    },
+    {
+      "id": "employee-payroll",
+      "code": "public class Employee {\n\n    private final Long id;\n    private String name;\n    private final String type;\n    private final BigDecimal monthlyPay;\n\n    public Employee(Long id, String name, String type, BigDecimal monthlyPay) {\n        this.id = id;\n        name = name;\n        this.type = type;\n        this.monthlyPay = monthlyPay;\n    }\n\n    public String getName() { return name; }\n    public String getType() { return type; }\n    public BigDecimal getMonthlyPay() { return monthlyPay; }\n\n    public boolean equals(Employee other) {\n        return id.equals(other.id);\n    }\n\n    @Override\n    public int hashCode() {\n        return id.hashCode();\n    }\n}\n\npublic class Payroll {\n\n    public BigDecimal monthlyCost(Employee employee) {\n        if (employee.getType().equals(\"FULL_TIME\")) {\n            return employee.getMonthlyPay().multiply(new BigDecimal(\"1.35\"));\n        } else if (employee.getType().equals(\"CONTRACTOR\")) {\n            return employee.getMonthlyPay();\n        }\n        throw new IllegalArgumentException(\"Unknown type: \" + employee.getType());\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            4,
+            10
+          ],
+          "trap": "self-assignment",
+          "answer": "`name = name` assigns the parameter to itself; the field stays `null` and every `getName()` returns `null`. Write `this.name = name`, and make the field `final` so the compiler catches this mistake."
+        },
+        {
+          "lines": [
+            19
+          ],
+          "trap": "overload-not-override",
+          "answer": "`equals(Employee)` is an overload, not an override of `equals(Object)`. `HashSet`, `HashMap` and `List.contains` call `equals(Object)`, which still compares references, so two objects for the same employee are never equal. Write `@Override public boolean equals(Object o)`; with `@Override` the compiler checks the signature."
+        },
+        {
+          "lines": [
+            32,
+            34
+          ],
+          "trap": "type-switch",
+          "answer": "The cost rule is decided outside the employee, by a string type. Every new kind of employee means editing this `if` chain, and a typo in the string only fails at runtime. Make the kinds types (`FullTime`, `Contractor` implementing `Employee` with `monthlyCost()`), or at least an enum with the cost as behavior."
+        }
+      ]
+    },
+    {
+      "id": "purchase-order-entity",
+      "code": "@Entity\npublic class PurchaseOrder {\n\n    @Id\n    @GeneratedValue\n    private Long id;\n\n    private String customer;\n    private BigDecimal total;\n\n    @Enumerated\n    private OrderStatus status;\n\n    public PurchaseOrder() {\n    }\n\n    public Long getId() { return id; }\n    public void setId(Long id) { this.id = id; }\n    public String getCustomer() { return customer; }\n    public void setCustomer(String customer) { this.customer = customer; }\n    public BigDecimal getTotal() { return total; }\n    public void setTotal(BigDecimal total) { this.total = total; }\n    public OrderStatus getStatus() { return status; }\n    public void setStatus(OrderStatus status) { this.status = status; }\n}\n\npublic enum OrderStatus { NEW, PAID, SHIPPED, CANCELLED }",
+      "findings": [
+        {
+          "lines": [
+            11
+          ],
+          "trap": "ordinal-enum",
+          "answer": "`@Enumerated` with no argument means `EnumType.ORDINAL`: the database stores 0, 1, 2... Add a constant in the middle (say `REFUNDED` after `PAID`) and every saved `SHIPPED` row now reads as another status. Use `@Enumerated(EnumType.STRING)`."
+        },
+        {
+          "lines": [
+            14
+          ],
+          "trap": "setter-construction",
+          "answer": "A public empty constructor lets any code create an order with no customer and no total. JPA needs a no-argument constructor, but it can be `protected`; give callers a public constructor that takes the required fields."
+        },
+        {
+          "lines": [
+            18,
+            24
+          ],
+          "trap": "setter-for-everything",
+          "answer": "`setId` lets code change the identity JPA manages, and `setStatus` allows any jump, such as `SHIPPED` back to `NEW` or `CANCELLED` to `PAID`. Remove `setId`, and replace `setStatus` with `pay()`, `ship()` and `cancel()`, which check the allowed transitions."
+        }
+      ]
+    },
+    {
+      "id": "invoice-and-tax",
+      "code": "public record Invoice(String number, List<InvoiceLine> lines) {\n\n    public BigDecimal total() {\n        return lines.stream().map(InvoiceLine::amount).reduce(BigDecimal.ZERO, BigDecimal::add);\n    }\n}\n\npublic record InvoiceLine(String description, BigDecimal amount) { }\n\npublic class Discount {\n\n    private final String code;\n    private final BigDecimal percent;\n\n    public Discount(String code, BigDecimal percent) {\n        this.code = code;\n        this.percent = percent;\n    }\n\n    public BigDecimal applyTo(BigDecimal amount) {\n        return amount.subtract(amount.multiply(percent).movePointLeft(2));\n    }\n\n    public boolean equals(Discount other) {\n        return code.equals(other.code);\n    }\n\n    @Override\n    public int hashCode() {\n        return code.hashCode();\n    }\n}\n\npublic class TaxCalculator {\n\n    public BigDecimal tax(Object item) {\n        if (item instanceof Book book) {\n            return book.price().multiply(new BigDecimal(\"0.05\"));\n        }\n        if (item instanceof Food food) {\n            return food.price().multiply(new BigDecimal(\"0.07\"));\n        }\n        throw new IllegalArgumentException(\"Unknown item: \" + item);\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            1
+          ],
+          "trap": "mutable-record-component",
+          "answer": "The record keeps the caller's list. Whoever created it can still add or remove lines after the invoice exists, and `total()` changes with it. Copy in the compact constructor: `public Invoice { lines = List.copyOf(lines); }`."
+        },
+        {
+          "lines": [
+            24
+          ],
+          "trap": "overload-not-override",
+          "answer": "`equals(Discount)` overloads instead of overriding `equals(Object)`, so sets and maps never use it: two equal discount codes are still different keys. Override `equals(Object)` with `@Override`."
+        },
+        {
+          "lines": [
+            37,
+            40
+          ],
+          "trap": "type-switch",
+          "answer": "Checking the type outside the object and deciding here: every new kind of item means editing this method, and an item nobody added fails at runtime. Give the items a common interface with `tax()` (each type knows its rate), or make them a sealed type so a pattern-matching `switch` is checked by the compiler."
+        }
+      ]
+    },
+    {
+      "id": "cart-and-coupon",
+      "code": "public record Cart(String customerId, List<CartItem> items) { }\n\npublic record CartItem(String sku, int quantity, BigDecimal unitPrice) { }\n\npublic class Coupon {\n\n    private final String code;\n    private BigDecimal percent;\n    private boolean used;\n\n    public Coupon(String code, BigDecimal percent) {\n        this.code = code;\n        percent = percent;\n    }\n\n    public String getCode() { return code; }\n    public BigDecimal getPercent() { return percent; }\n    public boolean isUsed() { return used; }\n    public void setUsed(boolean used) { this.used = used; }\n}\n\npublic class CheckoutService {\n\n    public BigDecimal total(Cart cart, Coupon coupon) {\n        BigDecimal total = cart.items().stream()\n                .map(item -> item.unitPrice().multiply(BigDecimal.valueOf(item.quantity())))\n                .reduce(BigDecimal.ZERO, BigDecimal::add);\n        if (coupon != null && !coupon.isUsed()) {\n            total = total.subtract(total.multiply(coupon.getPercent()).movePointLeft(2));\n            coupon.setUsed(true);\n        }\n        return total.setScale(2, RoundingMode.HALF_EVEN);\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            1
+          ],
+          "trap": "mutable-record-component",
+          "answer": "`Cart` holds the caller's list as is: items can be added or removed from outside after the cart is built. Copy it: `public Cart { items = List.copyOf(items); }`."
+        },
+        {
+          "lines": [
+            13
+          ],
+          "trap": "self-assignment",
+          "answer": "`percent = percent` assigns the parameter to itself; the field stays `null` and the first checkout with this coupon throws `NullPointerException`. Write `this.percent = percent` and make the field `final`."
+        },
+        {
+          "lines": [
+            28,
+            29,
+            30
+          ],
+          "trap": "anemic-model",
+          "answer": "The coupon's rules (can it be used, how much it takes off, marking it used) live in the checkout, and `setUsed` lets anyone reset a used coupon. Give `Coupon` the behavior: `BigDecimal redeem(BigDecimal total)`, which checks, applies and marks it used in one place."
+        }
+      ]
+    },
+    {
+      "id": "account-control",
+      "code": "public class Account {\n\n    private final AccountId id;\n    private final String owner;\n    private BigDecimal balance;\n\n    public Account(AccountId id, String owner) {\n        this.id = Objects.requireNonNull(id);\n        this.owner = Objects.requireNonNull(owner);\n        this.balance = BigDecimal.ZERO;\n    }\n\n    public void deposit(BigDecimal amount) {\n        requirePositive(amount);\n        balance = balance.add(amount);\n    }\n\n    public void withdraw(BigDecimal amount) {\n        requirePositive(amount);\n        if (balance.compareTo(amount) < 0) {\n            throw new InsufficientFundsException(id, amount);\n        }\n        balance = balance.subtract(amount);\n    }\n\n    public BigDecimal balance() {\n        return balance;\n    }\n\n    @Override\n    public boolean equals(Object o) {\n        return o instanceof Account other && id.equals(other.id);\n    }\n\n    @Override\n    public int hashCode() {\n        return id.hashCode();\n    }\n\n    private static void requirePositive(BigDecimal amount) {\n        if (amount.signum() <= 0) {\n            throw new IllegalArgumentException(\"Amount must be positive\");\n        }\n    }\n}\n\npublic record Statement(AccountId account, List<BigDecimal> movements) {\n    public Statement {\n        movements = List.copyOf(movements);\n    }\n}",
+      "findings": [],
+      "note": "This is a control. The constructor takes the required data and starts the balance at zero, there are no setters, the balance changes only through `deposit` and `withdraw`, which check their input, `equals` really overrides `equals(Object)` and matches `hashCode`, and the record copies its list."
     }
   ]
 }

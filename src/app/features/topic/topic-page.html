@@ -137,6 +137,15 @@
                     <div class="flex flex-col gap-1">
                       <span class="text-label-kbd font-mono uppercase text-secondary">Interview question</span>
                       <h3 class="text-headline-sm sm:text-headline-md text-on-surface">{{ explanation.interviewQuestion }}</h3>
+                      @if (explanation.interviewAnswer) {
+                        <details class="group mt-space-xs">
+                          <summary class="inline-flex items-center gap-1 cursor-pointer list-none text-primary text-label-ui hover:underline">
+                            <span class="material-symbols-outlined text-[18px] transition-transform group-open:rotate-90" aria-hidden="true">chevron_right</span>
+                            How to answer
+                          </summary>
+                          <app-rich-text class="block mt-space-xs" [text]="explanation.interviewAnswer" paragraphClass="text-body-md sm:text-body-lg text-on-surface-variant" />
+                        </details>
+                      }
                     </div>
                   </div>
                 }

@@ -86,5 +86,110 @@
         "code": "# Commits show \"Unverified\" on GitHub\n\n# RIGHT: GitHub → Settings → SSH and GPG keys → New SSH key\n#        Key type: Signing Key   (in addition to the Authentication Key)\ngh ssh-key add ~/.ssh/id_ed25519.pub --type signing"
       }
     }
+  ],
+  "traps": [
+    {
+      "id": "theirs-all",
+      "section": "advanced-conflict-resolution"
+    },
+    {
+      "id": "slow-pre-commit",
+      "section": "hooks-and-local-automation"
+    },
+    {
+      "id": "codeowners-order",
+      "section": "branch-protection-and-the-pr-flow"
+    }
+  ],
+  "drills": [
+    {
+      "id": "repo-setup",
+      "code": "cat > .github/CODEOWNERS <<'EOF'\n/src/main/java/com/shop/payment/    @shop/payments-team\n/src/main/java/com/shop/security/   @shop/security-team\n*                                   @shop/platform-team\nEOF\n\ncat > .githooks/pre-commit <<'EOF'\n#!/bin/sh\n./mvnw -q verify\nEOF\nchmod +x .githooks/pre-commit\ngit config core.hooksPath .githooks\n\ngit merge origin/main\n# CONFLICT in 14 files\ngit checkout --theirs .\ngit add . && git commit --no-edit",
+      "findings": [
+        {
+          "lines": [
+            4
+          ],
+          "trap": "codeowners-order",
+          "answer": "In `CODEOWNERS` the last matching pattern wins, so `*` at the end overrides both rules above it: payments and security code are never sent to those teams. Put the catch-all first and the specific paths after it."
+        },
+        {
+          "lines": [
+            9
+          ],
+          "trap": "slow-pre-commit",
+          "answer": "The whole build on every commit takes minutes, so people start using `--no-verify` and the hook protects nothing. Keep pre-commit hooks to seconds (formatting and lint of the changed files); CI runs `verify`."
+        },
+        {
+          "lines": [
+            16
+          ],
+          "trap": "theirs-all",
+          "answer": "`--theirs .` keeps the other side of every conflicting file, throwing away all of your changes in those 14 files, not only the conflicting lines. Resolve file by file (`git status`, `git mergetool`)."
+        }
+      ]
+    },
+    {
+      "id": "merge-weekend",
+      "code": "cat > .git/hooks/pre-commit <<'EOF'\n#!/bin/sh\n./mvnw -q clean verify -Pintegration\nEOF\nchmod +x .git/hooks/pre-commit\n\ncat >> .github/CODEOWNERS <<'EOF'\n/billing/   @shop/billing-team\n/           @shop/architects\nEOF\n\ngit switch main\ngit merge release/2.3\ngit checkout --ours .\ngit add . && git commit --no-edit\ngit rebase -i HEAD~10\ngit push --force-with-lease",
+      "findings": [
+        {
+          "lines": [
+            3
+          ],
+          "trap": "slow-pre-commit",
+          "answer": "Integration tests in a pre-commit hook: every commit waits for a clean build and the test containers, so the hook gets skipped. Keep it fast; leave the full suite to CI."
+        },
+        {
+          "lines": [
+            9
+          ],
+          "trap": "codeowners-order",
+          "answer": "`/` matches everything and comes last, so it wins over `/billing/`: billing changes no longer need the billing team. Specific rules go after the general ones."
+        },
+        {
+          "lines": [
+            14
+          ],
+          "trap": "theirs-all",
+          "answer": "`--ours .` keeps your side of every conflicting file, silently dropping all of the release branch's changes in them, including its fixes. Resolve each conflict."
+        },
+        {
+          "lines": [
+            16
+          ],
+          "trap": "rebase-shared",
+          "answer": "Rewriting ten commits of `main` after the merge rewrites history everyone shares; `--force-with-lease` protects against overwriting new commits, not against breaking everyone's clones. Do not rewrite `main`."
+        }
+      ]
+    },
+    {
+      "id": "dependency-merge",
+      "code": "cat > .github/CODEOWNERS <<'EOF'\npom.xml           @shop/build-team\n*.java            @shop/developers\n/src/main/java/com/shop/auth/   @shop/security-team\n**                @shop/tech-leads\nEOF\n\ncat > .githooks/pre-commit <<'EOF'\n#!/bin/sh\n./mvnw -q test && ./mvnw -q spotbugs:check\nEOF\n\ngit merge origin/dependency-upgrades\n# CONFLICT in pom.xml, 6 modules\ngit checkout --theirs -- '*.xml'\ngit add . && git commit --no-edit",
+      "findings": [
+        {
+          "lines": [
+            3,
+            5
+          ],
+          "trap": "codeowners-order",
+          "answer": "The last match wins: `**` at the bottom overrides every rule above it, so the build, developer and security owners are never requested. General rules first, specific rules last."
+        },
+        {
+          "lines": [
+            10
+          ],
+          "trap": "slow-pre-commit",
+          "answer": "The full test suite plus SpotBugs on every commit is slow enough that people bypass it. Run them in CI; keep the hook to quick checks on staged files."
+        },
+        {
+          "lines": [
+            15
+          ],
+          "trap": "theirs-all",
+          "answer": "Taking the other side of every conflicting `pom.xml` discards your module changes in those files (new dependencies, plugin settings). Resolve each POM's conflicts."
+        }
+      ]
+    }
   ]
 }

@@ -107,5 +107,141 @@
       }
     }
   ],
-  "version": "HTTP/1.1, OpenAPI 3.1"
+  "version": "HTTP/1.1, OpenAPI 3.1",
+  "traps": [
+    {
+      "id": "unbounded-graphql-depth",
+      "section": "graphql-vs-rest"
+    },
+    {
+      "id": "id-token-to-api",
+      "section": "oauth2-oidc-and-scopes"
+    },
+    {
+      "id": "rate-limit-by-proxy-ip",
+      "section": "rate-limiting-and-abuse-protection"
+    }
+  ],
+  "drills": [
+    {
+      "id": "graphql-server",
+      "code": "@Configuration\npublic class GraphQlConfig {\n\n    @Bean\n    public GraphQlSourceBuilderCustomizer limits() {\n        return builder -> builder.instrumentation(List.of(new MaxQueryDepthInstrumentation(100)));\n    }\n}\n\n@Controller\npublic class UserGraphQlController {\n\n    private final UserService users;\n    private final OrderService orders;\n\n    public UserGraphQlController(UserService users, OrderService orders) {\n        this.users = users;\n        this.orders = orders;\n    }\n\n    @QueryMapping\n    public User user(@Argument Long id) {\n        return users.find(id);\n    }\n\n    @SchemaMapping\n    public List<User> friends(User user) {\n        return users.friendsOf(user.id());\n    }\n\n    @SchemaMapping\n    public List<Order> orders(User user) {\n        return orders.ofUser(user.id());\n    }\n}\n\n@Component\npublic class GraphQlErrors extends DataFetcherExceptionResolverAdapter {\n\n    @Override\n    protected GraphQLError resolveToSingleError(Throwable ex, DataFetchingEnvironment env) {\n        return GraphqlErrorBuilder.newError(env).message(ex.toString()).build();\n    }\n}\n\n@Component\npublic class RateLimitFilter extends OncePerRequestFilter {\n\n    private final RateLimiter limiter;\n\n    public RateLimitFilter(RateLimiter limiter) {\n        this.limiter = limiter;\n    }\n\n    @Override\n    protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)\n            throws ServletException, IOException {\n        String key = request.getHeader(\"X-Forwarded-For\");\n        if (key == null) key = request.getRemoteAddr();\n        if (!limiter.tryAcquire(key)) {\n            response.setStatus(429);\n            return;\n        }\n        chain.doFilter(request, response);\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            6,
+            27
+          ],
+          "trap": "unbounded-graphql-depth",
+          "answer": "A depth limit of 100 is no limit, and `friends` returns every friend with no paging: `user { friends { friends { friends { orders ... } } } }` makes one request cost millions of rows. Limit depth to what clients need (around 10), add query complexity limits, and page lists (`friends(first: 20)`)."
+        },
+        {
+          "lines": [
+            42
+          ],
+          "trap": "leaked-exception-detail",
+          "answer": "`ex.toString()` sends the exception class and message to the client, including SQL or internal details. Return a generic message with an error id, and log the exception."
+        },
+        {
+          "lines": [
+            58,
+            59
+          ],
+          "trap": "rate-limit-by-proxy-ip",
+          "answer": "`X-Forwarded-For` is trusted from anyone: a client sends a new fake value per request and is never limited. Behind a proxy `getRemoteAddr()` is the proxy, so everyone shares one limit. Rate-limit by API key or user, and read the client IP only from headers set by your own proxy (`server.forward-headers-strategy` with trusted proxies)."
+        }
+      ]
+    },
+    {
+      "id": "gateway-config",
+      "code": "@Configuration\npublic class GatewayConfig {\n\n    @Bean\n    public KeyResolver clientKey() {\n        return exchange -> Mono.just(\n                exchange.getRequest().getRemoteAddress().getAddress().getHostAddress());\n    }\n\n    @Bean\n    public CorsConfigurationSource cors() {\n        CorsConfiguration config = new CorsConfiguration();\n        config.setAllowedOriginPatterns(List.of(\"*\"));\n        config.setAllowedMethods(List.of(\"GET\", \"POST\", \"PUT\", \"DELETE\"));\n        config.setAllowCredentials(true);\n        UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();\n        source.registerCorsConfiguration(\"/**\", config);\n        return source;\n    }\n}\n\n@Component\npublic class OrdersApiClient {\n\n    private final RestClient rest;\n\n    public OrdersApiClient(RestClient rest) {\n        this.rest = rest;\n    }\n\n    public List<OrderSummary> myOrders(OidcUser user) {\n        return rest.get().uri(\"/orders/mine\")\n                .header(HttpHeaders.AUTHORIZATION, \"Bearer \" + user.getIdToken().getTokenValue())\n                .retrieve()\n                .body(new ParameterizedTypeReference<>() { });\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            7
+          ],
+          "trap": "rate-limit-by-proxy-ip",
+          "answer": "The gateway runs behind a load balancer, so the remote address is the load balancer's: every client shares one bucket, and one heavy user throttles everyone. Key on the API key or the authenticated user, or on the client IP taken from the trusted proxy's header."
+        },
+        {
+          "lines": [
+            13,
+            15
+          ],
+          "trap": "cors-wildcard-credentials",
+          "answer": "Any origin, with credentials: any website can call the API with the user's cookies and read the response. List the known origins."
+        },
+        {
+          "lines": [
+            33
+          ],
+          "trap": "id-token-to-api",
+          "answer": "The ID token tells the client who logged in; its audience is the client, not the orders API, and it carries no scopes. Send the access token (`OAuth2AuthorizedClient.getAccessToken()`), issued for the API."
+        }
+      ]
+    },
+    {
+      "id": "bff-session",
+      "code": "@RestController\npublic class SessionController {\n\n    @GetMapping(\"/session\")\n    public Map<String, Object> session(@AuthenticationPrincipal OidcUser user) {\n        return Map.of(\n                \"name\", user.getFullName(),\n                \"apiToken\", user.getIdToken().getTokenValue());\n    }\n}\n\n@Configuration\npublic class AuthorizationServerConfig {\n\n    @Bean\n    public OAuth2TokenCustomizer<JwtEncodingContext> claims(CustomerRepository customers) {\n        return context -> {\n            Customer customer = customers.findByEmail(context.getPrincipal().getName()).orElseThrow();\n            context.getClaims()\n                    .claim(\"customer_id\", customer.getId())\n                    .claim(\"monthly_income\", customer.getMonthlyIncome())\n                    .claim(\"document\", customer.getDocumentNumber());\n        };\n    }\n}\n\n@Configuration\npublic class GraphQlConfig {\n\n    @Bean\n    public GraphQlSourceBuilderCustomizer instrumentation() {\n        return builder -> builder.instrumentation(List.of(new TracingInstrumentation()));\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            8
+          ],
+          "trap": "id-token-to-api",
+          "answer": "The front end receives the ID token to call APIs with. ID tokens are for the client to learn who logged in; APIs should accept access tokens whose audience is the API. Better still for a BFF: keep tokens on the server and give the browser only a session cookie."
+        },
+        {
+          "lines": [
+            21,
+            22
+          ],
+          "trap": "jwt-sensitive-data",
+          "answer": "Income and document number in every token: anyone who sees a token (logs, browser, proxies) can read them. Keep identifiers and scopes; look up personal data server-side."
+        },
+        {
+          "lines": [
+            32
+          ],
+          "trap": "unbounded-graphql-depth",
+          "answer": "The only instrumentation is tracing: there is no limit on depth or complexity, so one nested query can be made as expensive as the attacker likes. Add `MaxQueryDepthInstrumentation` and a complexity limit."
+        }
+      ]
+    },
+    {
+      "id": "public-graphql-config",
+      "code": "@Configuration\npublic class PublicApiConfig {\n\n    @Bean\n    public GraphQlSourceBuilderCustomizer instrumentation() {\n        return builder -> builder.instrumentation(List.of(\n                new MaxQueryComplexityInstrumentation(1_000_000)));\n    }\n\n    @Bean\n    public CorsConfigurationSource cors() {\n        CorsConfiguration config = new CorsConfiguration();\n        config.addAllowedOriginPattern(\"*\");\n        config.addAllowedMethod(\"*\");\n        config.setAllowCredentials(true);\n        UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();\n        source.registerCorsConfiguration(\"/graphql\", config);\n        return source;\n    }\n\n    @Bean\n    public FilterRegistrationBean<RateLimitFilter> rateLimit(RateLimiterRegistry limiters) {\n        return new FilterRegistrationBean<>(\n                new RateLimitFilter(limiters, HttpServletRequest::getRemoteAddr));\n    }\n\n    @Bean\n    public JwtDecoder jwtDecoder() {\n        NimbusJwtDecoder decoder = JwtDecoders.fromIssuerLocation(\"https://login.example.com\");\n        decoder.setJwtValidator(JwtValidators.createDefaultWithIssuer(\"https://login.example.com\"));\n        return decoder;\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            7
+          ],
+          "trap": "unbounded-graphql-depth",
+          "answer": "A complexity limit of a million allows almost anything, and there is no depth limit. Set limits based on real queries (depth around 10, complexity a few hundred) and page every list."
+        },
+        {
+          "lines": [
+            13,
+            15
+          ],
+          "trap": "cors-wildcard-credentials",
+          "answer": "Every origin, with credentials, on a public API: any site can make authenticated calls on behalf of a logged-in user. List the known origins, or drop credentials for a truly public API."
+        },
+        {
+          "lines": [
+            24
+          ],
+          "trap": "rate-limit-by-proxy-ip",
+          "answer": "`getRemoteAddr` behind a load balancer is the balancer's address, so all clients share one limit. Key on the API key or user, or the client IP from a trusted proxy header."
+        },
+        {
+          "lines": [
+            30
+          ],
+          "trap": "id-token-to-api",
+          "answer": "Only the issuer is validated, not the audience: any token from that login server is accepted, including ID tokens and tokens issued for other apps. Validate `aud` (it must name this API) and require the expected scopes."
+        }
+      ]
+    }
+  ]
 }

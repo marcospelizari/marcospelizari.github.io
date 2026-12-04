@@ -122,5 +122,214 @@
         "code": "// WRONG\nList<String> tags = Arrays.asList(\"java\", \"sql\");\ntags.add(\"docker\");                  // UnsupportedOperationException\n\n// RIGHT\nList<String> tags = new ArrayList<>(Arrays.asList(\"java\", \"sql\"));\ntags.add(\"docker\");"
       }
     }
+  ],
+  "traps": [
+    {
+      "id": "constant-hashcode",
+      "section": "hashmap-internals"
+    },
+    {
+      "id": "pq-iteration",
+      "section": "heaps-and-priorityqueue"
+    },
+    {
+      "id": "no-visited",
+      "section": "graphs-bfs-and-dfs"
+    },
+    {
+      "id": "two-pointer-unsorted",
+      "section": "two-pointers-and-sliding-window"
+    },
+    {
+      "id": "recursive-compute-if-absent",
+      "section": "dynamic-programming"
+    },
+    {
+      "id": "arrays-aslist-add",
+      "section": "choosing-the-right-collection"
+    }
+  ],
+  "drills": [
+    {
+      "id": "route-planner",
+      "code": "public final class Stop {\n\n    private final String code;\n    private final String city;\n\n    public Stop(String code, String city) {\n        this.code = code;\n        this.city = city;\n    }\n\n    @Override\n    public boolean equals(Object o) {\n        return o instanceof Stop other && other.code.equals(code);\n    }\n\n    @Override\n    public int hashCode() {\n        return 31;\n    }\n}\n\npublic record Leg(Stop from, Stop to, int priceCents) { }\n\npublic class RoutePlanner {\n\n    /** Bus routes between stops; most routes also run in the opposite direction. */\n    private final Map<Stop, List<Stop>> routes = new HashMap<>();\n\n    public boolean reachable(Stop from, Stop to) {\n        if (from.equals(to)) {\n            return true;\n        }\n        for (Stop next : routes.getOrDefault(from, List.of())) {\n            if (reachable(next, to)) {\n                return true;\n            }\n        }\n        return false;\n    }\n\n    /** All legs, cheapest first. */\n    public List<Leg> cheapestFirst(List<Leg> legs) {\n        PriorityQueue<Leg> queue = new PriorityQueue<>(Comparator.comparingInt(Leg::priceCents));\n        queue.addAll(legs);\n        return new ArrayList<>(queue);\n    }\n\n    public long faresFor(int zones, Map<Integer, Long> memo) {\n        if (zones <= 1) {\n            return 1;\n        }\n        return memo.computeIfAbsent(zones, z -> faresFor(z - 1, memo) + faresFor(z - 2, memo));\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            18
+          ],
+          "trap": "constant-hashcode",
+          "answer": "Legal, but every stop lands in the same bucket: the `HashMap` degrades into one long chain (or a tree only for `Comparable` keys), and lookups become O(n). Hash the field `equals` uses: `return code.hashCode();`."
+        },
+        {
+          "lines": [
+            34
+          ],
+          "trap": "no-visited",
+          "answer": "Routes run both ways, so the graph has cycles: A to B to A to B... and the recursion never ends (`StackOverflowError`). Keep a `Set<Stop> visited` and skip stops already seen (or use BFS with a queue)."
+        },
+        {
+          "lines": [
+            45
+          ],
+          "trap": "pq-iteration",
+          "answer": "A `PriorityQueue` only guarantees that the head is the smallest; copying it gives the internal heap order, not sorted order. `poll` repeatedly, or just sort the list."
+        },
+        {
+          "lines": [
+            52
+          ],
+          "trap": "recursive-compute-if-absent",
+          "answer": "The recursive call inside `computeIfAbsent` adds entries to the same map while it is computing: since Java 9 `HashMap` throws `ConcurrentModificationException`. Check with `get`, compute, then `put`."
+        }
+      ]
+    },
+    {
+      "id": "promotions",
+      "code": "public record Product(String sku, String[] baseTags, boolean onSale) { }\n\npublic class Promotions {\n\n    private final Map<Integer, Long> ways = new HashMap<>();\n\n    /** Two cart items (prices in the order they were added) that add up exactly to the gift card value. */\n    public Optional<int[]> pairFor(int[] pricesCents, int giftCents) {\n        int left = 0;\n        int right = pricesCents.length - 1;\n        while (left < right) {\n            int sum = pricesCents[left] + pricesCents[right];\n            if (sum == giftCents) {\n                return Optional.of(new int[] {pricesCents[left], pricesCents[right]});\n            }\n            if (sum < giftCents) {\n                left++;\n            } else {\n                right--;\n            }\n        }\n        return Optional.empty();\n    }\n\n    /** Ways to reach a number of loyalty points with steps of 1, 2 and 5. */\n    public long waysToReach(int points) {\n        if (points < 0) {\n            return 0;\n        }\n        if (points == 0) {\n            return 1;\n        }\n        return ways.computeIfAbsent(points,\n                p -> waysToReach(p - 1) + waysToReach(p - 2) + waysToReach(p - 5));\n    }\n\n    public List<String> tagsFor(Product product) {\n        List<String> tags = Arrays.asList(product.baseTags());\n        if (product.onSale()) {\n            tags.add(\"sale\");\n        }\n        return tags;\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            9,
+            10
+          ],
+          "trap": "two-pointer-unsorted",
+          "answer": "Moving the pointers only discards the right candidates when the array is sorted. Cart prices are in the order items were added, so valid pairs are missed. Sort a copy first, or use a `HashSet` of complements in one pass."
+        },
+        {
+          "lines": [
+            33
+          ],
+          "trap": "recursive-compute-if-absent",
+          "answer": "Recursion inside `computeIfAbsent` modifies the map during the computation, and `HashMap` throws `ConcurrentModificationException`. Use `get`, compute, `put`."
+        },
+        {
+          "lines": [
+            40
+          ],
+          "trap": "arrays-aslist-add",
+          "answer": "`Arrays.asList` is a fixed-size view of the array: `add` throws `UnsupportedOperationException` for every product on sale. Copy it: `new ArrayList<>(Arrays.asList(...))`."
+        }
+      ]
+    },
+    {
+      "id": "dependency-resolver",
+      "code": "public final class Coordinates {\n\n    private final String group;\n    private final String artifact;\n\n    public Coordinates(String group, String artifact) {\n        this.group = group;\n        this.artifact = artifact;\n    }\n\n    @Override\n    public boolean equals(Object o) {\n        return o instanceof Coordinates other && other.group.equals(group) && other.artifact.equals(artifact);\n    }\n\n    @Override\n    public int hashCode() {\n        return group.hashCode();\n    }\n}\n\npublic class Resolver {\n\n    private final Map<Coordinates, List<Coordinates>> dependencies = new HashMap<>();\n    private final Deque<Coordinates> toDownload = new ArrayDeque<>();\n\n    public List<Coordinates> buildOrder(Coordinates root) {\n        List<Coordinates> order = new ArrayList<>();\n        visit(root, order);\n        return order;\n    }\n\n    private void visit(Coordinates module, List<Coordinates> order) {\n        for (Coordinates dependency : dependencies.getOrDefault(module, List.of())) {\n            visit(dependency, order);\n        }\n        order.add(module);\n    }\n\n    /** The most recently discovered module is downloaded first (depth-first). */\n    public void discovered(Coordinates module) {\n        toDownload.addLast(module);\n    }\n\n    public Coordinates nextDownload() {\n        return toDownload.pop();\n    }\n\n    public List<Coordinates> withBom(Coordinates[] declared, Coordinates bom) {\n        List<Coordinates> all = Arrays.asList(declared);\n        all.add(0, bom);\n        return all;\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            18
+          ],
+          "trap": "constant-hashcode",
+          "answer": "Only the group is hashed: every artifact of `org.springframework` lands in the same bucket, so lookups in big dependency maps slow down to a scan. Hash both fields: `Objects.hash(group, artifact)`."
+        },
+        {
+          "lines": [
+            35
+          ],
+          "trap": "no-visited",
+          "answer": "No visited set: a shared dependency is visited (and added to the order) once per path that reaches it, which can be exponential, and a dependency cycle never ends. Track visited modules and add each one once."
+        },
+        {
+          "lines": [
+            42,
+            46
+          ],
+          "trap": "deque-mixed",
+          "answer": "`addLast` with `pop` (which takes the first element) makes a queue: the oldest module comes out first, breadth-first instead of depth-first. Use `push` and `pop`."
+        },
+        {
+          "lines": [
+            51
+          ],
+          "trap": "arrays-aslist-add",
+          "answer": "The list from `Arrays.asList` cannot grow: `add(0, bom)` throws `UnsupportedOperationException`. Copy it into an `ArrayList` first."
+        }
+      ]
+    },
+    {
+      "id": "pack-pricing",
+      "code": "public record Offer(String supplierId, BigDecimal price) { }\n\npublic class PackPricing {\n\n    private final Map<Integer, BigDecimal> packPrice;\n    private final Map<Integer, BigDecimal> memo = new HashMap<>();\n\n    public PackPricing(Map<Integer, BigDecimal> packPrice) {\n        this.packPrice = packPrice;\n    }\n\n    /** Cheapest price for a number of units, combining the available pack sizes. */\n    public BigDecimal best(int units) {\n        if (units == 0) {\n            return BigDecimal.ZERO;\n        }\n        return memo.computeIfAbsent(units, u -> packPrice.keySet().stream()\n                .filter(size -> size <= u)\n                .map(size -> best(u - size).add(packPrice.get(size)))\n                .min(Comparator.naturalOrder())\n                .orElseThrow());\n    }\n\n    public List<Offer> cheapest(Collection<Offer> offers, int n) {\n        PriorityQueue<Offer> queue = new PriorityQueue<>(Comparator.comparing(Offer::price));\n        queue.addAll(offers);\n        return queue.stream().limit(n).toList();\n    }\n\n    /** True when two offers (in the order the suppliers sent them) add up exactly to the budget. */\n    public boolean twoFitBudget(List<Offer> offers, BigDecimal budget) {\n        int i = 0;\n        int j = offers.size() - 1;\n        while (i < j) {\n            int cmp = offers.get(i).price().add(offers.get(j).price()).compareTo(budget);\n            if (cmp == 0) {\n                return true;\n            }\n            if (cmp < 0) {\n                i++;\n            } else {\n                j--;\n            }\n        }\n        return false;\n    }\n\n    public boolean isPartner(List<String> partnerIdsInSignUpOrder, String supplierId) {\n        return Collections.binarySearch(partnerIdsInSignUpOrder, supplierId) >= 0;\n    }\n\n    public List<Integer> packSizes(int... extra) {\n        List<Integer> sizes = Arrays.asList(1, 6, 12);\n        for (int size : extra) {\n            sizes.add(size);\n        }\n        return sizes;\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            17
+          ],
+          "trap": "recursive-compute-if-absent",
+          "answer": "`best` recurses inside `computeIfAbsent`, which inserts into the same map during the computation: `ConcurrentModificationException`. Look up, compute, then put."
+        },
+        {
+          "lines": [
+            27
+          ],
+          "trap": "pq-iteration",
+          "answer": "The stream of a `PriorityQueue` follows the internal heap array, so `limit(n)` returns n offers that are not the n cheapest. `poll` n times, or sort and limit."
+        },
+        {
+          "lines": [
+            32,
+            33
+          ],
+          "trap": "two-pointer-unsorted",
+          "answer": "The two-pointer walk is only correct on a list sorted by price; these offers are in arrival order, so matching pairs are missed. Sort first, or use a set of complements."
+        },
+        {
+          "lines": [
+            49
+          ],
+          "trap": "binary-search-unsorted",
+          "answer": "Ids in sign-up order are not sorted, so binary search gives wrong \"not a partner\" answers. Use a `HashSet`."
+        },
+        {
+          "lines": [
+            55
+          ],
+          "trap": "arrays-aslist-add",
+          "answer": "`Arrays.asList(1, 6, 12)` is fixed-size: adding an extra pack size throws `UnsupportedOperationException`. Use `new ArrayList<>(List.of(1, 6, 12))`."
+        }
+      ]
+    },
+    {
+      "id": "job-scheduler",
+      "code": "public final class JobId {\n\n    private final String tenant;\n    private final long number;\n\n    public JobId(String tenant, long number) {\n        this.tenant = tenant;\n        this.number = number;\n    }\n\n    @Override\n    public boolean equals(Object o) {\n        return o instanceof JobId other && other.tenant.equals(tenant) && other.number == number;\n    }\n\n    @Override\n    public int hashCode() {\n        return tenant.length();\n    }\n}\n\npublic record Job(JobId id, Instant runAt, int minutes) { }\n\npublic class Scheduler {\n\n    private final Map<JobId, List<JobId>> dependsOn = new HashMap<>();\n    private final PriorityQueue<Job> ready = new PriorityQueue<>(Comparator.comparing(Job::runAt));\n    private final Map<Integer, Duration> retryDelays = new HashMap<>();\n\n    /** Jobs in the order they will run, for the dashboard. */\n    public List<Job> upcoming() {\n        return List.copyOf(ready);\n    }\n\n    /** True when job a depends on job b, directly or through other jobs. */\n    public boolean dependsOn(JobId a, JobId b) {\n        for (JobId dependency : this.dependsOn.getOrDefault(a, List.of())) {\n            if (dependency.equals(b) || dependsOn(dependency, b)) {\n                return true;\n            }\n        }\n        return false;\n    }\n\n    public Duration retryDelay(int attempt) {\n        if (attempt == 0) {\n            return Duration.ofSeconds(1);\n        }\n        return retryDelays.computeIfAbsent(attempt, a -> retryDelay(a - 1).multipliedBy(2));\n    }\n\n    /** Two jobs, from the list as submitted, whose durations exactly fill a free window. */\n    public boolean fillsWindow(List<Job> submitted, int windowMinutes) {\n        int left = 0;\n        int right = submitted.size() - 1;\n        while (left < right) {\n            int sum = submitted.get(left).minutes() + submitted.get(right).minutes();\n            if (sum == windowMinutes) {\n                return true;\n            }\n            if (sum < windowMinutes) {\n                left++;\n            } else {\n                right--;\n            }\n        }\n        return false;\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            18
+          ],
+          "trap": "constant-hashcode",
+          "answer": "Hashing only the tenant name's length gives a handful of distinct values: thousands of jobs share a few buckets and every lookup scans them. Use `Objects.hash(tenant, number)`."
+        },
+        {
+          "lines": [
+            32
+          ],
+          "trap": "pq-iteration",
+          "answer": "Copying a `PriorityQueue` gives heap order: only the first job is guaranteed to be the next one. Sort a copy (`ready.stream().sorted(comparator)`) for the dashboard."
+        },
+        {
+          "lines": [
+            38
+          ],
+          "trap": "no-visited",
+          "answer": "A dependency cycle (a mistake users will make) sends this into endless recursion, and shared dependencies are explored again and again. Keep a visited set."
+        },
+        {
+          "lines": [
+            49
+          ],
+          "trap": "recursive-compute-if-absent",
+          "answer": "The recursive call fills the map while `computeIfAbsent` is still running: `ConcurrentModificationException`. Get, compute, put (or compute the delay directly: `Duration.ofSeconds(1L << attempt)`)."
+        },
+        {
+          "lines": [
+            54,
+            55
+          ],
+          "trap": "two-pointer-unsorted",
+          "answer": "Durations in submission order are not sorted, so the two-pointer search skips valid pairs. Sort by minutes first, or use a set of complements."
+        }
+      ]
+    }
   ]
 }

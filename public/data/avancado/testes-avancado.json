@@ -124,5 +124,188 @@
       }
     }
   ],
-  "version": "JUnit 5, Spring Boot 3.4+"
+  "version": "JUnit 5, Spring Boot 3.4+",
+  "traps": [
+    {
+      "id": "callonce-login",
+      "section": "advanced-karate-configuration-reuse-and-data"
+    },
+    {
+      "id": "copy-of-implementation",
+      "section": "property-based-testing"
+    },
+    {
+      "id": "strict-rule-legacy",
+      "section": "architecture-tests"
+    }
+  ],
+  "drills": [
+    {
+      "id": "orders-feature",
+      "code": "Feature: Orders\n\n  Background:\n    * url 'http://localhost:8080/api'\n    * def auth = call read('classpath:auth/login.feature')\n    * header Authorization = 'Bearer ' + auth.token\n\n  Scenario: place an order\n    Given path 'orders'\n    And request { sku: 'BOOK-01', quantity: 1 }\n    When method post\n    Then status 201\n    * karate.set('orderId', response.id)\n\n  Scenario: cancel the order\n    Given path 'orders', orderId, 'cancellation'\n    When method post\n    Then status 202",
+      "findings": [
+        {
+          "lines": [
+            4
+          ],
+          "trap": "fixed-port",
+          "answer": "The URL is hard-coded to one machine and port, so the feature cannot run against another environment or a randomly started app. Read it from `karate-config.js` (`url baseUrl`)."
+        },
+        {
+          "lines": [
+            5
+          ],
+          "trap": "callonce-login",
+          "answer": "`call` in the `Background` logs in again before every scenario: slow, and it can hit the auth server's rate limit. Use `callonce`, which runs once per feature and reuses the result."
+        },
+        {
+          "lines": [
+            13,
+            16
+          ],
+          "trap": "dependent-scenarios",
+          "answer": "`karate.set` does not carry a value into another scenario: each scenario runs on its own (and possibly in parallel). Place and cancel the order in the same scenario, or create the order in a called feature."
+        }
+      ]
+    },
+    {
+      "id": "invoices-feature",
+      "code": "Feature: Invoices\n\n  Background:\n    * url baseUrl\n    * def admin = call read('classpath:auth/admin-token.feature')\n    * configure headers = { Authorization: '#(\"Bearer \" + admin.token)' }\n\n  Scenario: issue an invoice\n    Given path 'invoices'\n    And request read('invoice.json')\n    When method post\n    Then status 201\n    * def invoiceNumber = response.number\n\n  Scenario: download the PDF\n    Given path 'invoices', invoiceNumber, 'pdf'\n    When method get\n    Then status 200\n\n  Scenario: list overdue invoices\n    Given path 'invoices'\n    And param status = 'OVERDUE'\n    When method get",
+      "findings": [
+        {
+          "lines": [
+            5
+          ],
+          "trap": "callonce-login",
+          "answer": "The admin token is fetched again for every scenario because the `Background` uses `call`. Use `callonce`."
+        },
+        {
+          "lines": [
+            13,
+            16
+          ],
+          "trap": "dependent-scenarios",
+          "answer": "The PDF scenario needs the invoice issued by the previous one; alone or in parallel it fails. Issue the invoice in the same scenario (or a called feature)."
+        },
+        {
+          "lines": [
+            23
+          ],
+          "trap": "no-assertion",
+          "answer": "The last scenario asserts nothing, so it passes on any response. Check the status and that every item is overdue (`match each response.items contains { status: 'OVERDUE' }`)."
+        }
+      ]
+    },
+    {
+      "id": "product-search-feature",
+      "code": "Feature: Product search\n\n  Background:\n    * url 'http://localhost:8081'\n    * def token = call read('classpath:auth/token.feature')\n\n  Scenario Outline: search by <term>\n    Given path 'products'\n    And header Authorization = 'Bearer ' + token.value\n    And param q = '<term>'\n    When method get\n    Then status 200\n    And match each response.items contains { name: '#string' }\n\n    Examples:\n      | term |\n      | book |\n      | pen  |",
+      "findings": [
+        {
+          "lines": [
+            4
+          ],
+          "trap": "fixed-port",
+          "answer": "`localhost:8081` ties the feature to one local setup. Take the base URL from configuration so the same feature runs in CI and against test environments."
+        },
+        {
+          "lines": [
+            5
+          ],
+          "trap": "callonce-login",
+          "answer": "Each example row is a scenario, and each one runs the `Background`, so the login runs once per row. `callonce` logs in once for the feature."
+        }
+      ]
+    },
+    {
+      "id": "pricing-properties",
+      "code": "class DiscountProperties {\n\n    @Property\n    void discountIsCorrect(@ForAll @BigRange(min = \"0.01\", max = \"10000\") BigDecimal price,\n                           @ForAll @IntRange(min = 0, max = 100) int percent) {\n        BigDecimal expected = price.multiply(BigDecimal.valueOf(100 - percent))\n                .divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_EVEN);\n        assertThat(Discount.apply(price, percent)).isEqualByComparingTo(expected);\n    }\n}\n\nclass ArchitectureTest {\n\n    private final JavaClasses classes = new ClassFileImporter().importPackages(\"com.shop\");\n\n    @Test\n    @Disabled(\"fails on 312 existing classes\")\n    void webDoesNotUseRepositories() {\n        noClasses().that().resideInAPackage(\"..web..\")\n                .should().dependOnClassesThat().resideInAPackage(\"..repository..\")\n                .check(classes);\n    }\n}\n\n@SpringBootTest\nclass PriceCacheIT {\n\n    @Autowired PriceCache cache;\n\n    @RetryingTest(3)\n    void expiresAfterTtl() throws InterruptedException {\n        cache.put(\"BOOK-01\", new BigDecimal(\"10.00\"));\n        Thread.sleep(1100);\n        assertThat(cache.get(\"BOOK-01\")).isNull();\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            6,
+            7
+          ],
+          "trap": "copy-of-implementation",
+          "answer": "The expected value is computed with the same formula as the code, so a wrong formula is wrong on both sides and the property always passes. Test invariants instead: the result is between 0 and the price, 0% returns the price, 100% returns zero, a bigger percent never gives a bigger price."
+        },
+        {
+          "lines": [
+            17
+          ],
+          "trap": "strict-rule-legacy",
+          "answer": "A strict rule on a legacy codebase fails on hundreds of existing violations, so it was disabled and protects nothing, not even against new violations. Freeze today's violations (`FreezingArchRule.freeze(rule)`) and fail only on new ones."
+        },
+        {
+          "lines": [
+            30,
+            33
+          ],
+          "trap": "rerun-flaky",
+          "answer": "A real clock and a sleep just past the TTL: on a busy machine the cache has not expired yet, and the retry hides it. Inject a `Clock` (or a ticker in Caffeine) and advance it in the test."
+        }
+      ]
+    },
+    {
+      "id": "architecture-and-tax",
+      "code": "@AnalyzeClasses(packages = \"com.shop\")\nclass LayerRules {\n\n    @ArchTest\n    @ArchIgnore(reason = \"too many violations in the legacy modules\")\n    static final ArchRule layers = layeredArchitecture().consideringAllDependencies()\n            .layer(\"Web\").definedBy(\"..web..\")\n            .layer(\"Service\").definedBy(\"..service..\")\n            .layer(\"Persistence\").definedBy(\"..repository..\")\n            .whereLayer(\"Web\").mayNotBeAccessedByAnyLayer()\n            .whereLayer(\"Persistence\").mayOnlyBeAccessedByLayers(\"Service\");\n}\n\nclass TaxProperties {\n\n    @Property\n    void taxIsSeventeenPercent(@ForAll @IntRange(min = 1, max = 1_000_000) int cents) {\n        long expected = Math.round(cents * 0.17);\n        assertThat(Tax.of(cents)).isEqualTo(expected);\n    }\n}\n\n@SpringBootTest\n@Testcontainers\nclass TaxRepositoryIT {\n\n    @Container\n    @ServiceConnection\n    static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>(\"postgres:16-alpine\");\n\n    @Autowired TaxRepository taxes;\n\n    @Test\n    void findsRateByState() {\n        taxes.save(new TaxRate(\"SP\", new BigDecimal(\"0.18\")));\n        assertThat(taxes.rateFor(\"SP\")).isEqualByComparingTo(\"0.18\");\n    }\n}\n\n@WebMvcTest(TaxController.class)\nclass TaxControllerTest {\n\n    @Autowired MockMvc mvc;\n\n    @Test\n    void returnsRate() throws Exception {\n        mvc.perform(get(\"/taxes/SP\")).andExpect(status().isOk());\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            5
+          ],
+          "trap": "strict-rule-legacy",
+          "answer": "The layer rule is ignored because the legacy code breaks it, so new code can break it too. Freeze the existing violations and keep the rule active for new ones."
+        },
+        {
+          "lines": [
+            18
+          ],
+          "trap": "copy-of-implementation",
+          "answer": "`Math.round(cents * 0.17)` is presumably the implementation itself: if the rate or the rounding is wrong, the test agrees. Check properties such as \"tax never exceeds the amount\" and \"tax grows with the amount\", plus a few hand-computed examples."
+        },
+        {
+          "lines": [
+            27
+          ],
+          "trap": "container-per-class",
+          "answer": "A container per test class: with many IT classes the suite boots PostgreSQL again and again. Share one container from a base class."
+        },
+        {
+          "lines": [
+            43
+          ],
+          "trap": "slice-missing-mock",
+          "answer": "The controller's service is not mocked in the web slice, so the context fails to start. Add `@MockitoBean` for each dependency and stub what the test needs."
+        }
+      ]
+    },
+    {
+      "id": "shipping-contract-and-rules",
+      "code": "@ExtendWith(PactConsumerTestExt.class)\n@PactTestFor(providerName = \"shipping\")\nclass ShippingPactTest {\n\n    @Pact(consumer = \"checkout\")\n    RequestResponsePact quote(PactDslWithProvider builder) {\n        return builder\n                .uponReceiving(\"a quote for 1 kg to 01310-100\")\n                .path(\"/quotes\").method(\"POST\")\n                .willRespondWith().status(200)\n                .body(\"{\\\"price\\\":25.90,\\\"days\\\":3,\\\"carrier\\\":\\\"FASTSHIP\\\",\\\"quoteId\\\":\\\"q-881\\\",\\\"expiresAt\\\":\\\"2024-05-10T12:00:00Z\\\"}\")\n                .toPact();\n    }\n\n    @Test\n    void readsPriceAndDays(MockServer server) {\n        ShippingClient client = new ShippingClient(RestClient.create(server.getUrl()));\n        assertThat(client.quote(\"01310-100\", 1000).days()).isEqualTo(3);\n    }\n}\n\nclass ShippingProperties {\n\n    @Property\n    void costFollowsWeight(@ForAll @IntRange(min = 1, max = 30_000) int grams) {\n        BigDecimal expected = new BigDecimal(\"9.90\")\n                .add(new BigDecimal(\"0.002\").multiply(BigDecimal.valueOf(grams)));\n        assertThat(Shipping.cost(grams)).isEqualByComparingTo(expected);\n    }\n}\n\nclass DependencyRules {\n\n    private final JavaClasses classes = new ClassFileImporter().importPackages(\"com.shop\");\n\n    @Test\n    @Disabled(\"legacy packages break it; enable after the cleanup\")\n    void domainDoesNotDependOnSpring() {\n        noClasses().that().resideInAPackage(\"..domain..\")\n                .should().dependOnClassesThat().resideInAPackage(\"org.springframework..\")\n                .check(classes);\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            11
+          ],
+          "trap": "exact-contract",
+          "answer": "Every field with an exact value, while checkout reads only price and days. Use type matchers for the fields actually used, so the provider can change the rest."
+        },
+        {
+          "lines": [
+            26,
+            27
+          ],
+          "trap": "copy-of-implementation",
+          "answer": "The property rebuilds the price formula, so it can only confirm the code agrees with itself. Test properties such as \"heavier never costs less\" and \"minimum is the base price\"."
+        },
+        {
+          "lines": [
+            37
+          ],
+          "trap": "strict-rule-legacy",
+          "answer": "Disabled \"until the cleanup\" means it never runs, and new violations pile up. Freeze the current violations so the rule guards new code today."
+        }
+      ]
+    }
+  ]
 }

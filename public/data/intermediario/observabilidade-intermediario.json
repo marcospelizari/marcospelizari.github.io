@@ -65,5 +65,104 @@
         "code": "// WRONG: one time series per user\nCounter.builder(\"orders.created\").tag(\"userId\", user.id().toString()).register(registry);\n\n// RIGHT: bounded tags only\nCounter.builder(\"orders.created\").tag(\"channel\", \"web\").register(registry);"
       }
     }
+  ],
+  "traps": [
+    {
+      "id": "id-in-message",
+      "section": "structured-logs"
+    },
+    {
+      "id": "mdc-leak",
+      "section": "context-and-correlation-with-mdc"
+    },
+    {
+      "id": "high-cardinality",
+      "section": "metrics-with-micrometer-and-prometheus"
+    }
+  ],
+  "drills": [
+    {
+      "id": "order-service",
+      "code": "@Service\nclass OrderService {\n\n    private static final Logger log = LoggerFactory.getLogger(OrderService.class);\n    private final OrderRepository orders;\n    private final MeterRegistry registry;\n\n    OrderService(OrderRepository orders, MeterRegistry registry) {\n        this.orders = orders;\n        this.registry = registry;\n    }\n\n    Order create(CreateOrder command) {\n        MDC.put(\"customerId\", command.customerId().toString());\n        Order order = orders.save(Order.from(command));\n        log.info(\"Order \" + order.id() + \" created for customer \" + command.customerId());\n        registry.counter(\"orders.created\", \"customerId\", command.customerId().toString()).increment();\n        return order;\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            14
+          ],
+          "trap": "mdc-leak",
+          "answer": "The MDC value is never removed. Threads are reused, so the next request on this thread logs this customer's id, and someone investigates the wrong customer. Use `try (var ignored = MDC.putCloseable(\"customerId\", ...)) { ... }`."
+        },
+        {
+          "lines": [
+            16
+          ],
+          "trap": "id-in-message",
+          "answer": "The order and customer ids exist only inside the text, so the logs cannot be filtered by them. Put them in fields: `log.atInfo().addKeyValue(\"orderId\", order.id()).addKeyValue(\"customerId\", ...).log(\"Order created\")`."
+        },
+        {
+          "lines": [
+            17
+          ],
+          "trap": "high-cardinality",
+          "answer": "A `customerId` tag creates one time series per customer; with a million customers Prometheus runs out of memory. Tags are for small, bounded sets (channel, status); the customer goes in logs or traces."
+        }
+      ]
+    },
+    {
+      "id": "payment-listener",
+      "code": "@Component\nclass PaymentListener {\n\n    private static final Logger log = LoggerFactory.getLogger(PaymentListener.class);\n    private final PaymentService payments;\n    private final MeterRegistry registry;\n\n    PaymentListener(PaymentService payments, MeterRegistry registry) {\n        this.payments = payments;\n        this.registry = registry;\n    }\n\n    @KafkaListener(topics = \"payments\")\n    void on(PaymentEvent event) {\n        MDC.put(\"paymentId\", event.paymentId());\n        MDC.put(\"orderId\", event.orderId());\n        try {\n            payments.apply(event);\n            registry.counter(\"payments.applied\", \"method\", event.method().name()).increment();\n        } catch (PaymentRejected e) {\n            log.warn(\"Payment {} for order {} rejected: {}\", event.paymentId(), event.orderId(), e.reason());\n            Timer.builder(\"payments.rejected\").tag(\"reason\", e.getMessage()).register(registry).record(Duration.ZERO);\n        }\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            15,
+            16
+          ],
+          "trap": "mdc-leak",
+          "answer": "The listener thread handles every message, and the MDC is never cleared: when the next event fails before its own `put`, its logs carry the previous payment's ids. Remove them in a `finally` (or use `putCloseable`)."
+        },
+        {
+          "lines": [
+            21
+          ],
+          "trap": "id-in-message",
+          "answer": "Placeholders avoid concatenation, but the ids still only live in the message text. Since they are already in the MDC, they reach the JSON output as fields; log the event (`log.warn(\"Payment rejected\")`) with the reason as a key-value pair."
+        },
+        {
+          "lines": [
+            22
+          ],
+          "trap": "high-cardinality",
+          "answer": "`e.getMessage()` is free text, often with ids or amounts inside, so every rejection creates a new time series. Use a small fixed set of reason codes as the tag."
+        }
+      ]
+    },
+    {
+      "id": "shipping-tracker",
+      "code": "@Service\nclass ShippingTracker {\n\n    private static final Logger log = LoggerFactory.getLogger(ShippingTracker.class);\n    private final CarrierClient carrier;\n    private final MeterRegistry registry;\n\n    ShippingTracker(CarrierClient carrier, MeterRegistry registry) {\n        this.carrier = carrier;\n        this.registry = registry;\n    }\n\n    @Scheduled(fixedDelay = 60_000)\n    void refresh() {\n        for (Shipment shipment : carrier.openShipments()) {\n            MDC.put(\"trackingCode\", shipment.trackingCode());\n            Status status = carrier.status(shipment.trackingCode());\n            registry.gauge(\"shipment.days.in.transit\",\n                    Tags.of(\"trackingCode\", shipment.trackingCode(), \"carrier\", shipment.carrier()),\n                    shipment, Shipment::daysInTransit);\n            log.info(\"Shipment \" + shipment.trackingCode() + \" is now \" + status);\n        }\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            16
+          ],
+          "trap": "mdc-leak",
+          "answer": "The tracking code stays in the MDC after the loop: the scheduler thread's next logs (including other tasks on the same thread) show the last shipment's code. Use `try (var ignored = MDC.putCloseable(...))` inside the loop."
+        },
+        {
+          "lines": [
+            18,
+            19
+          ],
+          "trap": "high-cardinality",
+          "answer": "One gauge per tracking code: every shipment ever tracked becomes a time series that never goes away. Tag by carrier only, and report a distribution (or count shipments by age bucket)."
+        },
+        {
+          "lines": [
+            21
+          ],
+          "trap": "id-in-message",
+          "answer": "Tracking code and status are buried in the text. Log them as fields: `log.atInfo().addKeyValue(\"trackingCode\", ...).addKeyValue(\"status\", status).log(\"Shipment status changed\")`."
+        }
+      ]
+    }
   ]
 }

@@ -104,5 +104,208 @@
         "code": "WRONG on Kubernetes: Eureka + Config Server + Kubernetes Services + ConfigMaps\n                     (two discovery systems, two configuration systems)\n\nRIGHT: call services by their Kubernetes Service name (http://stock),\n       configuration from ConfigMaps and Secrets"
       }
     }
+  ],
+  "traps": [
+    {
+      "id": "open-projection",
+      "section": "projections-and-efficient-queries"
+    },
+    {
+      "id": "csrf-disabled-with-cookies",
+      "section": "spring-security-with-jwt-resource-server"
+    },
+    {
+      "id": "retry-non-idempotent",
+      "section": "resilience-with-resilience4j"
+    },
+    {
+      "id": "scheduled-without-lock",
+      "section": "asynchronous-and-scheduled-work"
+    }
+  ],
+  "drills": [
+    {
+      "id": "payment-client",
+      "code": "@Service\npublic class PaymentClient {\n\n    private final RestClient rest;\n    private String lastError;\n\n    public PaymentClient(RestClient.Builder builder) {\n        this.rest = builder.baseUrl(\"https://payments.internal\").build();\n    }\n\n    public Receipt pay(Order order) {\n        try {\n            return charge(order);\n        } catch (PaymentDeclinedException e) {\n            lastError = e.getMessage();\n            throw e;\n        }\n    }\n\n    @Retry(name = \"payments\")\n    @CircuitBreaker(name = \"payments\")\n    public Receipt charge(Order order) {\n        return rest.post()\n                .uri(\"/charges\")\n                .body(new ChargeRequest(order.id(), order.total()))\n                .retrieve()\n                .body(Receipt.class);\n    }\n\n    public String lastError() {\n        return lastError;\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            5,
+            15
+          ],
+          "trap": "singleton-state",
+          "answer": "`lastError` is one field shared by every request: a user may see another customer's decline reason, and threads overwrite each other. Return the error to the caller instead of storing it."
+        },
+        {
+          "lines": [
+            13
+          ],
+          "trap": "self-invocation",
+          "answer": "`pay` calls `charge` on `this`, so the Resilience4j proxy is skipped: no retry, no circuit breaker. The annotations only work when the call comes from another bean."
+        },
+        {
+          "lines": [
+            20,
+            25
+          ],
+          "trap": "retry-non-idempotent",
+          "answer": "Retrying a charge: a timeout does not mean the charge failed. It may have gone through, and the retry charges the customer again. Send an idempotency key (for example `Idempotency-Key: charge-<orderId>`) so the provider returns the first result, or do not retry this call."
+        }
+      ]
+    },
+    {
+      "id": "invoice-job",
+      "code": "public interface InvoiceRow {\n    Long getId();\n    @Value(\"#{target.customer.email}\")\n    String getEmail();\n    BigDecimal getTotal();\n}\n\npublic interface InvoiceRepository extends JpaRepository<Invoice, Long> {\n    List<InvoiceRow> findByStatus(InvoiceStatus status);\n}\n\n@Component\npublic class InvoiceJob {\n\n    private static final Logger log = LoggerFactory.getLogger(InvoiceJob.class);\n\n    private final InvoiceRepository invoices;\n    private final InvoiceMailer mailer;\n    private final InvoiceStatusUpdater statusUpdater;\n\n    public InvoiceJob(InvoiceRepository invoices, InvoiceMailer mailer, InvoiceStatusUpdater statusUpdater) {\n        this.invoices = invoices;\n        this.mailer = mailer;\n        this.statusUpdater = statusUpdater;\n    }\n\n    @Scheduled(cron = \"0 0 3 * * *\")\n    @Transactional\n    public void sendPending() {\n        for (InvoiceRow row : invoices.findByStatus(InvoiceStatus.PENDING)) {\n            mailer.send(row.getEmail(), row.getId(), row.getTotal());\n            try {\n                statusUpdater.markSent(row.getId());\n            } catch (RuntimeException e) {\n                log.warn(\"Could not mark invoice {} as sent\", row.getId(), e);\n            }\n        }\n    }\n}\n\n@Component\npublic class InvoiceMailer {\n\n    @Retry(name = \"mail\")\n    public void send(String email, Long invoiceId, BigDecimal total) { ... }\n}\n\n@Service\npublic class InvoiceStatusUpdater {\n\n    @Transactional\n    public void markSent(Long id) { ... }\n}",
+      "findings": [
+        {
+          "lines": [
+            3
+          ],
+          "trap": "open-projection",
+          "answer": "The SpEL `@Value` makes it an open projection: Spring loads whole `Invoice` entities (and each customer) to evaluate it, so the projection saves nothing. Use a closed projection or a DTO query that selects `c.email` with a join."
+        },
+        {
+          "lines": [
+            27
+          ],
+          "trap": "scheduled-without-lock",
+          "answer": "With several instances, every instance runs the job at 3:00 and each customer gets the invoice once per instance. Add a distributed lock (ShedLock's `@SchedulerLock`) or run the job in one place."
+        },
+        {
+          "lines": [
+            33,
+            34
+          ],
+          "trap": "swallowed-rollback",
+          "answer": "`markSent` joins the job's transaction; when it throws, the whole transaction is marked rollback-only, and catching the exception does not stop the final commit from failing. Every invoice stays `PENDING` and is sent again tomorrow. Give each update its own transaction (`REQUIRES_NEW`) and keep the job itself out of one huge transaction that holds a connection while sending mail."
+        },
+        {
+          "lines": [
+            44
+          ],
+          "trap": "retry-non-idempotent",
+          "answer": "Retrying a send: if the mail server accepted the message but the response timed out, the retry sends it again. Retry only what is safe to repeat, or deduplicate by invoice id on the sending side."
+        }
+      ]
+    },
+    {
+      "id": "web-security-cookies",
+      "code": "@Configuration\npublic class WebSecurityConfig {\n\n    @Bean\n    SecurityFilterChain web(HttpSecurity http) throws Exception {\n        return http\n                .authorizeHttpRequests(auth -> auth\n                        .requestMatchers(\"/login\", \"/css/**\").permitAll()\n                        .requestMatchers(\"/account/**\").authenticated()\n                        .requestMatchers(\"/account/admin/**\").hasRole(\"ADMIN\")\n                        .anyRequest().authenticated())\n                .formLogin(Customizer.withDefaults())\n                .csrf(csrf -> csrf.disable())\n                .build();\n    }\n}\n\n@Controller\npublic class AccountController {\n\n    private final TransferService transfers;\n\n    public AccountController(TransferService transfers) {\n        this.transfers = transfers;\n    }\n\n    @PostMapping(\"/account/transfer\")\n    public String transfer(@RequestParam String to, @RequestParam BigDecimal amount, Principal principal) {\n        transfers.transfer(principal.getName(), to, amount);\n        return \"redirect:/account\";\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            9,
+            10
+          ],
+          "trap": "matcher-order",
+          "answer": "The first matching rule wins: `/account/**` already matches the admin pages, so any logged-in user gets into `/account/admin/**`. Put the admin rule first."
+        },
+        {
+          "lines": [
+            13
+          ],
+          "trap": "csrf-disabled-with-cookies",
+          "answer": "A form-login app authenticates with a session cookie, which the browser sends with every request, even one started by another site. With CSRF off, a malicious page can post to `/account/transfer` on the user's behalf. Keep CSRF on; disable it only for stateless APIs using bearer tokens. (`@Controller` returning a redirect is right here: this is a server-rendered app.)"
+        }
+      ]
+    },
+    {
+      "id": "stale-order-job",
+      "code": "public interface OrderSummary {\n    Long getId();\n    @Value(\"#{target.items.size()}\")\n    int getItemCount();\n}\n\npublic interface OrderRepository extends JpaRepository<Order, Long> {\n\n    Page<OrderSummary> findByStatus(OrderStatus status, Pageable pageable);\n\n    @Query(\"select o from Order o join fetch o.items where o.status = :status\")\n    Page<Order> findWithItems(@Param(\"status\") OrderStatus status, Pageable pageable);\n}\n\n@Component\npublic class StaleOrderJob {\n\n    private final OrderRepository orders;\n    private final OrderService orderService;\n\n    public StaleOrderJob(OrderRepository orders, OrderService orderService) {\n        this.orders = orders;\n        this.orderService = orderService;\n    }\n\n    @Scheduled(fixedDelay = 600_000)\n    public void cancelStale() {\n        orders.findWithItems(OrderStatus.PENDING, PageRequest.of(0, 100))\n              .forEach(order -> orderService.cancelIfStale(order.getId()));\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            3
+          ],
+          "trap": "open-projection",
+          "answer": "`#{target.items.size()}` is an open projection: Spring loads each full `Order` and then its items to count them, so the \"summary\" costs more than loading entities. Use a DTO query with `size(o.items)` or a `count` in a group by."
+        },
+        {
+          "lines": [
+            11,
+            12
+          ],
+          "trap": "n-plus-one",
+          "answer": "A collection `join fetch` with a `Pageable`: Hibernate cannot page in SQL, so it loads every pending order with all its items and pages in memory (warning HHH90003004), and the derived count query fails with the fetch. Page the ids first, then fetch those orders with their items."
+        },
+        {
+          "lines": [
+            26
+          ],
+          "trap": "scheduled-without-lock",
+          "answer": "Every instance runs the job every 10 minutes, so several instances cancel the same orders at the same time. Use a distributed lock (ShedLock) so one instance runs it."
+        }
+      ]
+    },
+    {
+      "id": "appointment-reminders",
+      "code": "public interface AppointmentReminder {\n    Long getId();\n    @Value(\"#{target.patient.firstName + ' ' + target.patient.lastName}\")\n    String getPatientName();\n    @Value(\"#{target.patient.phone}\")\n    String getPhone();\n}\n\npublic interface AppointmentRepository extends JpaRepository<Appointment, Long> {\n    List<AppointmentReminder> findByDate(LocalDate date);\n}\n\n@Component\npublic class ReminderJob {\n\n    private final AppointmentRepository appointments;\n    private final SmsSender sms;\n\n    public ReminderJob(AppointmentRepository appointments, SmsSender sms) {\n        this.appointments = appointments;\n        this.sms = sms;\n    }\n\n    @Scheduled(cron = \"0 0 8 * * *\")\n    public void remind() {\n        for (AppointmentReminder r : appointments.findByDate(LocalDate.now().plusDays(1))) {\n            sms.send(r.getPhone(), \"Hi \" + r.getPatientName() + \", see you tomorrow.\");\n        }\n    }\n}\n\n@Component\npublic class SmsSender {\n\n    private final SmsGateway gateway;\n\n    public SmsSender(SmsGateway gateway) {\n        this.gateway = gateway;\n    }\n\n    @Retry(name = \"sms\")\n    public void send(String phone, String text) {\n        gateway.send(phone, text);\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            3,
+            5
+          ],
+          "trap": "open-projection",
+          "answer": "SpEL in the projection makes it open: whole appointments and patients are loaded to build two strings. Use a closed projection with a join (`select a.id, p.firstName, p.lastName, p.phone ...`) or a DTO record."
+        },
+        {
+          "lines": [
+            24
+          ],
+          "trap": "scheduled-without-lock",
+          "answer": "Each instance sends its own round of reminders at 8:00, so with three replicas every patient gets three SMS. Add a distributed lock (ShedLock)."
+        },
+        {
+          "lines": [
+            41
+          ],
+          "trap": "retry-non-idempotent",
+          "answer": "If the gateway accepted the SMS and only the response timed out, the retry sends it again. Retry only with an idempotency key the gateway honours, or record what was sent and skip it on retry."
+        }
+      ]
+    },
+    {
+      "id": "spa-session-security",
+      "code": "@Configuration\npublic class ApiSecurityConfig {\n\n    @Bean\n    SecurityFilterChain api(HttpSecurity http) throws Exception {\n        return http\n                .securityMatcher(\"/api/**\")\n                .authorizeHttpRequests(auth -> auth\n                        .requestMatchers(HttpMethod.GET, \"/api/products/**\").permitAll()\n                        .requestMatchers(\"/api/**\").authenticated()\n                        .requestMatchers(HttpMethod.DELETE, \"/api/products/**\").hasRole(\"ADMIN\")\n                        .anyRequest().denyAll())\n                .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.IF_REQUIRED))\n                .formLogin(form -> form.loginProcessingUrl(\"/api/login\"))\n                .csrf(csrf -> csrf.disable())\n                .build();\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            10,
+            11
+          ],
+          "trap": "matcher-order",
+          "answer": "`/api/**` authenticated comes before the admin rule, so it matches the `DELETE` first and any logged-in user can delete products. Specific rules go first."
+        },
+        {
+          "lines": [
+            15
+          ],
+          "trap": "csrf-disabled-with-cookies",
+          "answer": "\"It is an API\" does not make CSRF safe: this one logs in with a form and keeps a session cookie, which the browser attaches to requests from any site. Keep CSRF on (for a single-page app, `CookieCsrfTokenRepository` with the token sent in a header), or switch to stateless bearer tokens."
+        }
+      ]
+    },
+    {
+      "id": "remember-me-security",
+      "code": "@Configuration\npublic class SiteSecurityConfig {\n\n    @Bean\n    SecurityFilterChain site(HttpSecurity http) throws Exception {\n        return http\n                .authorizeHttpRequests(auth -> auth\n                        .anyRequest().authenticated()\n                        .requestMatchers(\"/\", \"/signup\").permitAll())\n                .formLogin(Customizer.withDefaults())\n                .rememberMe(Customizer.withDefaults())\n                .csrf(csrf -> csrf.ignoringRequestMatchers(\"/profile/**\", \"/orders/**\"))\n                .build();\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            8,
+            9
+          ],
+          "trap": "matcher-order",
+          "answer": "`anyRequest()` must be the last rule. Spring refuses this at startup (\"Can't configure requestMatchers after anyRequest\"). Put the public pages first and `anyRequest()` last."
+        },
+        {
+          "lines": [
+            12
+          ],
+          "trap": "csrf-disabled-with-cookies",
+          "answer": "CSRF is switched off for the profile and order pages, exactly the ones that change data, in an app that uses session and remember-me cookies. Another site can change the user's profile or place orders. Do not exempt cookie-authenticated endpoints."
+        }
+      ]
+    }
   ]
 }

@@ -19,9 +19,10 @@
       "description": "The control plane, the nodes and the declarative model.",
       "category": "conceitos",
       "explanation": {
-        "text": "**Problem:** twenty containers spread over five servers. When one crashes, or a server dies, someone has to notice and start it again somewhere else — at 3 a.m.\n\n**Concept:** Kubernetes runs containers across a cluster of machines. The control plane holds the `kube-apiserver` (the entry point for every operation, kubectl included), `etcd` (the key-value store with the cluster state), the scheduler (decides which node runs each pod) and the controllers (loops that compare the desired state with the actual state and fix differences). On every node, the `kubelet` runs the pods and `kube-proxy` handles Service networking.\n\n**How it works:** you declare what you want — \"3 replicas of this image\" — and the cluster keeps it that way. If a pod dies, a controller creates another and the scheduler places it on a healthy node. You describe the \"what\"; the cluster handles the \"how\".",
+        "text": "**Problem:** the shop runs twenty containers across five servers. When a container crashes, or a whole server dies, someone has to notice and start everything again somewhere else, at 3 a.m.\n\n**Concept:** **Kubernetes** (often written K8s) runs containers across a group of machines, the **cluster**, and looks after them for you. You don't tell it *what to do*; you tell it *what you want*: \"three copies of this image, always\". It works like a thermostat: you set 21 °C, and it keeps checking the room and switching the heating on and off to stay there.\n\nThe cluster has two kinds of parts.\n\nThe **control plane** is the brain. The **API server** is its front door: every request, including your `kubectl` commands, goes through it. **etcd** is its memory, a database holding what you asked for and what exists. The **scheduler** decides which machine runs each new container. The **controllers** are the thermostats: loops that keep comparing \"what you asked for\" with \"what actually exists\", and fix any difference.\n\nThe **nodes** are the machines that do the work. On each one, the **kubelet** starts and watches the containers it was given, and **kube-proxy** handles the networking.\n\n**How it works:** you declare \"3 replicas\". If a container dies, or a node fails, a controller sees only 2 running, creates a new one, and the scheduler places it on a healthy node, without anyone waking up. This is the **desired state** model: you describe the \"what\", the cluster handles the \"how\".",
         "code": "kubectl (you)\n    │  HTTPS\n    ▼\n┌──────────── Control plane ────────────┐\n│ kube-apiserver ── etcd (state)        │\n│ scheduler      controllers (loops)    │\n└───────────────────────────────────────┘\n    │\n    ▼\nNode 1: kubelet + kube-proxy + runtime -> pods\nNode 2: kubelet + kube-proxy + runtime -> pods",
         "interviewQuestion": "How does Kubernetes keep the application in the desired state?",
+        "interviewAnswer": "\"I declare the desired state, for example three replicas of an image, and it's stored through the API server in etcd. Controllers run reconciliation loops that compare the desired state with the actual state and act on any difference: if a pod dies or a node fails, a new pod is created and the scheduler places it on a healthy node. So the cluster heals itself without manual intervention.\"",
         "references": [
           "https://kubernetes.io/docs/concepts/architecture/"
         ]
@@ -37,9 +38,10 @@
       "description": "Knowing which cluster you are talking to before any command.",
       "category": "ferramentas",
       "explanation": {
-        "text": "**Problem:** you have access to dev, staging and production. One command typed in the wrong terminal deletes something in production.\n\n**Concept:** kubectl reads `~/.kube/config` (or the files in `KUBECONFIG`), which holds clusters, users and contexts. A context combines a cluster, a user and a default namespace.\n\n**How it works:** check the current context before anything that changes resources, give contexts clear names (dev, staging, prod), and set a default namespace so you do not repeat `-n`. Tools like kubectx and kubens make switching faster.",
-        "code": "kubectl version                                   # client and server versions\nkubectl config get-contexts                       # list contexts (* = current)\nkubectl config current-context                    # check BEFORE changing anything\nkubectl config use-context staging                # switch cluster\nkubectl config set-context --current --namespace=orders   # default namespace\nkubectl cluster-info                              # control plane address",
+        "text": "**Problem:** you have access to three clusters: dev, staging and production. You run `kubectl delete` meaning to clean up dev, but this terminal was still pointing at production.\n\n**Concept:** **`kubectl`** is the command-line tool for talking to a cluster. It reads its settings from a file, **`~/.kube/config`** (the **kubeconfig**), which lists three things:\n\n**clusters**: the addresses of the clusters' API servers;\n\n**users**: your credentials for each;\n\n**contexts**: named combinations of \"this cluster + this user + this default **namespace**\" (a namespace is a folder inside a cluster, explained in its own section).\n\nThe **current context** decides where every command goes, like the TV remote: whichever TV it points at is the one that changes channel. And nothing on the screen tells you which TV that is unless you check.\n\n**How it works:** before any command that changes something, check where you are: `kubectl config current-context`. Give contexts obvious names (`dev`, `staging`, `prod`), so a mistake is visible. Set a default namespace, so you don't have to repeat `-n orders` every time. Many people also show the current context in their terminal prompt, and tools like `kubectx` and `kubens` make switching quicker.",
+        "code": "kubectl config get-contexts                       # every context; * marks the current one\n# CURRENT   NAME      CLUSTER          NAMESPACE\n#           dev       dev-cluster      orders\n# *         prod      prod-cluster     orders        <- careful!\n#           staging   staging-cluster  orders\n\nkubectl config current-context                    # check BEFORE changing anything\n# prod\n\nkubectl config use-context dev                    # switch to dev\nkubectl config set-context --current --namespace=orders   # default namespace for this context\n\nkubectl version                                   # client and server versions\nkubectl cluster-info                              # which API server am I talking to?\n# Kubernetes control plane is running at https://dev-cluster.example.com:6443",
         "interviewQuestion": "How do you switch between clusters with kubectl without risking changes to production by mistake?",
+        "interviewAnswer": "\"kubectl uses contexts from the kubeconfig, each combining a cluster, a user and a namespace, and I switch with `kubectl config use-context`. To avoid mistakes I name contexts clearly, check `current-context` before any change, often show it in my prompt, and keep production credentials limited by RBAC. Most production changes should go through a reviewed pipeline anyway, not my terminal.\"",
         "references": [
           "https://kubernetes.io/docs/reference/kubectl/",
           "https://kubernetes.io/docs/concepts/configuration/organize-cluster-access-kubeconfig/"
@@ -56,9 +58,10 @@
       "description": "The first commands when anything goes wrong.",
       "category": "pratica",
       "explanation": {
-        "text": "**Problem:** a pod is not working, and all you see is \"not ready\". You need the reason.\n\n**Concept:** `kubectl get` lists resources in a short form (status, ready replicas, restarts); `-o wide` adds the node and IP, `-o yaml` shows the whole object, and `-w` watches for changes. `kubectl describe` shows readable details, with an Events section at the end: scheduling errors, image download failures, failing probes. `kubectl explain` documents any field.\n\n**How it works:** when in doubt, `describe` and the events come first: they usually say exactly what is wrong.",
-        "code": "kubectl get pods                         # STATUS, READY, RESTARTS\nkubectl get pods -o wide                 # + node and IP\nkubectl get deploy api-orders -o yaml    # the full object (spec + status)\nkubectl get pods -w                      # watch changes live\n\nkubectl describe pod api-orders-7d9f8    # details + Events at the end\nkubectl get events --sort-by=.metadata.creationTimestamp\nkubectl explain deployment.spec.strategy # documentation of a field",
+        "text": "**Problem:** a pod isn't working. All `kubectl get pods` tells you is `0/1` ready, or a status like `ImagePullBackOff`. You need the reason, not just the symptom.\n\n**Concept:** two commands, for two needs.\n\n**`kubectl get`** gives the **short list**: one line per resource with its status, how many are ready, how many restarts. Like the board at a train station: which trains are late, but not why. Useful options: `-o wide` adds the node and IP, `-o yaml` prints the complete object, `-w` keeps watching for changes.\n\n**`kubectl describe`** gives the **full story** of one resource in readable form, ending with the **Events** section: what Kubernetes tried to do and what went wrong. \"Couldn't download the image\", \"no node has enough memory\", \"health check failed\". Usually, the answer is written there in plain words.\n\n`kubectl explain` documents what any field in a manifest means.\n\n**How it works:** start with `get` to see *which* thing is unhappy, then `describe` it and read the Events at the bottom. Most problems are solved right there, before you even look at the application's logs.",
+        "code": "kubectl get pods\n# NAME                         READY   STATUS             RESTARTS   AGE\n# api-orders-7d9f8-x2k4p       1/1     Running            0          2d\n# api-orders-5c6b7-q9m3t       0/1     ImagePullBackOff   0          3m    <- which one\n\nkubectl describe pod api-orders-5c6b7-q9m3t                              # why\n# ...\n# Events:\n#   Type     Reason   Age   Message\n#   Normal   Pulling  3m    Pulling image \"ghcr.io/shop/api-orders:1.5.O\"\n#   Warning  Failed   3m    Failed to pull image ... not found          <- typo: 1.5.O\n#   Warning  BackOff  1m    Back-off pulling image ...\n\nkubectl get pods -o wide                 # + node and IP\nkubectl get deploy api-orders -o yaml    # the full object\nkubectl get pods -w                      # watch changes live\nkubectl get events --sort-by=.metadata.creationTimestamp\nkubectl explain deployment.spec.strategy # what does this field mean?",
         "interviewQuestion": "What is the difference between kubectl get and kubectl describe?",
+        "interviewAnswer": "\"`kubectl get` lists resources in a compact form: status, readiness, restarts, and with `-o yaml` the full object. `kubectl describe` shows a readable, detailed view of one resource, including the Events at the end, which usually explain the problem, like an image that can't be pulled, a pod that can't be scheduled or a failing probe. I use `get` to find what's unhealthy and `describe` to find out why.\"",
         "references": [
           "https://kubernetes.io/docs/reference/kubectl/generated/kubectl_describe/"
         ]
@@ -74,9 +77,10 @@
       "description": "Versioned manifests as the source of truth.",
       "category": "boas-praticas",
       "explanation": {
-        "text": "**Problem:** someone fixes production with a quick command; nobody knows it happened, and the next deploy brings the old configuration back.\n\n**Concept:** imperative commands (`create`, `scale`, `set image`, `edit`) change the cluster directly. The declarative model keeps manifests (YAML files) in Git and applies them with `kubectl apply -f`: reproducible, reviewable in a pull request, and the basis for GitOps. `kubectl diff` shows what would change before applying.\n\n**How it works:** imperative commands are still useful for experiments and for generating a first manifest with `--dry-run=client -o yaml`.",
-        "code": "kubectl diff -f k8s/          # what would change in the cluster\nkubectl apply -f k8s/         # apply every manifest in the folder\nkubectl delete -f k8s/        # remove what they created\n\n# Imperative: handy to generate a starting manifest\nkubectl create deployment api --image=ghcr.io/shop/api:1.0 --dry-run=client -o yaml > deployment.yaml",
+        "text": "**Problem:** during an incident, someone fixes production with a quick `kubectl edit`. It works. Nobody writes it down. A week later the next deploy brings back the old configuration, and the incident happens again.\n\n**Concept:** there are two ways to tell Kubernetes what to do.\n\n**Imperative**: you give orders one at a time, as commands: `kubectl create`, `kubectl scale`, `kubectl set image`, `kubectl edit`. Fast, but the change lives only in the cluster and in someone's memory. Like giving directions by phone.\n\n**Declarative**: you write the whole desired state in **manifests**, YAML files, keep them in **Git**, and run **`kubectl apply -f`**. Kubernetes compares the files with the cluster and changes only what's different. Like a written blueprint.\n\nThe declarative way has big advantages. The change is **reviewed** in a pull request before it happens. Git **records** who changed what and why. Any environment can be **rebuilt** from the files. And it's the basis of **GitOps**, where a tool keeps the cluster equal to what's in Git.\n\n**How it works:** run `kubectl diff -f` first to see what would change, then `kubectl apply -f`. Imperative commands are still handy for experiments, and for generating a first manifest: add `--dry-run=client -o yaml` and the command writes the YAML instead of creating anything.",
+        "code": "# Declarative: the desired state lives in Git\nkubectl diff -f k8s/          # what would change in the cluster\n# -  replicas: 3\n# +  replicas: 4\nkubectl apply -f k8s/         # apply every manifest in the folder\n# deployment.apps/api-orders configured\n# service/api-orders unchanged\nkubectl delete -f k8s/        # remove what those files created\n\n# Imperative: quick, but nowhere recorded\nkubectl scale deploy/api-orders --replicas=6     # the next apply puts it back to 4\n\n# Handy: let a command write a starting manifest\nkubectl create deployment api --image=ghcr.io/shop/api:1.0 --dry-run=client -o yaml > deployment.yaml",
         "interviewQuestion": "Why prefer kubectl apply with versioned files over imperative commands?",
+        "interviewAnswer": "\"With versioned manifests and `kubectl apply`, the desired state lives in Git: changes are reviewed in pull requests, the history records who changed what and why, and any environment can be recreated or rolled back from the files. Imperative changes exist only in the cluster, so they drift and get overwritten by the next deploy. I use imperative commands only for experiments or to generate a first manifest with `--dry-run=client -o yaml`.\"",
         "references": [
           "https://kubernetes.io/docs/concepts/overview/working-with-objects/object-management/"
         ]
@@ -92,9 +96,10 @@
       "description": "The smallest unit Kubernetes runs.",
       "category": "conceitos",
       "explanation": {
-        "text": "**Problem:** Kubernetes does not run containers directly. You need to know what it runs, and why pods come and go.\n\n**Concept:** a pod groups one or more containers that share the network (one IP, talking over localhost) and volumes. Pods are ephemeral: if the node fails or the pod is removed, it does not come back by itself, and a new pod gets a new IP. That is why applications run under controllers — Deployment, StatefulSet, Job — that recreate pods automatically.\n\n**How it works:** normally one application container per pod. `kubectl run` is useful for quick tests and debugging inside the cluster.",
-        "code": "# A temporary pod to test connectivity inside the cluster\nkubectl run test --rm -it --image=busybox:1.36 --restart=Never -- sh\n# inside the pod:\nwget -qO- http://api-orders.orders.svc.cluster.local:8080/actuator/health\n\nkubectl get pods -o wide        # pod IP and the node it runs on",
+        "text": "**Problem:** you learned Docker containers, but Kubernetes never runs a container on its own. It always runs \"pods\". What is a pod, and why do pods keep appearing and disappearing with new names?\n\n**Concept:** a **pod** is the smallest thing Kubernetes runs: a wrapper around one or more containers that **share** a network address (one IP; they talk to each other over `localhost`) and can share storage. Think of a pod as a hotel room and its containers as the guests: they share the room number and the bathroom. Normally there is one application container per pod.\n\nPods are **disposable**. If a pod is deleted or its node dies, that pod is gone for good, and nothing brings it back by itself. A replacement is a **new** pod, with a new name and a **new IP**.\n\nThat's why you almost never create pods directly. You create a **controller** that creates them for you and replaces them when they disappear: a **Deployment** for normal applications, a **StatefulSet** for things like databases that need a stable identity, a **Job** for tasks that run once and finish.\n\n**How it works:** for quick tests inside the cluster, `kubectl run` starts a throwaway pod, for example to check whether a service answers from inside the cluster network.",
+        "code": "# A pod created directly: nobody looks after it\nkubectl run lonely --image=nginx:1.27\nkubectl delete pod lonely\nkubectl get pods\n# (nothing: it does not come back)\n\n# A pod created by a Deployment: replaced automatically\nkubectl get pods\n# api-orders-7d9f8-x2k4p   1/1   Running   0   2d     10.1.2.15\nkubectl delete pod api-orders-7d9f8-x2k4p\nkubectl get pods -o wide\n# api-orders-7d9f8-h8n2w   1/1   Running   0   4s     10.1.3.22    <- new name, new IP\n\n# A throwaway pod to test connectivity from inside the cluster\nkubectl run test --rm -it --image=busybox:1.36 --restart=Never -- sh\n# inside the pod:\nwget -qO- http://api-orders.orders.svc.cluster.local/actuator/health\n# {\"status\":\"UP\"}",
         "interviewQuestion": "Why are pods usually not created directly?",
+        "interviewAnswer": "\"Pods are ephemeral: if a pod dies, is deleted or its node fails, nothing recreates it, and a replacement gets a new name and IP. So I let a controller manage them, usually a Deployment, or a StatefulSet or Job depending on the workload, which keeps the desired number of pods running and handles rolling updates. I only create bare pods for quick debugging.\"",
         "references": [
           "https://kubernetes.io/docs/concepts/workloads/pods/"
         ]
@@ -110,9 +115,10 @@
       "description": "Organizing and finding resources.",
       "category": "conceitos",
       "explanation": {
-        "text": "**Problem:** one cluster runs dozens of applications from several teams. You need to separate them and to act on \"all the pods of this app\" at once.\n\n**Concept:** namespaces separate resources logically — by team, environment or application — and allow quotas and permissions per namespace. Labels are key-value pairs on any object. Selectors use labels to connect resources: a Service finds its pods by label, and a Deployment its ReplicaSets.\n\n**How it works:** in kubectl, `-n` picks the namespace, `-A` means all namespaces, and `-l` filters by label, which makes commands over a group of resources simple.",
-        "code": "kubectl get namespaces\nkubectl create namespace orders\nkubectl get pods -n orders\nkubectl get pods -A                          # all namespaces\n\nkubectl get pods -l app=api-orders           # filter by label\nkubectl get pods -l 'env in (staging,prod)'\nkubectl label pod api-orders-7d9f8 version=1.4.0\nkubectl get pods --show-labels",
+        "text": "**Problem:** one cluster runs dozens of applications from five teams. Everyone's pods are mixed together, and you need to act on \"all the pods of the orders API in staging\", not one pod at a time.\n\n**Concept:** two tools for organising.\n\n**Namespaces** split a cluster into separate areas, like departments on different floors of a building: one per team, per application or per environment. Names only need to be unique inside a namespace, and each namespace can get its own permissions and resource **quotas** (limits on CPU and memory).\n\n**Labels** are **tags** you stick on any object: `app=api-orders`, `env=staging`, `version=1.4.0`. Like colored stickers on boxes in a warehouse.\n\n**Selectors** find objects **by their labels**: \"everything with the sticker `app=api-orders`\". This isn't only for you: it's how Kubernetes itself connects things. A Service finds the pods it sends traffic to by their labels, and a Deployment finds the pods it owns the same way. Get a label wrong, and the Service silently has no pods.\n\n**How it works:** in kubectl, **`-n`** picks a namespace, **`-A`** means all namespaces, and **`-l`** filters by label. `--show-labels` shows the stickers on each object.",
+        "code": "kubectl get namespaces\n# NAME       STATUS   AGE\n# default    Active   90d\n# orders     Active   60d\n# payments   Active   60d\n\nkubectl get pods -n orders                   # one namespace\nkubectl get pods -A                          # every namespace\n\nkubectl get pods -n orders --show-labels\n# NAME                     LABELS\n# api-orders-7d9f8-x2k4p   app=api-orders,env=prod,version=1.4.0\n# worker-5b8c-r2t6y        app=order-worker,env=prod\n\nkubectl get pods -l app=api-orders           # only the orders API pods\nkubectl get pods -l 'env in (staging,prod)'\nkubectl delete pods -l app=order-worker      # act on the whole group at once\n\n# A Service finds its pods by label\n#   selector: { app: api-orders }   -> traffic goes to every pod with that label",
         "interviewQuestion": "What are labels and selectors for in Kubernetes?",
+        "interviewAnswer": "\"Labels are key-value pairs attached to objects, like `app=api-orders` or `env=prod`, and selectors pick objects by those labels. Kubernetes uses them to connect resources: a Service routes traffic to the pods matching its selector, and a Deployment manages the pods matching its own. I also use them with `kubectl -l` to act on a whole group of pods at once.\"",
         "references": [
           "https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/",
           "https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/"
@@ -129,9 +135,10 @@
       "description": "Replicas, updates and self-healing.",
       "category": "pratica",
       "explanation": {
-        "text": "**Problem:** you need three copies of the API running at all times, and a way to update them without downtime.\n\n**Concept:** a Deployment declares the image, the number of replicas and the update strategy. It creates a ReplicaSet, which makes sure that many pods with that template are always running. Each change to the template (a new image, a new variable) creates a new ReplicaSet, and pods move to it gradually (rolling update); old ReplicaSets are kept so you can roll back.\n\n**How it works:** change the replica count in the manifest. `kubectl scale` is for quick adjustments and is undone by the next apply. A HorizontalPodAutoscaler adjusts the count by load — it needs `resources.requests.cpu` on the container.",
-        "code": "# deployment.yaml\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: api-orders\n  labels: { app: api-orders }\nspec:\n  replicas: 3\n  selector:\n    matchLabels: { app: api-orders }\n  template:\n    metadata:\n      labels: { app: api-orders }\n    spec:\n      containers:\n        - name: api\n          image: ghcr.io/shop/api-orders:1.4.0\n          ports:\n            - containerPort: 8080\n\n# Commands\nkubectl apply -f deployment.yaml\nkubectl get deploy,rs,pods -l app=api-orders\nkubectl scale deploy/api-orders --replicas=5    # quick, undone by the next apply\nkubectl autoscale deploy/api-orders --min=3 --max=10 --cpu-percent=70",
+        "text": "**Problem:** the API must always have three copies running, so one crash doesn't take it down. And when a new version comes out, you want to replace them without the site going offline.\n\n**Concept:** three layers, each looking after the one below, like a manager, a team lead and the workers.\n\nThe **Deployment** is the manager. You give it the image, the number of copies (**replicas**) and how to update them. It doesn't run pods itself: it creates a ReplicaSet.\n\nThe **ReplicaSet** is the team lead. It has one job: make sure exactly N pods from its template are running. One dies? It creates another.\n\nThe **pods** do the work.\n\nWhen you change the template (a new image version, a new environment variable), the Deployment creates a **new ReplicaSet** and does a **rolling update**: it starts a new pod, waits until it's ready, stops an old one, and repeats, so there are always pods serving. The old ReplicaSet is kept, scaled down to zero, so you can **roll back**.\n\n**How it works:** set `replicas` in the manifest in Git. `kubectl scale` changes it immediately but only temporarily: the next `apply` puts the file's number back. To follow the load automatically, a **HorizontalPodAutoscaler** adds or removes replicas based on CPU use. It needs the container to declare `resources.requests.cpu`, because it measures usage as a percentage of that.",
+        "code": "# deployment.yaml\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: api-orders\nspec:\n  replicas: 3                                  # always 3 pods\n  selector:\n    matchLabels: { app: api-orders }           # \"my pods are the ones with this label\"\n  template:                                    # how each pod looks\n    metadata:\n      labels: { app: api-orders }\n    spec:\n      containers:\n        - name: api\n          image: ghcr.io/shop/api-orders:1.4.0\n          ports:\n            - containerPort: 8080\n\n# kubectl apply -f deployment.yaml\n# kubectl get deploy,rs,pods -l app=api-orders\n# deployment.apps/api-orders             3/3\n# replicaset.apps/api-orders-7d9f8       3  3  3     <- current template (1.4.0)\n# replicaset.apps/api-orders-5c6b7       0  0  0     <- previous version, kept for rollback\n# pod/api-orders-7d9f8-x2k4p             Running\n# pod/api-orders-7d9f8-h8n2w             Running\n# pod/api-orders-7d9f8-q4r7s             Running",
         "interviewQuestion": "What is the relationship between a Deployment, a ReplicaSet and a Pod?",
+        "interviewAnswer": "\"A Deployment declares the pod template, the replica count and the update strategy. For each version of the template it creates a ReplicaSet, and the ReplicaSet keeps that many pods running. On an update the Deployment creates a new ReplicaSet and shifts pods to it gradually in a rolling update, keeping the old ReplicaSet for rollback. So I manage Deployments, and ReplicaSets and pods are handled for me.\"",
         "references": [
           "https://kubernetes.io/docs/concepts/workloads/controllers/deployment/"
         ]
@@ -147,9 +154,10 @@
       "description": "ClusterIP, NodePort and LoadBalancer.",
       "category": "conceitos",
       "explanation": {
-        "text": "**Problem:** pods change IP every time they are recreated. How does another service find them?\n\n**Concept:** a Service gives a group of pods a stable DNS name and virtual IP, and spreads traffic across the pods that match its label selector. `ClusterIP` (the default) is reachable only inside the cluster — ideal between microservices; `NodePort` opens a port on every node; `LoadBalancer` asks the cloud provider for a load balancer. Inside the cluster the name is `<service>.<namespace>.svc.cluster.local`.\n\n**How it works:** clients call the Service name, never a pod IP. `port` is what clients use; `targetPort` is the container's port.",
-        "code": "apiVersion: v1\nkind: Service\nmetadata:\n  name: api-orders\nspec:\n  type: ClusterIP\n  selector: { app: api-orders }   # sends traffic to pods with this label\n  ports:\n    - port: 80                    # Service port\n      targetPort: 8080            # container port\n\nkubectl get svc\nkubectl get endpointslices -l kubernetes.io/service-name=api-orders   # the pods behind it",
+        "text": "**Problem:** the order service needs to call the payment service. But payment pods are replaced all the time, and every new pod has a new IP. Hard-coding `10.1.2.15` works until the next deploy.\n\n**Concept:** a **Service** gives a group of pods **one stable name and address** that never changes, and spreads the requests across the pods behind it. Like a company's main phone number: employees come and go, the number stays the same, and the call is routed to whoever is free.\n\nThe Service finds its pods by **label** (its **selector**). Whenever pods appear or disappear, the list behind the Service updates automatically.\n\nInside the cluster, the Service gets a DNS name: `payments` from the same namespace, or the full `payments.shop.svc.cluster.local` from anywhere.\n\nThere are a few types, depending on who needs to reach it.\n\n**ClusterIP** (the default): only reachable **inside** the cluster. The right choice between microservices.\n\n**NodePort**: opens the same port on every node, so it can be reached from outside. Mostly for tests.\n\n**LoadBalancer**: asks the cloud provider for a real load balancer with a public address.\n\n**How it works:** applications always call the **Service name**, never a pod IP. In the manifest, **`port`** is the port clients call, and **`targetPort`** is the port the container listens on; they can differ.",
+        "code": "apiVersion: v1\nkind: Service\nmetadata:\n  name: payments\n  namespace: shop\nspec:\n  type: ClusterIP                 # inside the cluster only\n  selector: { app: payments }     # traffic goes to pods with this label\n  ports:\n    - port: 80                    # what clients call\n      targetPort: 8080            # what the container listens on\n\n# kubectl get svc -n shop\n# NAME       TYPE        CLUSTER-IP     PORT(S)\n# payments   ClusterIP   10.96.41.200   80/TCP\n\n# kubectl get endpointslices -n shop -l kubernetes.io/service-name=payments\n# ENDPOINTS: 10.1.2.15:8080, 10.1.3.22:8080, 10.1.4.9:8080   <- the pods right now\n\n# In the order service's configuration\n#   payments.url: http://payments.shop.svc.cluster.local     (never http://10.1.2.15:8080)",
         "interviewQuestion": "Why should an application not call a pod's IP directly?",
+        "interviewAnswer": "\"Pod IPs change every time a pod is recreated, rescheduled or scaled, so a hard-coded IP breaks on the next deploy. A Service gives the pods a stable DNS name and virtual IP, keeps track of the healthy pods through its label selector, and load-balances across them. So applications call the Service name, usually a ClusterIP Service between microservices.\"",
         "references": [
           "https://kubernetes.io/docs/concepts/services-networking/service/"
         ]
@@ -165,9 +173,10 @@
       "description": "Configuration outside the image.",
       "category": "pratica",
       "explanation": {
-        "text": "**Problem:** the same image must run in every environment; only the configuration changes. Baking URLs and passwords into the image means one image per environment.\n\n**Concept:** ConfigMaps hold non-sensitive values and Secrets hold credentials. Both can become environment variables (Spring Boot maps `SPRING_DATASOURCE_URL` to `spring.datasource.url`) or mounted files. Secrets are only Base64-encoded, not encrypted: control access with RBAC, and never commit them in plain text.\n\n**How it works:** reference them from the container with `envFrom`, or one key at a time with `valueFrom`.",
-        "code": "kubectl create configmap api-config \\\n  --from-literal=SPRING_PROFILES_ACTIVE=prod \\\n  --from-literal=SPRING_DATASOURCE_URL=jdbc:postgresql://db:5432/shop\n\nkubectl create secret generic api-secrets \\\n  --from-literal=SPRING_DATASOURCE_PASSWORD='change-me'\n\n# In the Deployment's container:\n#   envFrom:\n#     - configMapRef: { name: api-config }\n#     - secretRef:    { name: api-secrets }\n\nkubectl get configmap api-config -o yaml",
+        "text": "**Problem:** the same image has to run in dev, staging and production, but each environment has a different database address and password. Putting them inside the image would mean building a separate image per environment, with passwords baked in.\n\n**Concept:** Kubernetes keeps configuration **outside the image**, in two kinds of objects.\n\nA **ConfigMap** holds ordinary settings: the active Spring profile, URLs, feature switches.\n\nA **Secret** holds sensitive values: passwords, API keys, certificates.\n\nBoth can reach the container as **environment variables**, or as **files** mounted in a folder. Spring Boot reads environment variables automatically: `SPRING_DATASOURCE_URL` becomes `spring.datasource.url`. So the image stays identical everywhere, and each environment has its own ConfigMap and Secret.\n\nAn important catch: a Secret is **not encrypted** by default. It's only **Base64-encoded**, a format anyone can decode in one command. The protection comes from **who is allowed to read it** (access rules, called **RBAC**), and from encrypting the cluster's storage. Never commit Secrets to Git in plain text: teams use tools such as Sealed Secrets or an external vault.\n\n**How it works:** in the Deployment, **`envFrom`** turns every key of a ConfigMap or Secret into variables; **`valueFrom`** picks one key. Environment variables are read at startup, so after changing a Secret, restart the pods (`kubectl rollout restart`).",
+        "code": "kubectl create configmap api-config \\\n  --from-literal=SPRING_PROFILES_ACTIVE=prod \\\n  --from-literal=SPRING_DATASOURCE_URL=jdbc:postgresql://db:5432/shop\n\nkubectl create secret generic api-secrets \\\n  --from-literal=SPRING_DATASOURCE_PASSWORD='change-me'\n\n# In the Deployment's container\n#   envFrom:\n#     - configMapRef: { name: api-config }\n#     - secretRef:    { name: api-secrets }\n\n# \"Secret\" is not encrypted, only encoded\nkubectl get secret api-secrets -o jsonpath='{.data.SPRING_DATASOURCE_PASSWORD}'\n# Y2hhbmdlLW1l\necho 'Y2hhbmdlLW1l' | base64 -d\n# change-me                      <- anyone allowed to read the Secret can do this\n\nkubectl rollout restart deploy/api-orders     # pick up a changed value",
         "interviewQuestion": "How do you pass configuration and credentials to a Spring Boot application in Kubernetes?",
+        "interviewAnswer": "\"Non-sensitive settings go in a ConfigMap and credentials in a Secret, exposed to the container as environment variables with `envFrom` or as mounted files. Spring Boot maps variables like `SPRING_DATASOURCE_URL` to its properties automatically, so the same image runs everywhere. Secrets are only Base64-encoded, so I restrict access with RBAC, enable encryption at rest, and keep them out of Git with something like Sealed Secrets or an external vault.\"",
         "references": [
           "https://kubernetes.io/docs/concepts/configuration/configmap/",
           "https://kubernetes.io/docs/concepts/configuration/secret/"
@@ -184,9 +193,10 @@
       "description": "Debugging the application inside the cluster.",
       "category": "pratica",
       "explanation": {
-        "text": "**Problem:** the application misbehaves inside the cluster, where you cannot just open a terminal or a browser.\n\n**Concept:** `kubectl logs` shows the current container's output; after a crash, `--previous` shows the run that died, which usually contains the error. `-f` follows live and `-l` gathers several pods. `kubectl exec` runs commands inside a container (distroless images have no shell — use `kubectl debug`). `kubectl port-forward` opens a private tunnel from your machine to a pod or Service.\n\n**How it works:** use port-forward to reach Actuator or a database for a moment, without exposing them.",
-        "code": "kubectl logs api-orders-7d9f8                 # current logs\nkubectl logs api-orders-7d9f8 --previous      # logs from before the last restart\nkubectl logs -f deploy/api-orders             # follow one pod of the Deployment\nkubectl logs -l app=api-orders --tail=50      # last lines of every pod\n\nkubectl exec -it api-orders-7d9f8 -- sh       # shell in the container\nkubectl exec api-orders-7d9f8 -- env          # environment variables\n\nkubectl port-forward svc/api-orders 8080:80   # http://localhost:8080\nkubectl cp api-orders-7d9f8:/tmp/heap.hprof ./heap.hprof",
+        "text": "**Problem:** the application misbehaves inside the cluster. You can't simply open a terminal on that machine or point your browser at it: it's somewhere in a data center, behind the cluster's network.\n\n**Concept:** three kubectl commands bring the inside to you.\n\n**`kubectl logs`**: what the application printed. `-f` follows live, `-l app=...` collects from every pod with that label, `--tail=50` shows only the last lines.\n\nThe important trick is **`--previous`**. When a container crashes, Kubernetes restarts it, and plain `kubectl logs` shows the **new** run, which just started and looks fine. The error that caused the crash is in the **previous** run, and `--previous` shows exactly that.\n\n**`kubectl exec`**: run a command inside a container, such as a shell, or `env` to see its variables. Some minimal images (\"distroless\") have no shell at all; then `kubectl debug` attaches a temporary helper container.\n\n**`kubectl port-forward`**: a private tunnel from a port on **your** machine to a pod or Service in the cluster. Open `http://localhost:8080` and you reach the application inside, without exposing it to the internet.\n\n**How it works:** for a pod in `CrashLoopBackOff`, `--previous` is the first thing to try. Use port-forward to look at Actuator endpoints or a database for a moment, and close it when you're done.",
+        "code": "kubectl get pods\n# api-orders-7d9f8-x2k4p   0/1   CrashLoopBackOff   5   6m\n\nkubectl logs api-orders-7d9f8-x2k4p              # the NEW run: nothing useful yet\n# Starting ApiOrdersApplication using Java 21...\n\nkubectl logs api-orders-7d9f8-x2k4p --previous   # the run that crashed\n# Caused by: org.postgresql.util.PSQLException: FATAL: password authentication failed\n\nkubectl logs -f deploy/api-orders                # follow one pod of the Deployment\nkubectl logs -l app=api-orders --tail=50         # last lines of every pod\n\nkubectl exec -it api-orders-7d9f8-x2k4p -- sh    # a shell inside the container\nkubectl exec api-orders-7d9f8-x2k4p -- env       # its environment variables\n\nkubectl port-forward svc/api-orders 8080:80      # tunnel: your localhost:8080 -> the Service\n# then open http://localhost:8080/actuator/health",
         "interviewQuestion": "How do you see the logs of a container that restarted?",
+        "interviewAnswer": "\"I use `kubectl logs <pod> --previous`, which shows the output of the container instance that crashed. Plain `kubectl logs` shows the new instance, which usually hasn't hit the error yet. Together with `kubectl describe pod`, which shows the restart count, the last state and the exit code, like 137 for an out-of-memory kill, that usually explains a CrashLoopBackOff.\"",
         "references": [
           "https://kubernetes.io/docs/reference/kubectl/quick-reference/"
         ]
@@ -202,9 +212,10 @@
       "description": "Following and undoing deployments.",
       "category": "pratica",
       "explanation": {
-        "text": "**Problem:** a new version goes out and errors start. You need to see whether the rollout finished — and to go back quickly.\n\n**Concept:** changing the image starts a rolling update. `kubectl rollout status` follows it to the end and fails if it gets stuck, which is useful in CI. `kubectl rollout undo` goes back to the previous revision, or to a specific one with `--to-revision`. `rollout restart` recreates the pods without changing the image — for example, to pick up a changed Secret.\n\n**How it works:** `rollout history` lists the revisions kept by the Deployment.",
-        "code": "kubectl set image deploy/api-orders api=ghcr.io/shop/api-orders:1.5.0\nkubectl rollout status deploy/api-orders --timeout=5m\nkubectl rollout history deploy/api-orders\n\nkubectl rollout undo deploy/api-orders                  # back to the previous revision\nkubectl rollout undo deploy/api-orders --to-revision=3\nkubectl rollout restart deploy/api-orders               # recreate the pods",
+        "text": "**Problem:** version 1.5.0 goes out, and errors start climbing on the dashboard. You need to know whether the rollout even finished, and you need the previous version back in seconds, not after a new build.\n\n**Concept:** changing a Deployment's image starts a **rolling update**: new pods replace old ones gradually. The **`kubectl rollout`** commands watch and control that process.\n\n**`rollout status`** follows the update until it finishes. If it gets stuck (the new pods never become ready), it fails after the timeout, which makes it useful as a step in a CI pipeline: the pipeline goes red instead of reporting success.\n\n**`rollout history`** lists the **revisions**, the earlier versions the Deployment has kept.\n\n**`rollout undo`** goes back to the previous revision, or to a specific one with `--to-revision`. It's fast because the old ReplicaSet is still there: Kubernetes just scales it up again. No rebuild, no new image.\n\n**`rollout restart`** recreates the pods with the **same** image. Useful when only a ConfigMap or Secret changed and the application must read it again.\n\n**How it works:** after an undo, also fix Git: if the manifest in the repository still says 1.5.0, the next `apply` will bring the bad version straight back. Readiness probes are what make a rolling update safe: Kubernetes only sends traffic to, and only continues past, pods that report themselves ready.",
+        "code": "kubectl set image deploy/api-orders api=ghcr.io/shop/api-orders:1.5.0\nkubectl rollout status deploy/api-orders --timeout=5m\n# Waiting for deployment \"api-orders\" rollout to finish: 1 of 3 updated replicas are available...\n# deployment \"api-orders\" successfully rolled out\n\nkubectl rollout history deploy/api-orders\n# REVISION  CHANGE-CAUSE\n# 3         image 1.4.0\n# 4         image 1.5.0          <- current, causing errors\n\nkubectl rollout undo deploy/api-orders                  # back to revision 3 (1.4.0), in seconds\nkubectl rollout undo deploy/api-orders --to-revision=3  # or name the revision\nkubectl rollout restart deploy/api-orders               # same image, new pods (e.g. after a Secret change)\n\n# Then fix Git too, or the next apply brings 1.5.0 back",
         "interviewQuestion": "How do you roll back a bad deployment?",
+        "interviewAnswer": "\"I run `kubectl rollout undo deployment/<name>` to go back to the previous revision, or `--to-revision` for a specific one. It's quick because the old ReplicaSet is still there and just gets scaled up. I watch it with `kubectl rollout status`, and then revert the change in Git too, so the next deploy doesn't reintroduce the bad version. In a GitOps setup I'd revert the commit and let the tool sync.\"",
         "references": [
           "https://kubernetes.io/docs/reference/kubectl/generated/kubectl_rollout/"
         ]
@@ -213,6 +224,295 @@
         "text": "Rolling back in the cluster and leaving Git as it was. Git still says 1.5.0, so the next pipeline run redeploys the broken version. Undo to stop the damage, then revert the change in Git.",
         "code": "kubectl rollout undo deploy/api-orders     # production is back on 1.4.0...\n# ...but the manifest in Git still says 1.5.0\n\n# RIGHT\ngit revert <commit-that-bumped-to-1.5.0>\ngit push"
       }
+    }
+  ],
+  "traps": [
+    {
+      "id": "delete-pod",
+      "section": "cluster-architecture"
+    },
+    {
+      "id": "no-context",
+      "section": "configuring-kubectl-kubeconfig-and-contexts"
+    },
+    {
+      "id": "edit-drift",
+      "section": "kubectl-apply-and-the-declarative-model"
+    },
+    {
+      "id": "bare-pod",
+      "section": "pods"
+    },
+    {
+      "id": "no-namespace",
+      "section": "namespaces-labels-and-selectors"
+    },
+    {
+      "id": "latest-tag",
+      "section": "deployments-and-replicasets"
+    },
+    {
+      "id": "selector-mismatch",
+      "section": "services-stable-address-and-load-balancing"
+    },
+    {
+      "id": "configmap-no-restart",
+      "section": "configmaps-and-secrets"
+    },
+    {
+      "id": "expose-db",
+      "section": "logs-exec-and-port-forward"
+    },
+    {
+      "id": "rollback-no-git",
+      "section": "updates-and-rollback-with-kubectl-rollout"
+    }
+  ],
+  "drills": [
+    {
+      "id": "friday-fix",
+      "code": "# the orders API (namespace \"orders\") logs too much; switch it to INFO\nkubectl get pods\nkubectl -n orders edit configmap orders-api-config\n# LOG_LEVEL: DEBUG -> INFO, saved\nkubectl -n orders get pods\n# the pods still log DEBUG\nkubectl -n orders delete pod orders-api-7d9f8\nkubectl delete -f k8s/debug-tools/",
+      "findings": [
+        {
+          "lines": [
+            2
+          ],
+          "trap": "no-namespace",
+          "answer": "Without `-n orders`, kubectl looks in the context's default namespace and finds nothing. Pass the namespace, or set it once with `kubectl config set-context --current --namespace=orders`."
+        },
+        {
+          "lines": [
+            3
+          ],
+          "trap": "edit-drift",
+          "answer": "A hand edit in the cluster leaves the manifests in Git unchanged: the next `kubectl apply` (or GitOps sync) quietly puts DEBUG back. Change the ConfigMap in Git and apply it."
+        },
+        {
+          "lines": [
+            6
+          ],
+          "trap": "configmap-no-restart",
+          "answer": "Environment variables from a ConfigMap are read only when the container starts, so running pods keep DEBUG. Roll the Deployment: `kubectl -n orders rollout restart deploy/orders-api`."
+        },
+        {
+          "lines": [
+            7
+          ],
+          "trap": "delete-pod",
+          "answer": "Deleting one pod restarts one replica (and briefly removes capacity); the others still have the old value. Use `rollout restart`, which replaces pods one by one."
+        },
+        {
+          "lines": [
+            8
+          ],
+          "trap": "no-context",
+          "answer": "`delete -f` against whatever the current context is: if it is production, the wrong cluster loses resources. Check `kubectl config current-context`, and name it in risky commands: `kubectl --context=dev delete -f ...`."
+        }
+      ]
+    },
+    {
+      "id": "check-the-data",
+      "code": "# a customer says their order is missing; look at the database\nkubectl -n orders expose deploy/postgres --type=LoadBalancer --port=5432\npsql \"host=$(kubectl -n orders get svc postgres -o jsonpath='{.status.loadBalancer.ingress[0].ip}') user=readonly dbname=orders\"\n\n# also start a pod to replay the failed events\nkubectl run replayer --image=ghcr.io/shop/replayer:1.2.0\n\n# the 1.5.0 release is broken: go back\nkubectl -n orders rollout undo deploy/orders-api\nkubectl -n orders delete pod -l app=orders-api\nkubectl -n orders set env deploy/orders-api FEATURE_NEW_CHECKOUT=false",
+      "findings": [
+        {
+          "lines": [
+            2
+          ],
+          "trap": "expose-db",
+          "answer": "A LoadBalancer Service puts the database on a public address, and it is easy to forget it there. Use a private tunnel that closes with Ctrl+C: `kubectl -n orders port-forward svc/postgres 5432:5432`."
+        },
+        {
+          "lines": [
+            6
+          ],
+          "trap": "bare-pod",
+          "answer": "A bare pod is not recreated if its node is drained or fails, and the replay stops half done. Use a Job (or a Deployment for something long-lived)."
+        },
+        {
+          "lines": [
+            9
+          ],
+          "trap": "rollback-no-git",
+          "answer": "`rollout undo` stops the damage, but Git still says 1.5.0 and the next pipeline run redeploys it. Revert the version bump in Git too."
+        },
+        {
+          "lines": [
+            10
+          ],
+          "trap": "delete-pod",
+          "answer": "Deleting all the pods by label drops every replica at once: an outage while new ones start. `rollout undo` already replaces them gradually."
+        },
+        {
+          "lines": [
+            11
+          ],
+          "trap": "edit-drift",
+          "answer": "`set env` changes the cluster only; Git still has the old value, so the next apply turns the feature back on. Change the flag in the manifest."
+        }
+      ]
+    },
+    {
+      "id": "release-night",
+      "code": "kubectl apply -f k8s/\nkubectl -n shop set image deploy/checkout checkout=ghcr.io/shop/checkout:2.3.1\nkubectl -n shop patch configmap checkout-config -p '{\"data\":{\"PAYMENT_TIMEOUT\":\"5s\"}}'\n\n# errors after the release: go back to the previous version\nkubectl -n shop rollout undo deploy/checkout\nkubectl -n shop expose deploy/redis --type=NodePort --port=6379 --name=redis-debug",
+      "findings": [
+        {
+          "lines": [
+            1
+          ],
+          "trap": "no-context",
+          "answer": "Applying everything to whatever context happens to be current. Name it: `kubectl --context=prod apply -f k8s/` (and check `current-context` first)."
+        },
+        {
+          "lines": [
+            2
+          ],
+          "trap": "edit-drift",
+          "answer": "The image is changed by hand, so Git and the cluster now disagree: the next apply goes back to the old image. Bump the tag in the manifest."
+        },
+        {
+          "lines": [
+            3
+          ],
+          "trap": "configmap-no-restart",
+          "answer": "The pods read `PAYMENT_TIMEOUT` at startup and keep the old value. Restart the rollout after changing the ConfigMap (and change it in Git)."
+        },
+        {
+          "lines": [
+            6
+          ],
+          "trap": "rollback-no-git",
+          "answer": "The cluster is back on the old version, but the manifest in Git still has 2.3.1: the next deploy brings it back. Revert in Git as well."
+        },
+        {
+          "lines": [
+            7
+          ],
+          "trap": "expose-db",
+          "answer": "A NodePort opens Redis on every node's address, with no password by default. Use `kubectl port-forward svc/redis 6379:6379`."
+        }
+      ]
+    },
+    {
+      "id": "morning-cleanup",
+      "code": "kubectl get deploy\nkubectl apply -f k8s/catalog/\n# to stop the catalog for maintenance\nkubectl -n catalog delete pod -l app=catalog\nkubectl -n catalog rollout undo deploy/catalog\nkubectl -n catalog edit configmap catalog-config\nkubectl -n catalog get pods -w\nkubectl -n catalog port-forward svc/postgres 5432:5432\nkubectl -n catalog expose pod postgres-0 --type=LoadBalancer --name=pg-public",
+      "findings": [
+        {
+          "lines": [
+            1
+          ],
+          "trap": "no-namespace",
+          "answer": "Without a namespace, `get deploy` shows the default namespace, not the catalog. Pass `-n catalog`."
+        },
+        {
+          "lines": [
+            2
+          ],
+          "trap": "no-context",
+          "answer": "`apply` against whatever context is current, which may be production instead of the cluster you meant. Check `kubectl config current-context` and pass `--context` in commands that change things."
+        },
+        {
+          "lines": [
+            4
+          ],
+          "trap": "delete-pod",
+          "answer": "Deleting pods does not stop an application: the Deployment recreates them in seconds. To stop it, scale it to zero (in the manifest), and to restart pods use `rollout restart`."
+        },
+        {
+          "lines": [
+            5
+          ],
+          "trap": "rollback-no-git",
+          "answer": "Undo in the cluster, but Git keeps the version that was undone; the next deploy repeats it. Revert in Git."
+        },
+        {
+          "lines": [
+            7
+          ],
+          "trap": "configmap-no-restart",
+          "answer": "Watching the pods after editing the ConfigMap shows nothing changing: the running containers keep their environment. `rollout restart` is needed (and the edit belongs in Git)."
+        },
+        {
+          "lines": [
+            9
+          ],
+          "trap": "expose-db",
+          "answer": "A public LoadBalancer for the database, while the port-forward just above already gives private access. Remove `pg-public`."
+        }
+      ]
+    },
+    {
+      "id": "orders-manifests",
+      "code": "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: orders-api\n  namespace: orders\nspec:\n  replicas: 3\n  selector:\n    matchLabels: { app: orders-api }\n  template:\n    metadata:\n      labels: { app: orders-api }\n    spec:\n      containers:\n        - name: orders-api\n          image: ghcr.io/shop/orders-api:latest\n          ports:\n            - containerPort: 8080\n---\napiVersion: v1\nkind: Service\nmetadata:\n  name: orders-api\n  namespace: orders\nspec:\n  selector:\n    app: api-orders\n  ports:\n    - port: 80\n      targetPort: 8080",
+      "findings": [
+        {
+          "lines": [
+            16
+          ],
+          "trap": "latest-tag",
+          "answer": "With `latest`, pushing a new image and applying changes nothing (the template is identical, so there is no rollout), and pods started at different times run different builds. Use a version tag and bump it."
+        },
+        {
+          "lines": [
+            27
+          ],
+          "trap": "selector-mismatch",
+          "answer": "The Service selects `app: api-orders`, but the pods are labelled `app: orders-api`: the Service has no endpoints and every request fails. Make the selector match the pod labels."
+        }
+      ]
+    },
+    {
+      "id": "worker-manifests",
+      "code": "apiVersion: v1\nkind: Pod\nmetadata:\n  name: payments-worker\n  namespace: payments\n  labels:\n    app: payments-worker\nspec:\n  containers:\n    - name: worker\n      image: ghcr.io/shop/payments-worker:latest\n      ports:\n        - containerPort: 8081\n---\napiVersion: v1\nkind: Service\nmetadata:\n  name: payments-worker\n  namespace: payments\nspec:\n  selector:\n    app: payments\n  ports:\n    - port: 8081",
+      "findings": [
+        {
+          "lines": [
+            2
+          ],
+          "trap": "bare-pod",
+          "answer": "A long-running worker as a bare Pod: when its node is drained or dies, it is gone and nothing recreates it. Use a Deployment."
+        },
+        {
+          "lines": [
+            11
+          ],
+          "trap": "latest-tag",
+          "answer": "`latest` cannot be traced or rolled back to. Use a version tag."
+        },
+        {
+          "lines": [
+            22
+          ],
+          "trap": "selector-mismatch",
+          "answer": "The selector `app: payments` does not match the pod label `app: payments-worker`, so the Service has no endpoints."
+        }
+      ]
+    },
+    {
+      "id": "catalog-manifests",
+      "code": "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: catalog\n  namespace: catalog\nspec:\n  replicas: 2\n  selector:\n    matchLabels: { app: catalog, tier: api }\n  template:\n    metadata:\n      labels: { app: catalog, tier: api }\n    spec:\n      containers:\n        - name: catalog\n          image: ghcr.io/shop/catalog:latest\n---\napiVersion: v1\nkind: Pod\nmetadata:\n  name: catalog-indexer\n  namespace: catalog\nspec:\n  containers:\n    - name: indexer\n      image: ghcr.io/shop/catalog-indexer:3.0.2\n---\napiVersion: v1\nkind: Service\nmetadata:\n  name: catalog\n  namespace: catalog\nspec:\n  selector:\n    app: catalog\n    tier: backend\n  ports:\n    - port: 80\n      targetPort: 8080",
+      "findings": [
+        {
+          "lines": [
+            16
+          ],
+          "trap": "latest-tag",
+          "answer": "`latest` again: a new build is never rolled out by `apply`, and replicas can differ. Pin a version."
+        },
+        {
+          "lines": [
+            19
+          ],
+          "trap": "bare-pod",
+          "answer": "The indexer runs continuously as a bare Pod and will not come back after a node failure. Use a Deployment."
+        },
+        {
+          "lines": [
+            36
+          ],
+          "trap": "selector-mismatch",
+          "answer": "A selector matches only pods that have all its labels. The pods have `tier: api`, not `tier: backend`, so the Service has no endpoints."
+        }
+      ]
     }
   ]
 }

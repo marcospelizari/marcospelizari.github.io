@@ -182,5 +182,184 @@
       }
     }
   ],
-  "version": "Spring Boot 3, Kafka"
+  "version": "Spring Boot 3, Kafka",
+  "traps": [
+    {
+      "id": "delete-as-compensation",
+      "section": "sagas-and-eventual-consistency"
+    },
+    {
+      "id": "no-partition-key",
+      "section": "event-driven-architecture"
+    },
+    {
+      "id": "canonical-model",
+      "section": "domain-driven-design-and-bounded-contexts"
+    },
+    {
+      "id": "sequential-codes",
+      "section": "designing-a-url-shortener"
+    },
+    {
+      "id": "timeout-as-failure",
+      "section": "designing-an-order-system"
+    }
+  ],
+  "drills": [
+    {
+      "id": "order-saga",
+      "code": "@Service\npublic class OrderSaga {\n\n    private final PaymentGateway gateway;\n    private final PaymentRepository payments;\n    private final StockClient stock;\n    private final OrderRepository orders;\n\n    public OrderSaga(PaymentGateway gateway, PaymentRepository payments, StockClient stock, OrderRepository orders) {\n        this.gateway = gateway;\n        this.payments = payments;\n        this.stock = stock;\n        this.orders = orders;\n    }\n\n    public void start(Order order) {\n        try {\n            Charge charge = gateway.charge(order.getTotal(), order.getCardToken(), \"order-\" + order.getId());\n            payments.save(new Payment(order.getId(), charge.id()));\n        } catch (SocketTimeoutException e) {\n            order.cancel();\n            orders.save(order);\n            return;\n        }\n        try {\n            stock.reserve(order.getId(), order.getItems());\n        } catch (OutOfStockException e) {\n            payments.deleteByOrderId(order.getId());\n            order.cancel();\n            orders.save(order);\n        }\n    }\n}\n\n@Component\npublic class OutboxRelay {\n\n    private final OutboxRepository outbox;\n    private final KafkaTemplate<String, String> kafka;\n\n    public OutboxRelay(OutboxRepository outbox, KafkaTemplate<String, String> kafka) {\n        this.outbox = outbox;\n        this.kafka = kafka;\n    }\n\n    @Scheduled(fixedDelay = 500)\n    @Transactional\n    public void publish() throws Exception {\n        for (OutboxRow row : outbox.findUnpublished(100)) {\n            kafka.send(\"orders\", row.payload()).get();\n            row.markPublished();\n        }\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            21
+          ],
+          "trap": "timeout-as-failure",
+          "answer": "A timeout does not mean the charge failed: the provider may have charged the card. Cancelling the order and letting the customer try again can charge them twice. Mark the payment as unknown and confirm with the provider (using the idempotency key) before deciding."
+        },
+        {
+          "lines": [
+            28
+          ],
+          "trap": "delete-as-compensation",
+          "answer": "Deleting the payment row does not give the money back: the card was charged. A compensation is a business action, a refund through the gateway, and it must be idempotent because it can run twice."
+        },
+        {
+          "lines": [
+            50
+          ],
+          "trap": "no-partition-key",
+          "answer": "Events are sent without a key, so the events of one order spread over partitions and can be consumed out of order (`OrderCancelled` before `OrderCreated`). Store the aggregate id in the outbox row and send it as the key."
+        }
+      ]
+    },
+    {
+      "id": "url-shortener",
+      "code": "/** Runs on four instances. Links can be private: shared only with whoever gets the code. */\n@Service\npublic class ShortLinkService {\n\n    private static final String ALPHABET = \"0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ\";\n\n    private final AtomicLong counter = new AtomicLong(100_000);\n    private final LinkRepository links;\n\n    public ShortLinkService(LinkRepository links) {\n        this.links = links;\n    }\n\n    @Transactional\n    public String shorten(String url, boolean privateLink) {\n        String code = base62(counter.incrementAndGet());\n        links.save(new Link(code, url, privateLink));\n        return code;\n    }\n\n    private static String base62(long n) {\n        StringBuilder code = new StringBuilder();\n        do {\n            code.append(ALPHABET.charAt((int) (n % 62)));\n            n /= 62;\n        } while (n > 0);\n        return code.reverse().toString();\n    }\n}\n\n@Component\npublic class LinkEventsRelay {\n\n    private final OutboxRepository outbox;\n    private final KafkaTemplate<String, String> kafka;\n\n    public LinkEventsRelay(OutboxRepository outbox, KafkaTemplate<String, String> kafka) {\n        this.outbox = outbox;\n        this.kafka = kafka;\n    }\n\n    @Scheduled(fixedDelay = 1_000)\n    @Transactional\n    public void publish() throws Exception {\n        for (OutboxRow row : outbox.findUnpublished(500)) {\n            kafka.send(\"link-events\", row.payload()).get();\n            row.markPublished();\n        }\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            7
+          ],
+          "trap": "instance-state",
+          "answer": "Each of the four instances has its own counter starting at 100,000, so they hand out the same codes and one link overwrites (or collides with) another. A counter must be shared (a database sequence, or ranges reserved per instance), or the codes random."
+        },
+        {
+          "lines": [
+            16
+          ],
+          "trap": "sequential-codes",
+          "answer": "Consecutive codes are guessable: anyone can walk `aZ3k9`, `aZ3ka`, `aZ3kb`... and open private links, and competitors can count your volume. Use random codes with a uniqueness check, or scramble the counter with a reversible permutation."
+        },
+        {
+          "lines": [
+            46
+          ],
+          "trap": "no-partition-key",
+          "answer": "`LinkCreated` and `LinkDisabled` for the same link can land on different partitions and be processed in the wrong order, leaving a disabled link active. Use the link code as the key."
+        }
+      ]
+    },
+    {
+      "id": "payment-flow",
+      "code": "// shop-common.jar, used by every service\npublic class Customer {\n    private Long id;\n    private String name;\n    private String email;\n    private String phone;\n    private Address billingAddress;\n    private Address shippingAddress;\n    private String cardToken;\n    private BigDecimal creditLimit;\n    private LoyaltyTier tier;\n    private List<Order> orders;\n    private Instant lastLogin;\n    private String marketingSegment;\n    // getters and setters\n}\n\n// payments-service\n@Service\npublic class PaymentService {\n\n    private final PaymentGateway gateway;\n    private final PaymentRepository payments;\n    private final Notifier notifier;\n\n    public PaymentService(PaymentGateway gateway, PaymentRepository payments, Notifier notifier) {\n        this.gateway = gateway;\n        this.payments = payments;\n        this.notifier = notifier;\n    }\n\n    public void pay(Order order, Customer customer) {\n        try {\n            Charge charge = gateway.charge(customer.getCardToken(), order.getTotal(), \"order-\" + order.getId());\n            payments.save(new Payment(order.getId(), charge.id()));\n            order.markPaid(charge.id());\n        } catch (GatewayTimeoutException e) {\n            order.markPaymentFailed();\n            notifier.askToPayAgain(customer.getEmail(), order.getId());\n        }\n    }\n\n    public void compensate(Order order) {\n        payments.deleteByOrderId(order.getId());\n        order.markCancelled();\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            2
+          ],
+          "trap": "canonical-model",
+          "answer": "One `Customer` for every service: each service carries fields it does not use (the card token travels everywhere), and any change forces every service to upgrade and redeploy together. Each bounded context keeps its own small model (payments: id, card token; shipping: name, address) and they share only the customer id."
+        },
+        {
+          "lines": [
+            38
+          ],
+          "trap": "timeout-as-failure",
+          "answer": "On a timeout the charge may have gone through. Telling the customer to pay again risks charging twice. Mark the payment as pending and ask the provider (by idempotency key) before deciding."
+        },
+        {
+          "lines": [
+            44
+          ],
+          "trap": "delete-as-compensation",
+          "answer": "Deleting the payment record leaves the money charged. Compensate with a real, idempotent refund through the gateway, and record it."
+        }
+      ]
+    },
+    {
+      "id": "catalog-and-tracking",
+      "code": "// shop-common.jar, used by catalog, pricing, inventory, search and checkout\npublic record Product(String sku, String name, String description, List<String> photos,\n                      BigDecimal price, BigDecimal cost, int quantity, String warehouse,\n                      double weightKg, Set<String> tags, Instant updatedAt) { }\n\n// catalog-service\n@Component\npublic class CatalogOutboxRelay {\n\n    private final OutboxRepository outbox;\n    private final KafkaTemplate<String, String> kafka;\n\n    public CatalogOutboxRelay(OutboxRepository outbox, KafkaTemplate<String, String> kafka) {\n        this.outbox = outbox;\n        this.kafka = kafka;\n    }\n\n    @Scheduled(fixedDelay = 500)\n    @Transactional\n    public void publish() throws Exception {\n        for (OutboxRow row : outbox.findUnpublished(200)) {\n            kafka.send(\"product-events\", row.payload()).get();\n            row.markPublished();\n        }\n    }\n}\n\n// orders-service: public page, no login\n@RestController\npublic class TrackingController {\n\n    private final TrackingService tracking;\n\n    public TrackingController(TrackingService tracking) {\n        this.tracking = tracking;\n    }\n\n    @GetMapping(\"/track/{orderNumber}\")\n    public TrackingView track(@PathVariable long orderNumber) {\n        return tracking.forOrder(orderNumber);\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            2
+          ],
+          "trap": "canonical-model",
+          "answer": "One `Product` for five services: search does not need the cost, checkout does not need photos, and changing any field means upgrading every service together. Each context owns its model; they share the SKU."
+        },
+        {
+          "lines": [
+            22
+          ],
+          "trap": "no-partition-key",
+          "answer": "Product events with no key can be consumed out of order: an old price update processed after a newer one leaves search and pricing with the wrong price. Key by SKU."
+        },
+        {
+          "lines": [
+            38
+          ],
+          "trap": "sequential-codes",
+          "answer": "A public page keyed by the sequential order number: anyone can try `orderNumber + 1` and see other customers' deliveries (names, addresses). Use a random tracking token, separate from the order number."
+        }
+      ]
+    },
+    {
+      "id": "team-upgrade",
+      "code": "@Service\npublic class TeamInviteService {\n\n    private final InviteRepository invites;\n\n    public TeamInviteService(InviteRepository invites) {\n        this.invites = invites;\n    }\n\n    @Transactional\n    public String invite(Long teamId, String email) {\n        Invite invite = invites.save(new Invite(teamId, email));\n        return \"https://app.example.com/join/\" + invite.getId();\n    }\n}\n\n@Service\npublic class PlanUpgrade {\n\n    private final BillingClient billing;\n    private final ChargeRepository charges;\n    private final ProvisioningClient provisioning;\n\n    public PlanUpgrade(BillingClient billing, ChargeRepository charges, ProvisioningClient provisioning) {\n        this.billing = billing;\n        this.charges = charges;\n        this.provisioning = provisioning;\n    }\n\n    public void upgrade(Team team, Plan plan) {\n        String key = \"upgrade-\" + team.getId() + \"-\" + plan.getId();\n        try {\n            charges.save(billing.charge(team.getBillingAccount(), plan.getPrice(), key));\n        } catch (BillingTimeoutException e) {\n            throw new UpgradeFailedException(\"Payment failed, please try again\");\n        }\n        try {\n            provisioning.enableSeats(team.getId(), plan.getSeats());\n        } catch (ProvisioningException e) {\n            charges.deleteByIdempotencyKey(key);\n            throw new UpgradeFailedException(\"Could not upgrade\");\n        }\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            13
+          ],
+          "trap": "sequential-codes",
+          "answer": "The invite link is the database id, so `/join/1041`, `/join/1042`... lets anyone join teams they were not invited to. Use a long random token stored with the invite."
+        },
+        {
+          "lines": [
+            35
+          ],
+          "trap": "timeout-as-failure",
+          "answer": "\"Payment failed, please try again\" after a timeout: the charge may have succeeded, and a retry with a new attempt charges twice. Record the upgrade as pending and check the charge status with billing using the key."
+        },
+        {
+          "lines": [
+            40
+          ],
+          "trap": "delete-as-compensation",
+          "answer": "Deleting the local charge row hides the charge but does not undo it. Issue a refund through billing (idempotently), then record it."
+        }
+      ]
+    },
+    {
+      "id": "mobile-bff",
+      "code": "// shop-common.jar, used by every service and both BFFs\npublic class Customer {\n    private Long id;\n    private String name;\n    private String email;\n    private LoyaltyTier tier;\n    private BigDecimal creditLimit;\n    private Address billingAddress;\n    private Address shippingAddress;\n    private List<PaymentMethod> paymentMethods;\n    private Instant lastLogin;\n    // getters and setters\n}\n\n// mobile-bff\n@RestController\npublic class CartScreenController {\n\n    private final CartClient carts;\n    private final CustomerClient customers;\n\n    public CartScreenController(CartClient carts, CustomerClient customers) {\n        this.carts = carts;\n        this.customers = customers;\n    }\n\n    @GetMapping(\"/mobile/cart\")\n    public CartScreen cart(@AuthenticationPrincipal Jwt jwt) {\n        Cart cart = carts.get(jwt.getSubject());\n        Customer customer = customers.get(jwt.getSubject());\n        BigDecimal discount = customer.getTier() == LoyaltyTier.GOLD\n                ? cart.total().multiply(new BigDecimal(\"0.10\"))\n                : BigDecimal.ZERO;\n        return new CartScreen(cart.items(), cart.total().subtract(discount));\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            2
+          ],
+          "trap": "canonical-model",
+          "answer": "A shared `Customer` used by every service and BFF: the cart screen needs a name and a tier, but every change to this class forces everyone to upgrade together. Let each context define what it needs."
+        },
+        {
+          "lines": [
+            31
+          ],
+          "trap": "gateway-business-logic",
+          "answer": "The loyalty discount is calculated in the mobile BFF. The web BFF will implement it again, the two will drift, and the same cart will cost different amounts per app (and checkout may charge a third amount). The pricing service calculates; BFFs only display its result."
+        }
+      ]
+    }
+  ]
 }

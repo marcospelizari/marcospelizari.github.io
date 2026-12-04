@@ -160,5 +160,183 @@
         "code": "# WRONG: ADR 007 rewritten to say \"MongoDB\"\n\n# RIGHT\n# ADR 007 — Status: Superseded by ADR 015\n# ADR 015: Move product catalog to MongoDB\n## Context: catalog attributes vary per category; ADR 007 still holds for orders"
       }
     }
+  ],
+  "traps": [
+    {
+      "id": "gateway-business-logic",
+      "section": "api-gateway"
+    },
+    {
+      "id": "framework-in-domain",
+      "section": "clean-architecture"
+    },
+    {
+      "id": "retry-every-layer",
+      "section": "resilience-between-services"
+    },
+    {
+      "id": "leaky-port",
+      "section": "hexagonal-architecture-ports-and-adapters"
+    },
+    {
+      "id": "cross-module-jpa",
+      "section": "modular-monolith"
+    }
+  ],
+  "drills": [
+    {
+      "id": "gateway-and-quotes",
+      "code": "// api-gateway\n@Component\npublic class OverdueInvoiceFilter implements GlobalFilter {\n\n    private final WebClient billing;\n\n    public OverdueInvoiceFilter(WebClient billing) {\n        this.billing = billing;\n    }\n\n    @Override\n    public Mono<Void> filter(ServerWebExchange exchange, GatewayFilterChain chain) {\n        if (!exchange.getRequest().getPath().value().startsWith(\"/checkout\")) {\n            return chain.filter(exchange);\n        }\n        return exchange.getPrincipal()\n                .flatMap(user -> billing.get().uri(\"/customers/{id}/overdue-total\", user.getName())\n                        .retrieve().bodyToMono(BigDecimal.class))\n                .defaultIfEmpty(BigDecimal.ZERO)\n                .flatMap(overdue -> overdue.compareTo(new BigDecimal(\"500\")) > 0\n                        ? reject(exchange)\n                        : chain.filter(exchange));\n    }\n\n    private Mono<Void> reject(ServerWebExchange exchange) {\n        exchange.getResponse().setStatusCode(HttpStatus.PAYMENT_REQUIRED);\n        return exchange.getResponse().setComplete();\n    }\n}\n\n// api-gateway\n@Bean\npublic RouteLocator routes(RouteLocatorBuilder builder) {\n    return builder.routes()\n            .route(\"quotes\", r -> r.path(\"/quotes/**\")\n                    .filters(f -> f.retry(3))\n                    .uri(\"lb://checkout-service\"))\n            .build();\n}\n\n// checkout-service\n@Component\npublic class ShippingClient {\n\n    private final RestClient rest;\n\n    public ShippingClient(RestClient rest) {\n        this.rest = rest;\n    }\n\n    @Retry(name = \"shipping\")\n    public Quote quote(String zip, int grams) {\n        return rest.get().uri(\"/quotes?zip={zip}&grams={grams}\", zip, grams).retrieve().body(Quote.class);\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            20
+          ],
+          "trap": "gateway-business-logic",
+          "answer": "\"Customers owing more than 500 cannot check out\" is a business rule, and it now lives in the gateway: changing it redeploys the entry point of every service, and checkout called any other way skips it. Keep the gateway to routing, authentication and rate limiting; put the rule in the checkout service."
+        },
+        {
+          "lines": [
+            36,
+            51
+          ],
+          "trap": "retry-every-layer",
+          "answer": "The gateway retries the quote 3 times and the checkout service retries the shipping call 3 times: one failure becomes up to 9 calls (more with more layers) to a shipping service that is already struggling. Retry in one place, close to the failing call, and let the other layers fail fast."
+        }
+      ]
+    },
+    {
+      "id": "orders-domain",
+      "code": "// com/shop/orders/domain/OrderService.java\npackage com.shop.orders.domain;\n\nimport org.springframework.stereotype.Service;\nimport org.springframework.transaction.annotation.Transactional;\n\n@Service\npublic class OrderService {\n\n    private final OrderRepositoryPort orders;\n\n    public OrderService(OrderRepositoryPort orders) {\n        this.orders = orders;\n    }\n\n    @Transactional\n    public void cancel(Long orderId) {\n        Order order = orders.findById(orderId);\n        order.cancel();\n        orders.save(order);\n    }\n}\n\n// com/shop/orders/domain/OrderRepositoryPort.java\npublic interface OrderRepositoryPort {\n\n    Order findById(Long id);\n\n    Order save(Order order);\n\n    Page<OrderEntity> recentFor(Long customerId, Pageable pageable);\n}\n\n// com/shop/payments/persistence/PaymentEntity.java (payments module)\n@Entity\n@Table(name = \"payments\")\npublic class PaymentEntity {\n\n    @Id\n    @GeneratedValue\n    private Long id;\n\n    @ManyToOne(fetch = FetchType.LAZY)\n    private OrderEntity order;\n\n    private BigDecimal amount;\n}",
+      "findings": [
+        {
+          "lines": [
+            4,
+            5
+          ],
+          "trap": "framework-in-domain",
+          "answer": "The package is called `domain`, but it imports Spring: the dependency rule is broken and the domain cannot be tested or reused without the framework. Keep the domain plain Java; an application or adapter layer outside it adds `@Service` and `@Transactional` (or wires it in a `@Configuration`)."
+        },
+        {
+          "lines": [
+            31
+          ],
+          "trap": "leaky-port",
+          "answer": "The port returns Spring Data's `Page` of a JPA `OrderEntity`, so the domain depends on persistence types again. Ports speak domain types: `List<Order> recentFor(Long customerId, int limit)`."
+        },
+        {
+          "lines": [
+            44
+          ],
+          "trap": "cross-module-jpa",
+          "answer": "A JPA relationship from payments to the orders module's entity ties the two modules together at the database level: they can never be separated, and payments can load and change orders freely. Keep only `Long orderId`."
+        }
+      ]
+    },
+    {
+      "id": "resilience-config",
+      "code": "# api-gateway: application.yml\nspring:\n  cloud:\n    gateway:\n      routes:\n        - id: quotes\n          uri: lb://checkout-service\n          predicates:\n            - Path=/quotes/**\n          filters:\n            - name: Retry\n              args:\n                retries: 3\n---\n# checkout-service: application.yml\nspring:\n  datasource:\n    url: jdbc:postgresql://shop-db:5432/shop\nresilience4j:\n  retry:\n    instances:\n      shipping:\n        max-attempts: 3\n        wait-duration: 200ms\n  circuitbreaker:\n    instances:\n      shipping:\n        failure-rate-threshold: 50\n---\n# shipping-service: application.yml\nspring:\n  datasource:\n    url: jdbc:postgresql://shop-db:5432/shop",
+      "findings": [
+        {
+          "lines": [
+            13,
+            23
+          ],
+          "trap": "retry-every-layer",
+          "answer": "Retries at the gateway and again in checkout multiply: one failing quote becomes up to 9 calls to shipping, a retry storm against a service that is already slow. Retry only in checkout's shipping client (with the circuit breaker), and set the gateway route to fail fast."
+        },
+        {
+          "lines": [
+            18,
+            33
+          ],
+          "trap": "shared-database",
+          "answer": "Checkout and shipping share one database, so their tables are coupled and they must deploy together. Give each service its own database (or at least its own schema and credentials, with no access to the other's)."
+        }
+      ]
+    },
+    {
+      "id": "payments-hexagon",
+      "code": "// com/shop/payments/domain/Payment.java\npackage com.shop.payments.domain;\n\nimport com.shop.orders.persistence.OrderEntity;\nimport jakarta.persistence.*;\n\n@Entity\npublic class Payment {\n\n    @Id\n    @GeneratedValue\n    private Long id;\n\n    @OneToOne(fetch = FetchType.LAZY)\n    private OrderEntity order;\n\n    private BigDecimal amount;\n    private PaymentStatus status;\n\n    public void refund() { this.status = PaymentStatus.REFUNDED; }\n}\n\n// com/shop/payments/domain/PaymentGatewayPort.java\npublic interface PaymentGatewayPort {\n\n    StripeChargeResponse charge(StripeChargeRequest request);\n}\n\n// com/shop/payments/web/PaymentController.java\n@PostMapping(\"/payments/{id}/refund\")\npublic void refund(@PathVariable Long id) {\n    Payment payment = paymentRepository.findById(id).orElseThrow();\n    payment.refund();\n    paymentRepository.save(payment);\n}",
+      "findings": [
+        {
+          "lines": [
+            5
+          ],
+          "trap": "framework-in-domain",
+          "answer": "JPA annotations on the domain model: the domain depends on the persistence framework. In a clean or hexagonal layout, map a separate entity in the persistence adapter (or accept the coupling knowingly and stop calling the package `domain`)."
+        },
+        {
+          "lines": [
+            15
+          ],
+          "trap": "cross-module-jpa",
+          "answer": "Payments holds a JPA relation to the orders module's entity: a database-level coupling between modules. Reference the order by id only."
+        },
+        {
+          "lines": [
+            26
+          ],
+          "trap": "leaky-port",
+          "answer": "The port is shaped like Stripe's API: the domain speaks the vendor's types and switching providers changes the domain. Define it in domain terms (`ChargeResult charge(Money amount, CardToken card)`), and translate in the Stripe adapter."
+        },
+        {
+          "lines": [
+            34
+          ],
+          "trap": "controller-repository",
+          "answer": "The controller marks the payment refunded through the repository, but nothing refunds the card: the rule (call the provider, check the amount, idempotency) belongs in a service the controller calls."
+        }
+      ]
+    },
+    {
+      "id": "pricing-module",
+      "code": "// api-gateway\n@Component\npublic class PromoCodeFilter implements GlobalFilter {\n\n    @Override\n    public Mono<Void> filter(ServerWebExchange exchange, GatewayFilterChain chain) {\n        String code = exchange.getRequest().getQueryParams().getFirst(\"promo\");\n        if (\"SUMMER10\".equals(code) && LocalDate.now().isAfter(LocalDate.of(2026, 3, 20))) {\n            exchange.getResponse().setStatusCode(HttpStatus.UNPROCESSABLE_ENTITY);\n            return exchange.getResponse().setComplete();\n        }\n        return chain.filter(exchange);\n    }\n}\n\n// com/shop/pricing/domain/PromotionPolicy.java\npackage com.shop.pricing.domain;\n\nimport org.springframework.beans.factory.annotation.Value;\n\npublic class PromotionPolicy {\n\n    @Value(\"${pricing.max-discount-percent}\")\n    private int maxDiscountPercent;\n\n    public int cap(int percent) {\n        return Math.min(percent, maxDiscountPercent);\n    }\n}\n\n// com/shop/pricing/domain/CatalogPort.java\npublic interface CatalogPort {\n\n    ProductEntity product(String sku);\n}\n\n// com/shop/pricing/persistence/PriceRuleEntity.java\n@Entity\npublic class PriceRuleEntity {\n\n    @Id\n    private Long id;\n\n    @ManyToOne\n    private CategoryEntity category;\n\n    private int percent;\n}",
+      "findings": [
+        {
+          "lines": [
+            8
+          ],
+          "trap": "gateway-business-logic",
+          "answer": "When a promotion code expires is a pricing rule. In the gateway it is invisible to the pricing service, and changing a date redeploys the entry point of the whole system. Validate codes in the pricing service."
+        },
+        {
+          "lines": [
+            19
+          ],
+          "trap": "framework-in-domain",
+          "answer": "`@Value` in the domain: the policy now needs Spring to get its limit. Pass the limit through the constructor and let configuration code read the property."
+        },
+        {
+          "lines": [
+            34
+          ],
+          "trap": "leaky-port",
+          "answer": "The port returns the catalog module's JPA entity, so pricing's domain depends on another module's persistence model. Return a pricing-side type with just what pricing needs (`CatalogProduct(sku, categoryId)`)."
+        },
+        {
+          "lines": [
+            45
+          ],
+          "trap": "cross-module-jpa",
+          "answer": "`CategoryEntity` belongs to the catalog module; a `@ManyToOne` to it couples the two modules at the database level. Store `categoryId`."
+        }
+      ]
+    },
+    {
+      "id": "quote-retries",
+      "code": "// api-gateway\n@Bean\npublic RouteLocator routes(RouteLocatorBuilder builder) {\n    return builder.routes()\n            .route(\"quotes\", r -> r.path(\"/quotes/**\")\n                    .filters(f -> f.retry(3))\n                    .uri(\"lb://checkout-service\"))\n            .build();\n}\n\n// checkout-service\n@Service\npublic class QuoteService {\n\n    private final ShippingClient shipping;\n\n    public QuoteService(ShippingClient shipping) {\n        this.shipping = shipping;\n    }\n\n    @Retry(name = \"shipping\")\n    public Quote quote(String zip, int grams) {\n        return shipping.quote(zip, grams);\n    }\n}\n\n// checkout-service\n@Component\npublic class ShippingClient {\n\n    private final RestClient rest;\n    private final RetryTemplate retry = RetryTemplate.builder().maxAttempts(3).build();\n\n    public ShippingClient(RestClient rest) {\n        this.rest = rest;\n    }\n\n    public Quote quote(String zip, int grams) {\n        return retry.execute(context ->\n                rest.get().uri(\"/quotes?zip={zip}&grams={grams}\", zip, grams).retrieve().body(Quote.class));\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            6,
+            21,
+            32
+          ],
+          "trap": "retry-every-layer",
+          "answer": "Three layers, three retries each: one failing quote becomes up to 27 calls to shipping, exactly when shipping is struggling. Keep one retry, in `ShippingClient` (with backoff and a circuit breaker), and remove the others."
+        }
+      ]
+    }
   ]
 }

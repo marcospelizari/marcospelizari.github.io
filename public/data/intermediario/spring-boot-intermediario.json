@@ -142,5 +142,250 @@
         "code": "// WRONG\n@Query(\"select o from Order o join fetch o.items\")\nPage<Order> findAllWithItems(Pageable page);\n// WARN HHH90003004: firstResult/maxResults specified with collection fetch; applying in memory\n\n// RIGHT: 1) page the ids  2) fetch those orders with their items\n@Query(\"select o.id from Order o\")\nPage<Long> findIds(Pageable page);\n\n@Query(\"select o from Order o join fetch o.items where o.id in :ids\")\nList<Order> findWithItems(@Param(\"ids\") List<Long> ids);"
       }
     }
+  ],
+  "traps": [
+    {
+      "id": "secret-in-config",
+      "section": "profiles-and-configurationproperties"
+    },
+    {
+      "id": "singleton-state",
+      "section": "bean-scopes-and-lifecycle"
+    },
+    {
+      "id": "actuator-exposed",
+      "section": "spring-boot-actuator"
+    },
+    {
+      "id": "swallowed-rollback",
+      "section": "transactions-and-transactional"
+    },
+    {
+      "id": "self-invocation",
+      "section": "proxies-and-self-invocation"
+    },
+    {
+      "id": "n-plus-one",
+      "section": "jpa-n-plus-1-lazy-and-eager"
+    }
+  ],
+  "drills": [
+    {
+      "id": "orders-application-yml",
+      "code": "spring:\n  application:\n    name: orders\n  datasource:\n    url: jdbc:postgresql://db:5432/orders\n    username: ${DB_USER}\n    password: ${DB_PASSWORD}\n  jpa:\n    open-in-view: false\n    hibernate:\n      ddl-auto: validate\n\nserver:\n  shutdown: graceful\n\nmanagement:\n  endpoints:\n    web:\n      exposure:\n        include: \"*\"\n  endpoint:\n    health:\n      show-detials: always",
+      "findings": [
+        {
+          "lines": [
+            20
+          ],
+          "trap": "actuator-exposed",
+          "answer": "`include: \"*\"` publishes every Actuator endpoint, including `env`, `configprops` and `heapdump`, which reveal configuration and memory (credentials included) to anyone who can reach the app. List only what is needed, `health,info,prometheus`, ideally on a separate internal port."
+        },
+        {
+          "lines": [
+            23
+          ],
+          "trap": "property-typo",
+          "answer": "`show-detials` is misspelled, so Spring ignores it silently and the setting never applies. It is also worth asking whether `always` is wanted: health details show database and disk information publicly; `when-authorized` is the safer value."
+        }
+      ]
+    },
+    {
+      "id": "billing-application-prod-yml",
+      "code": "spring:\n  datasource:\n    url: jdbc:postgresql://prod-db.internal:5432/billing\n    username: billing\n    password: Bi11ing-Prod-2024!\n  flyway:\n    enabled: true\n  jpa:\n    hibernate:\n      ddl-auto: validate\n\nserver:\n  port: 8080\n  servlet:\n    sesion:\n      timeout: 15m\n\nbilling:\n  stripe:\n    api-key: sk_live_EXAMPLE0000000000",
+      "findings": [
+        {
+          "lines": [
+            5,
+            20
+          ],
+          "trap": "secret-in-config",
+          "answer": "Production secrets in a file that lives in git: everyone with access to the repository has the database password and the live Stripe key, and history keeps them after they are removed. Reference environment variables or a secrets manager (`password: ${DB_PASSWORD}`), and rotate both secrets now."
+        },
+        {
+          "lines": [
+            15
+          ],
+          "trap": "property-typo",
+          "answer": "`sesion` is a typo for `session`, so the timeout is ignored and the default (30 minutes) applies, with no warning. `@ConfigurationProperties` with validation, or the IDE's completion, catches this."
+        }
+      ]
+    },
+    {
+      "id": "shop-application-yml",
+      "code": "spring:\n  datasource:\n    url: jdbc:postgresql://db:5432/shop\n    username: shop\n    password: shop123\n  jpa:\n    hibernate:\n      ddl-auto: validate\n  servlet:\n    multipart:\n      max-file-size: 10MB\n      max-request-zise: 10MB\n\nmanagement:\n  endpoints:\n    web:\n      exposure:\n        include: health,info,env,heapdump",
+      "findings": [
+        {
+          "lines": [
+            5
+          ],
+          "trap": "secret-in-config",
+          "answer": "A real password in the base `application.yml`, which every environment loads and git keeps forever. Use `${DB_PASSWORD}` and give each environment its own value."
+        },
+        {
+          "lines": [
+            12
+          ],
+          "trap": "property-typo",
+          "answer": "`max-request-zise` is ignored, so the request limit stays at the default (10 MB happens to match, but change the file size and uploads start failing with no visible reason). Spelling mistakes in properties fail silently."
+        },
+        {
+          "lines": [
+            18
+          ],
+          "trap": "actuator-exposed",
+          "answer": "`env` and `heapdump` expose configuration and the whole memory of the app, secrets included. Expose `health,info,prometheus` only."
+        }
+      ]
+    },
+    {
+      "id": "api-security-config",
+      "code": "@Configuration\n@EnableWebSecurity\npublic class SecurityConfig {\n\n    @Bean\n    SecurityFilterChain api(HttpSecurity http) throws Exception {\n        return http\n                .authorizeHttpRequests(auth -> auth\n                        .requestMatchers(\"/api/**\").authenticated()\n                        .requestMatchers(\"/api/admin/**\").hasRole(\"ADMIN\")\n                        .requestMatchers(\"/actuator/**\").permitAll()\n                        .anyRequest().denyAll())\n                .oauth2ResourceServer(oauth -> oauth.jwt(Customizer.withDefaults()))\n                .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))\n                .csrf(csrf -> csrf.disable())\n                .build();\n    }\n}\n\n@ControllerAdvice\npublic class ApiErrorHandler {\n\n    @ExceptionHandler(EntityNotFoundException.class)\n    @ResponseStatus(HttpStatus.NOT_FOUND)\n    public String notFound(EntityNotFoundException e) {\n        return \"Not found: \" + e.getMessage();\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            9,
+            10
+          ],
+          "trap": "matcher-order",
+          "answer": "Rules are checked in order and the first match wins. `/api/**` matches admin URLs first, so any logged-in user reaches `/api/admin/**`. Put the specific rule before the general one."
+        },
+        {
+          "lines": [
+            11
+          ],
+          "trap": "actuator-exposed",
+          "answer": "Every Actuator endpoint is public. Permit only `/actuator/health` (and `info`), and protect or hide the rest, ideally on an internal management port."
+        },
+        {
+          "lines": [
+            20
+          ],
+          "trap": "controller-view-name",
+          "answer": "`@ControllerAdvice` (without Rest) resolves the returned String as a view name, so the error handler itself fails. Use `@RestControllerAdvice` and return a body such as `ProblemDetail`. (Turning CSRF off is correct here: the API is stateless and uses bearer tokens.)"
+        }
+      ]
+    },
+    {
+      "id": "cart-service",
+      "code": "@Service\npublic class CartService {\n\n    private final CartRepository carts;\n    private final CartHistoryRepository history;\n    private final List<String> recentlyViewed = new ArrayList<>();\n\n    public CartService(CartRepository carts, CartHistoryRepository history) {\n        this.carts = carts;\n        this.history = history;\n    }\n\n    public void view(String sku) {\n        recentlyViewed.add(sku);\n    }\n\n    public void checkout(Long cartId) {\n        Cart cart = carts.findById(cartId).orElseThrow();\n        cart.close();\n        saveHistory(cart);\n    }\n\n    @Transactional\n    public void saveHistory(Cart cart) {\n        carts.save(cart);\n        history.save(new CartHistory(cart.getId(), cart.getItems().size()));\n    }\n\n    @Transactional(readOnly = true)\n    public List<CartSummary> openCarts() {\n        return carts.findByStatus(CartStatus.OPEN).stream()\n                .map(cart -> new CartSummary(cart.getId(), cart.getItems().size()))\n                .toList();\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            6,
+            14
+          ],
+          "trap": "singleton-state",
+          "answer": "The service is a singleton, so `recentlyViewed` is one list shared by every user: everyone sees everyone's history, and concurrent `add` calls corrupt the `ArrayList`. Keep per-user state in the database (or the session), keyed by the user."
+        },
+        {
+          "lines": [
+            20
+          ],
+          "trap": "self-invocation",
+          "answer": "`checkout` calls `saveHistory` on `this`, which skips the Spring proxy, so `@Transactional` does nothing: the two saves are not atomic. Make `checkout` itself `@Transactional`, or move `saveHistory` to another bean."
+        },
+        {
+          "lines": [
+            31,
+            32
+          ],
+          "trap": "n-plus-one",
+          "answer": "One query for the carts, then one more per cart to load its items for `size()`: 1 + N queries. Use a count query (`select c.id, size(c.items) from Cart c ...`), or fetch the items with `join fetch` or an entity graph."
+        }
+      ]
+    },
+    {
+      "id": "customer-import",
+      "code": "@Service\npublic class CustomerImportService {\n\n    private static final Logger log = LoggerFactory.getLogger(CustomerImportService.class);\n\n    private final CustomerRepository customers;\n    private final RowImporter rowImporter;\n\n    public CustomerImportService(CustomerRepository customers, RowImporter rowImporter) {\n        this.customers = customers;\n        this.rowImporter = rowImporter;\n    }\n\n    @Transactional\n    public ImportResult importAll(List<CsvRow> rows) {\n        int failed = 0;\n        for (CsvRow row : rows) {\n            try {\n                rowImporter.importRow(row);\n            } catch (RuntimeException e) {\n                log.warn(\"Skipping row {}\", row.lineNumber(), e);\n                failed++;\n            }\n        }\n        return new ImportResult(rows.size() - failed, failed);\n    }\n\n    public long countInactive() {\n        return customers.findAll().stream().filter(c -> !c.isActive()).count();\n    }\n\n    public void deactivateAll(List<Long> ids) {\n        ids.forEach(this::deactivate);\n    }\n\n    @Transactional\n    public void deactivate(Long id) {\n        customers.findById(id).orElseThrow().deactivate();\n    }\n}\n\n@Service\npublic class RowImporter {\n\n    @Transactional\n    public void importRow(CsvRow row) { ... }\n}",
+      "findings": [
+        {
+          "lines": [
+            19,
+            20
+          ],
+          "trap": "swallowed-rollback",
+          "answer": "`importRow` joins the outer transaction (`REQUIRED`). When one row throws, the shared transaction is marked rollback-only; catching the exception does not undo that, so the final commit fails with `UnexpectedRollbackException` and no row is saved. Give each row its own transaction (`REQUIRES_NEW` on `importRow`) and drop `@Transactional` from `importAll`."
+        },
+        {
+          "lines": [
+            29
+          ],
+          "trap": "findall-filter",
+          "answer": "Loads every customer to count the inactive ones. Let the database count: `customers.countByActiveFalse()`."
+        },
+        {
+          "lines": [
+            33
+          ],
+          "trap": "self-invocation",
+          "answer": "`this::deactivate` bypasses the proxy, so `deactivate` runs without a transaction and the change made by `deactivate()` is never flushed. Call it through another bean, or make `deactivateAll` itself `@Transactional`."
+        }
+      ]
+    },
+    {
+      "id": "order-report",
+      "code": "@RestController\npublic class OrderReportController {\n\n    private final OrderRepository orders;\n\n    public OrderReportController(OrderRepository orders) {\n        this.orders = orders;\n    }\n\n    @GetMapping(\"/reports/orders\")\n    public List<OrderLine> report(@RequestParam LocalDate from, @RequestParam LocalDate to) {\n        List<Order> found = orders.findByCreatedAtBetween(from.atStartOfDay(), to.plusDays(1).atStartOfDay());\n        List<OrderLine> lines = new ArrayList<>();\n        for (Order order : found) {\n            BigDecimal total = order.getItems().stream()\n                    .map(Item::subtotal)\n                    .reduce(BigDecimal.ZERO, BigDecimal::add);\n            lines.add(new OrderLine(order.getId(), order.getCustomer().getName(), total));\n        }\n        return lines;\n    }\n}\n\n@Service\npublic class ReportArchive {\n\n    private static final Logger log = LoggerFactory.getLogger(ReportArchive.class);\n\n    private final ReportRepository reports;\n    private final AuditLog audit;\n\n    public ReportArchive(ReportRepository reports, AuditLog audit) {\n        this.reports = reports;\n        this.audit = audit;\n    }\n\n    @Transactional\n    public void archive(Report report) {\n        reports.save(report);\n        try {\n            audit.record(\"report archived \" + report.getId());\n        } catch (RuntimeException e) {\n            log.warn(\"Audit failed\", e);\n        }\n    }\n}\n\n@Service\npublic class AuditLog {\n\n    @Transactional\n    public void record(String event) { ... }\n}",
+      "findings": [
+        {
+          "lines": [
+            14
+          ],
+          "trap": "logic-in-controller",
+          "answer": "Building the report (totals per order) is business logic sitting in the controller. Move it to a service, where it can be tested and given a read-only transaction."
+        },
+        {
+          "lines": [
+            15,
+            18
+          ],
+          "trap": "n-plus-one",
+          "answer": "For every order, one query loads its items and another its customer: 1 + 2N queries for one report. Fetch what the report needs in one query, a DTO projection with `sum(i.subtotal)` grouped by order, or `join fetch` with care."
+        },
+        {
+          "lines": [
+            41,
+            42
+          ],
+          "trap": "swallowed-rollback",
+          "answer": "`record` joins the archive's transaction. If it throws, the transaction is marked rollback-only, so even though the exception is caught, the commit fails and the report is not archived. If the audit is optional, run it in its own transaction (`REQUIRES_NEW`) or after commit."
+        }
+      ]
+    },
+    {
+      "id": "feedback-service",
+      "code": "public interface Translator {\n    String toEnglish(String text);\n}\n\n@Component\npublic class DeepLTranslator implements Translator { ... }\n\n@Component\npublic class GoogleTranslator implements Translator { ... }\n\npublic record FeedbackRequest(@NotBlank String text, @Min(1) @Max(5) int rating) { }\n\n@RestController\npublic class FeedbackController {\n\n    private final FeedbackService service;\n\n    public FeedbackController(FeedbackService service) {\n        this.service = service;\n    }\n\n    @PostMapping(\"/feedback\")\n    public ResponseEntity<Void> submit(@RequestBody FeedbackRequest request) {\n        service.submit(request);\n        return ResponseEntity.accepted().build();\n    }\n}\n\n@Service\npublic class FeedbackService {\n\n    private final Translator translator;\n    private final String sentimentApiKey;\n    private int submittedToday;\n\n    public FeedbackService(Translator translator,\n                           @Value(\"${sentiment.api-key:sk-prod-4f9a2c71}\") String sentimentApiKey) {\n        this.translator = translator;\n        this.sentimentApiKey = sentimentApiKey;\n    }\n\n    public void submit(FeedbackRequest request) {\n        submittedToday++;\n        String english = translator.toEnglish(request.text());\n        // ... send english text and rating to the sentiment API\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            23
+          ],
+          "trap": "missing-valid",
+          "answer": "No `@Valid`, so `@NotBlank` and the 1-to-5 range are never checked; a rating of 99 is accepted. Add `@Valid` to the parameter."
+        },
+        {
+          "lines": [
+            34,
+            43
+          ],
+          "trap": "singleton-state",
+          "answer": "A counter in a singleton: shared by every request and incremented with `++` from many threads, so updates are lost; it also resets on restart and differs per instance. Use a metric (`Counter` from Micrometer) or the database."
+        },
+        {
+          "lines": [
+            36
+          ],
+          "trap": "ambiguous-bean",
+          "answer": "Two `Translator` beans and one constructor parameter: startup fails with `NoUniqueBeanDefinitionException`. Pick one with `@Qualifier` or `@Primary`."
+        },
+        {
+          "lines": [
+            37
+          ],
+          "trap": "secret-in-config",
+          "answer": "The production API key is the default value in code: it is in git, and it is used silently whenever the property is missing. Remove the default (`${sentiment.api-key}`) so a missing key fails at startup, and load it from the environment."
+        }
+      ]
+    }
   ]
 }

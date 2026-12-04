@@ -86,5 +86,192 @@
         "code": "# base/deployment.yaml uses:  ghcr.io/shop/api-orders:1.4.0\nimages:\n  - name: api-orders             # WRONG: no match -> the tag stays 1.4.0\n    newTag: \"1.5.0\"\n\nimages:\n  - name: ghcr.io/shop/api-orders   # RIGHT\n    newTag: \"1.5.0\""
       }
     }
+  ],
+  "traps": [
+    {
+      "id": "no-ingress-class",
+      "section": "ingress-external-http-entry"
+    },
+    {
+      "id": "liveness-db",
+      "section": "probes-and-graceful-shutdown"
+    },
+    {
+      "id": "helm-set",
+      "section": "helm"
+    },
+    {
+      "id": "kustomize-name",
+      "section": "kustomize"
+    }
+  ],
+  "drills": [
+    {
+      "id": "shop-ingress",
+      "code": "apiVersion: networking.k8s.io/v1\nkind: Ingress\nmetadata:\n  name: shop\n  namespace: shop\nspec:\n  ingressClassName: nginx-public\n  rules:\n    - host: api.shop.com\n      http:\n        paths:\n          - path: /\n            pathType: Prefix\n            backend:\n              service: { name: orders-api, port: { number: 80 } }\n---\n# kubectl get ingressclass\n# NAME    CONTROLLER\n# nginx   k8s.io/ingress-nginx\n---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: orders-api\n  namespace: shop\nspec:\n  replicas: 3\n  selector:\n    matchLabels: { app: orders-api }\n  template:\n    metadata:\n      labels: { app: orders-api }\n    spec:\n      containers:\n        - name: orders-api\n          image: ghcr.io/shop/orders-api:1.5.0\n          livenessProbe:\n            httpGet: { path: /actuator/health, port: 8080 }\n          readinessProbe:\n            httpGet: { path: /actuator/health/readiness, port: 8080 }",
+      "findings": [
+        {
+          "lines": [
+            7
+          ],
+          "trap": "no-ingress-class",
+          "answer": "The only IngressClass in the cluster is `nginx`; no controller handles `nginx-public`, so the Ingress is accepted, never gets an address, and routes nothing. Use a class that exists."
+        },
+        {
+          "lines": [
+            38
+          ],
+          "trap": "liveness-db",
+          "answer": "`/actuator/health` includes the database. When the database has a hiccup, every pod fails liveness and is restarted at once, turning a short problem into an outage. Liveness checks only the process: `/actuator/health/liveness`."
+        }
+      ]
+    },
+    {
+      "id": "prod-overlay",
+      "code": "# base/deployment.yaml uses: ghcr.io/shop/payments-api:3.1.0\n# overlays/prod/kustomization.yaml\napiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nnamespace: payments\nresources:\n  - ../../base\nimages:\n  - name: payments-api\n    newTag: \"3.2.0\"\nreplicas:\n  - name: payments-api\n    count: 4",
+      "findings": [
+        {
+          "lines": [
+            9
+          ],
+          "trap": "kustomize-name",
+          "answer": "The `name` must be exactly the image in the base, `ghcr.io/shop/payments-api`. With `payments-api` nothing matches, Kustomize changes nothing without a warning, and production stays on 3.1.0."
+        }
+      ]
+    },
+    {
+      "id": "helm-deploy",
+      "code": "kubectl config use-context prod\nhelm upgrade --install orders ./charts/orders -n orders \\\n  --set replicaCount=6 --set resources.limits.memory=1Gi \\\n  --set env.DB_URL=jdbc:postgresql://db.internal:5432/orders \\\n  --set ingress.host=api.shop.com --set image.tag=1.5.0\nkubectl -n orders edit deploy/orders\n# added -XX:MaxRAMPercentage=75 to JAVA_OPTS\nkubectl delete -f k8s/legacy/",
+      "findings": [
+        {
+          "lines": [
+            5
+          ],
+          "trap": "helm-set",
+          "answer": "The production configuration (replicas, memory, database URL, host) exists only on this command line and in someone's shell history: nobody can review it or repeat it. Keep it in a versioned `values-prod.yaml` and pass only what changes per release, like `image.tag`."
+        },
+        {
+          "lines": [
+            6
+          ],
+          "trap": "edit-drift",
+          "answer": "A hand edit of a Helm-managed Deployment: the next `helm upgrade` overwrites it, and the chart never learns about it. Change the chart or the values file."
+        },
+        {
+          "lines": [
+            8
+          ],
+          "trap": "no-context",
+          "answer": "The context was switched to prod a few lines above; this delete, meant as legacy cleanup, now runs against production. Name the context explicitly in destructive commands."
+        }
+      ]
+    },
+    {
+      "id": "helm-hotfix",
+      "code": "helm upgrade checkout ./charts/checkout -n shop --reuse-values \\\n  --set env.PAYMENT_TIMEOUT=5s --set env.RETRY_MAX=3 --set autoscaling.maxReplicas=12\nkubectl -n shop patch configmap checkout-env -p '{\"data\":{\"FEATURE_WALLET\":\"true\"}}'\nkubectl -n shop get pods -l app=checkout",
+      "findings": [
+        {
+          "lines": [
+            2
+          ],
+          "trap": "helm-set",
+          "answer": "Three production settings added with `--set` and kept only through `--reuse-values`: the next install from the values file loses them, and no review saw them. Put them in the environment's values file."
+        },
+        {
+          "lines": [
+            3
+          ],
+          "trap": "edit-drift",
+          "answer": "Patching a Helm-managed ConfigMap by hand: the next `helm upgrade` removes the flag. Set it in the values file."
+        },
+        {
+          "lines": [
+            4
+          ],
+          "trap": "configmap-no-restart",
+          "answer": "Changing the ConfigMap does not reach running pods that read it as environment variables; they need a restart. (A Helm chart usually adds a checksum annotation so a values change restarts them.)"
+        }
+      ]
+    },
+    {
+      "id": "helm-rollback",
+      "code": "helm upgrade --install catalog ./charts/catalog -n catalog \\\n  -f values-prod.yaml --set image.tag=4.0.0 --set db.poolSize=40 --set cache.ttl=10m\n# 4.0.0 is slow: back to the previous release\nhelm -n catalog rollback catalog\nkubectl -n catalog get pods",
+      "findings": [
+        {
+          "lines": [
+            2
+          ],
+          "trap": "helm-set",
+          "answer": "`image.tag` per release is fine; the pool size and cache TTL are lasting configuration that now lives only in this command. Put them in `values-prod.yaml`."
+        },
+        {
+          "lines": [
+            4
+          ],
+          "trap": "rollback-no-git",
+          "answer": "`helm rollback` stops the damage, but the pipeline (or the next person) still deploys 4.0.0 from Git. Revert the change in Git too."
+        }
+      ]
+    },
+    {
+      "id": "web-ingress-probes",
+      "code": "apiVersion: networking.k8s.io/v1\nkind: Ingress\nmetadata:\n  name: storefront\n  namespace: web\nspec:\n  rules:\n    - host: www.shop.com\n      http:\n        paths:\n          - path: /\n            pathType: Prefix\n            backend:\n              service: { name: storefront, port: { number: 80 } }\n---\n# this cluster has two controllers (nginx and traefik) and no default IngressClass\n---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: storefront\n  namespace: web\nspec:\n  replicas: 4\n  selector:\n    matchLabels: { app: storefront }\n  template:\n    metadata:\n      labels: { app: storefront }\n    spec:\n      containers:\n        - name: storefront\n          image: ghcr.io/shop/storefront:7.2.0\n          livenessProbe:\n            exec:\n              command: [\"sh\", \"-c\", \"curl -fs http://localhost:8080/actuator/health && curl -fs http://catalog.catalog/actuator/health\"]",
+      "findings": [
+        {
+          "lines": [
+            6
+          ],
+          "trap": "no-ingress-class",
+          "answer": "No `ingressClassName`, and no default class: neither controller picks up this Ingress, so it never gets an address. Set `ingressClassName: nginx` (or mark one class as the default)."
+        },
+        {
+          "lines": [
+            36
+          ],
+          "trap": "liveness-db",
+          "answer": "Liveness checks the app's full health and a dependency, the catalog service: when the catalog is slow, every storefront pod is restarted, making it worse. Liveness checks only the process itself; dependencies belong to readiness, if anywhere."
+        }
+      ]
+    },
+    {
+      "id": "search-overlay",
+      "code": "# base/deployment.yaml uses: registry.example.com/search/search-api:2.0.4\n# overlays/prod/kustomization.yaml\napiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nnamespace: search\nresources:\n  - ../../base\n  - ingress.yaml\nimages:\n  - name: search/search-api\n    newTag: \"2.1.0\"\npatches:\n  - target: { kind: Deployment, name: search-api }\n    patch: |-\n      - op: add\n        path: /spec/template/spec/containers/0/livenessProbe\n        value:\n          httpGet: { path: /actuator/health, port: 8080 }",
+      "findings": [
+        {
+          "lines": [
+            10
+          ],
+          "trap": "kustomize-name",
+          "answer": "The image name must be the full name used in the base, including the registry: `registry.example.com/search/search-api`. A partial name matches nothing and the tag stays 2.0.4."
+        },
+        {
+          "lines": [
+            18
+          ],
+          "trap": "liveness-db",
+          "answer": "The liveness probe points at the aggregate health, which includes Elasticsearch and the database. A dependency outage then restarts every pod. Use `/actuator/health/liveness`."
+        }
+      ]
+    },
+    {
+      "id": "admin-overlay",
+      "code": "# base/deployment.yaml uses: ghcr.io/shop/admin-ui:1.9.0\n# overlays/prod/kustomization.yaml\napiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nnamespace: admin\nresources:\n  - ../../base\nimages:\n  - name: ghcr.io/shop/admin\n    newTag: \"1.10.0\"\n---\n# overlays/prod/ingress.yaml\napiVersion: networking.k8s.io/v1\nkind: Ingress\nmetadata:\n  name: admin-ui\nspec:\n  ingressClassName: alb-internal\n  rules:\n    - host: admin.shop.internal\n      http:\n        paths:\n          - path: /\n            pathType: Prefix\n            backend:\n              service: { name: admin-ui, port: { number: 80 } }\n# kubectl get ingressclass -> alb",
+      "findings": [
+        {
+          "lines": [
+            9
+          ],
+          "trap": "kustomize-name",
+          "answer": "`ghcr.io/shop/admin` is not the base image (`ghcr.io/shop/admin-ui`), so the tag is not changed. Use the exact name."
+        },
+        {
+          "lines": [
+            18
+          ],
+          "trap": "no-ingress-class",
+          "answer": "The cluster only has the `alb` class; `alb-internal` has no controller, so nothing is routed. Use `alb` (with the internal scheme annotation)."
+        }
+      ]
+    }
   ]
 }

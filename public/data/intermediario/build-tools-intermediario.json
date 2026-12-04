@@ -122,5 +122,260 @@
         "code": "# WRONG: no cache -> every CI run downloads the world\n- uses: actions/setup-java@v4\n  with: { distribution: temurin, java-version: '21' }\n\n# RIGHT\n- uses: actions/setup-java@v4\n  with: { distribution: temurin, java-version: '21', cache: maven }"
       }
     }
+  ],
+  "traps": [
+    {
+      "id": "cyclic-modules",
+      "section": "multi-module-projects"
+    },
+    {
+      "id": "managed-not-declared",
+      "section": "dependency-management-and-boms"
+    },
+    {
+      "id": "plugin-no-version",
+      "section": "plugins-and-their-configuration"
+    },
+    {
+      "id": "profile-per-env",
+      "section": "maven-profiles"
+    },
+    {
+      "id": "password-in-build",
+      "section": "local-repository-mirrors-and-settings-xml"
+    },
+    {
+      "id": "no-ci-cache",
+      "section": "speeding-up-builds"
+    }
+  ],
+  "drills": [
+    {
+      "id": "parent-pom",
+      "code": "<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n  <modelVersion>4.0.0</modelVersion>\n  <groupId>com.shop</groupId>\n  <artifactId>shop-parent</artifactId>\n  <version>4.2.0</version>\n  <packaging>pom</packaging>\n\n  <modules>\n    <module>shop-common</module>\n    <module>shop-domain</module>\n    <module>shop-api</module>\n  </modules>\n\n  <dependencyManagement>\n    <dependencies>\n      <dependency>\n        <groupId>org.springframework.boot</groupId>\n        <artifactId>spring-boot-dependencies</artifactId>\n        <version>3.4.1</version>\n        <type>pom</type>\n        <scope>import</scope>\n      </dependency>\n    </dependencies>\n  </dependencyManagement>\n\n  <repositories>\n    <repository>\n      <id>company-nexus</id>\n      <url>https://ci:Nexus2024!@nexus.company.com/repository/maven-public/</url>\n    </repository>\n  </repositories>\n\n  <build>\n    <plugins>\n      <plugin>\n        <groupId>org.apache.maven.plugins</groupId>\n        <artifactId>maven-surefire-plugin</artifactId>\n      </plugin>\n    </plugins>\n  </build>\n\n  <profiles>\n    <profile>\n      <id>staging</id>\n      <properties>\n        <db.url>jdbc:postgresql://staging-db:5432/shop</db.url>\n      </properties>\n    </profile>\n    <profile>\n      <id>prod</id>\n      <properties>\n        <db.url>jdbc:postgresql://prod-db:5432/shop</db.url>\n      </properties>\n    </profile>\n  </profiles>\n</project>",
+      "findings": [
+        {
+          "lines": [
+            29
+          ],
+          "trap": "password-in-build",
+          "answer": "The repository password is in the URL of a committed file: everyone with access to the code has it, forever (it stays in Git history). Keep credentials in the user's `~/.m2/settings.xml` (or CI secrets), reading an environment variable such as `${env.NEXUS_TOKEN}`, and rotate this one."
+        },
+        {
+          "lines": [
+            37
+          ],
+          "trap": "plugin-no-version",
+          "answer": "No version for Surefire: Maven picks a default that depends on the Maven version, warns, and the build is no longer reproducible. Pin it in `pluginManagement`."
+        },
+        {
+          "lines": [
+            46,
+            52
+          ],
+          "trap": "profile-per-env",
+          "answer": "A database URL baked in per profile means a different artifact per environment: the JAR deployed to production is not the one tested in staging. Build one artifact and set the URL at runtime (`SPRING_DATASOURCE_URL`, Spring profiles)."
+        }
+      ]
+    },
+    {
+      "id": "module-poms",
+      "code": "<!-- shop-domain/pom.xml -->\n<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n  <modelVersion>4.0.0</modelVersion>\n  <parent>\n    <groupId>com.shop</groupId>\n    <artifactId>shop-parent</artifactId>\n    <version>4.2.0</version>\n  </parent>\n  <artifactId>shop-domain</artifactId>\n\n  <dependencies>\n    <dependency>\n      <groupId>com.shop</groupId>\n      <artifactId>shop-api</artifactId>\n      <version>${project.version}</version>\n    </dependency>\n  </dependencies>\n</project>\n\n<!-- shop-api/pom.xml -->\n<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n  <modelVersion>4.0.0</modelVersion>\n  <parent>\n    <groupId>com.shop</groupId>\n    <artifactId>shop-parent</artifactId>\n    <version>4.2.0</version>\n  </parent>\n  <artifactId>shop-api</artifactId>\n\n  <dependencyManagement>\n    <dependencies>\n      <dependency>\n        <groupId>org.postgresql</groupId>\n        <artifactId>postgresql</artifactId>\n        <version>42.7.4</version>\n      </dependency>\n    </dependencies>\n  </dependencyManagement>\n\n  <dependencies>\n    <dependency>\n      <groupId>com.shop</groupId>\n      <artifactId>shop-domain</artifactId>\n      <version>${project.version}</version>\n    </dependency>\n    <dependency>\n      <groupId>org.springframework.boot</groupId>\n      <artifactId>spring-boot-starter-data-jpa</artifactId>\n    </dependency>\n  </dependencies>\n</project>",
+      "findings": [
+        {
+          "lines": [
+            14,
+            43
+          ],
+          "trap": "cyclic-modules",
+          "answer": "`shop-domain` depends on `shop-api` and `shop-api` on `shop-domain`: Maven cannot order them and stops (\"The projects in the reactor contain a cyclic reference\"). The domain should not know the API; move whatever both need into `shop-common`."
+        },
+        {
+          "lines": [
+            30
+          ],
+          "trap": "managed-not-declared",
+          "answer": "`<dependencyManagement>` only sets a version; it does not add the driver to the classpath, so the app fails at startup with no PostgreSQL driver. Declare it under `<dependencies>` (the version can stay managed in the parent)."
+        }
+      ]
+    },
+    {
+      "id": "github-workflow",
+      "code": "name: build\n\non:\n  pull_request:\n  push:\n    branches: [main]\n\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/setup-java@v4\n        with:\n          distribution: temurin\n          java-version: '21'\n      - run: ./mvnw -B clean install\n      - run: ./mvnw -B verify -Pstaging\n\n  deploy:\n    if: github.ref == 'refs/heads/main'\n    needs: test\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/setup-java@v4\n        with:\n          distribution: temurin\n          java-version: '21'\n      - run: >\n          ./mvnw -B package\n          -Pprod\n          -Dmaven.test.skip=true\n      - run: ./deploy.sh target/orders-api.jar",
+      "findings": [
+        {
+          "lines": [
+            16
+          ],
+          "trap": "no-ci-cache",
+          "answer": "No dependency cache: every job downloads hundreds of megabytes from Maven Central, which is slow and fails whenever the repository has a hiccup. Add `cache: maven` to `setup-java` (in both jobs)."
+        },
+        {
+          "lines": [
+            17
+          ],
+          "trap": "clean-install",
+          "answer": "`clean install` on a fresh CI machine only adds time (nothing to clean) and installs artifacts nobody uses, and the next step builds and tests again. One `./mvnw -B verify` is enough."
+        },
+        {
+          "lines": [
+            32
+          ],
+          "trap": "profile-per-env",
+          "answer": "Tests ran with `-Pstaging`, but production gets a JAR built again with `-Pprod`: what is deployed was never tested. Build once, keep the JAR as an artifact, and configure the environment at runtime."
+        },
+        {
+          "lines": [
+            33
+          ],
+          "trap": "test-skip",
+          "answer": "The deploy build skips compiling the tests. Better still, do not rebuild at all: deploy the artifact the test job built and verified."
+        }
+      ]
+    },
+    {
+      "id": "gradle-multi-project",
+      "code": "// settings.gradle.kts\nrootProject.name = \"shop\"\ninclude(\"shop-domain\", \"shop-api\")\n\ndependencyResolutionManagement {\n    repositories {\n        maven {\n            url = uri(\"https://nexus.company.com/repository/maven-public/\")\n            credentials {\n                username = \"ci\"\n                password = \"Nexus2024!\"\n            }\n        }\n    }\n}\n\n// shop-domain/build.gradle.kts\ndependencies {\n    implementation(project(\":shop-api\"))\n}\n\n// shop-api/build.gradle.kts\ndependencies {\n    implementation(project(\":shop-domain\"))\n    compile(\"org.springframework.boot:spring-boot-starter-web\")\n}",
+      "findings": [
+        {
+          "lines": [
+            11
+          ],
+          "trap": "password-in-build",
+          "answer": "A password committed in the build file: anyone who can read the repository has it. Read it from Gradle properties or the environment (`providers.gradleProperty(\"nexusPassword\")`, with the value in `~/.gradle/gradle.properties` or a CI secret), and rotate it."
+        },
+        {
+          "lines": [
+            19,
+            24
+          ],
+          "trap": "cyclic-modules",
+          "answer": "Each project depends on the other, so Gradle reports a circular dependency and cannot build. Move the shared code to a third project both depend on."
+        },
+        {
+          "lines": [
+            25
+          ],
+          "trap": "gradle-compile",
+          "answer": "`compile` no longer exists (removed in Gradle 7). Use `implementation`."
+        }
+      ]
+    },
+    {
+      "id": "billing-modules",
+      "code": "<!-- shop-orders/pom.xml -->\n<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n  <modelVersion>4.0.0</modelVersion>\n  <parent>\n    <groupId>com.shop</groupId>\n    <artifactId>shop-parent</artifactId>\n    <version>4.2.0</version>\n  </parent>\n  <artifactId>shop-orders</artifactId>\n\n  <dependencies>\n    <dependency>\n      <groupId>com.shop</groupId>\n      <artifactId>shop-billing</artifactId>\n      <version>${project.version}</version>\n    </dependency>\n  </dependencies>\n</project>\n\n<!-- shop-billing/pom.xml: talks to the payment vendor through its SDK -->\n<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n  <modelVersion>4.0.0</modelVersion>\n  <parent>\n    <groupId>com.shop</groupId>\n    <artifactId>shop-parent</artifactId>\n    <version>4.2.0</version>\n  </parent>\n  <artifactId>shop-billing</artifactId>\n\n  <repositories>\n    <repository>\n      <id>payvendor</id>\n      <url>https://billing:Vend0rPass@repo.payvendor.com/maven2/</url>\n    </repository>\n  </repositories>\n\n  <dependencyManagement>\n    <dependencies>\n      <dependency>\n        <groupId>com.payvendor</groupId>\n        <artifactId>payvendor-sdk</artifactId>\n        <version>5.3.0</version>\n      </dependency>\n    </dependencies>\n  </dependencyManagement>\n\n  <dependencies>\n    <dependency>\n      <groupId>com.shop</groupId>\n      <artifactId>shop-orders</artifactId>\n      <version>${project.version}</version>\n    </dependency>\n  </dependencies>\n\n  <build>\n    <plugins>\n      <plugin>\n        <groupId>org.apache.maven.plugins</groupId>\n        <artifactId>maven-jar-plugin</artifactId>\n        <configuration>\n          <archive>\n            <manifest>\n              <addClasspath>true</addClasspath>\n            </manifest>\n          </archive>\n        </configuration>\n      </plugin>\n    </plugins>\n  </build>\n</project>",
+      "findings": [
+        {
+          "lines": [
+            14,
+            50
+          ],
+          "trap": "cyclic-modules",
+          "answer": "Orders depends on billing and billing on orders: a cycle Maven refuses to build. Extract what billing needs from orders (an order summary type, an interface) into a module both can use."
+        },
+        {
+          "lines": [
+            33
+          ],
+          "trap": "password-in-build",
+          "answer": "Vendor credentials in a committed `pom.xml`. Declare the repository with just its `id` and URL, and put the username and password for that `id` in `settings.xml` under `<servers>`, read from environment variables."
+        },
+        {
+          "lines": [
+            37
+          ],
+          "trap": "managed-not-declared",
+          "answer": "The SDK is only managed, not declared, so it is not on the classpath and the billing code does not compile (\"package com.payvendor does not exist\"). Add it under `<dependencies>`."
+        },
+        {
+          "lines": [
+            59
+          ],
+          "trap": "plugin-no-version",
+          "answer": "The jar plugin has no version, so the build depends on whatever default the installed Maven chooses. Pin it in the parent's `pluginManagement`."
+        }
+      ]
+    },
+    {
+      "id": "notifications-pom",
+      "code": "<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n  <modelVersion>4.0.0</modelVersion>\n  <parent>\n    <groupId>com.shop</groupId>\n    <artifactId>shop-parent</artifactId>\n    <version>4.2.0</version>\n  </parent>\n  <artifactId>shop-notifications</artifactId>\n\n  <dependencyManagement>\n    <dependencies>\n      <dependency>\n        <groupId>com.twilio.sdk</groupId>\n        <artifactId>twilio</artifactId>\n        <version>10.6.0</version>\n      </dependency>\n    </dependencies>\n  </dependencyManagement>\n\n  <dependencies>\n    <dependency>\n      <groupId>com.shop</groupId>\n      <artifactId>shop-templates</artifactId>\n      <version>1.3.0-SNAPSHOT</version>\n    </dependency>\n    <dependency>\n      <groupId>org.mockito</groupId>\n      <artifactId>mockito-junit-jupiter</artifactId>\n    </dependency>\n  </dependencies>\n\n  <build>\n    <plugins>\n      <plugin>\n        <groupId>org.jacoco</groupId>\n        <artifactId>jacoco-maven-plugin</artifactId>\n        <executions>\n          <execution>\n            <goals>\n              <goal>prepare-agent</goal>\n              <goal>report</goal>\n            </goals>\n          </execution>\n        </executions>\n      </plugin>\n    </plugins>\n  </build>\n\n  <profiles>\n    <profile>\n      <id>prod</id>\n      <properties>\n        <sms.sender.number>+15550100</sms.sender.number>\n      </properties>\n    </profile>\n  </profiles>\n</project>",
+      "findings": [
+        {
+          "lines": [
+            10
+          ],
+          "trap": "managed-not-declared",
+          "answer": "Twilio is only managed in this module, never declared: the SMS code does not compile. Declare it in `<dependencies>`, and keep versions in the parent's `dependencyManagement`."
+        },
+        {
+          "lines": [
+            24
+          ],
+          "trap": "snapshot-dependency",
+          "answer": "Release `4.2.0` depends on a snapshot of the templates, so the release can change after it is built. Use a released version."
+        },
+        {
+          "lines": [
+            28
+          ],
+          "trap": "missing-test-scope",
+          "answer": "Mockito without `<scope>test</scope>` ships in the production artifact. Add the test scope."
+        },
+        {
+          "lines": [
+            36
+          ],
+          "trap": "plugin-no-version",
+          "answer": "A third-party plugin without a version: Maven resolves whatever is newest, and the build changes on its own. Pin it."
+        },
+        {
+          "lines": [
+            53
+          ],
+          "trap": "profile-per-env",
+          "answer": "A production-only property baked in by a profile means production gets its own build. Keep one artifact and set the sender number as runtime configuration."
+        }
+      ]
+    },
+    {
+      "id": "gitlab-pipeline",
+      "code": "image: eclipse-temurin:21\n\nstages:\n  - test\n  - deploy\n\ntest:\n  stage: test\n  script:\n    - ./mvnw -B verify\n\ndeploy:\n  stage: deploy\n  script:\n    - ./mvnw -B package -DskipTests -Pprod\n    - ./deploy.sh target/orders-api.jar\n  only:\n    - main",
+      "findings": [
+        {
+          "lines": [
+            10
+          ],
+          "trap": "no-ci-cache",
+          "answer": "No cache: every job downloads the dependencies again. Keep the local repository inside the project (`MAVEN_OPTS: -Dmaven.repo.local=.m2/repository`) and cache it (`cache: paths: [.m2/repository]`, keyed on the `pom.xml`)."
+        },
+        {
+          "lines": [
+            15
+          ],
+          "trap": "profile-per-env",
+          "answer": "The tested build had no profile; production gets a different one built with `-Pprod`. Pass the JAR from the test job as an artifact and configure production at runtime."
+        }
+      ]
+    },
+    {
+      "id": "nightly-workflow",
+      "code": "name: nightly\n\non:\n  schedule:\n    - cron: '0 3 * * *'\n\njobs:\n  full-build:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/setup-java@v4\n        with:\n          distribution: temurin\n          java-version: '21'\n      - run: ./mvnw -B clean install -Pintegration\n      - uses: actions/upload-artifact@v4\n        with:\n          name: reports\n          path: '**/target/surefire-reports'",
+      "findings": [
+        {
+          "lines": [
+            15
+          ],
+          "trap": "no-ci-cache",
+          "answer": "Without `cache: maven`, the nightly build downloads every dependency again, and fails whenever Maven Central or the mirror is slow. Add the cache."
+        },
+        {
+          "lines": [
+            16
+          ],
+          "trap": "clean-install",
+          "answer": "On a fresh runner `clean` does nothing and `install` writes to a `~/.m2` that is thrown away. `./mvnw -B verify -Pintegration` runs the same tests."
+        }
+      ]
+    }
   ]
 }

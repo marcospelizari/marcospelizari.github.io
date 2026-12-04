@@ -105,5 +105,178 @@
       }
     }
   ],
-  "version": "Micrometer, OpenTelemetry, Prometheus"
+  "version": "Micrometer, OpenTelemetry, Prometheus",
+  "traps": [
+    {
+      "id": "hand-made-client",
+      "section": "distributed-tracing"
+    },
+    {
+      "id": "agent-plus-bridge",
+      "section": "opentelemetry"
+    },
+    {
+      "id": "slo-100",
+      "section": "sli-slo-and-error-budget"
+    },
+    {
+      "id": "no-min-traffic",
+      "section": "actionable-alerts"
+    }
+  ],
+  "drills": [
+    {
+      "id": "checkout-clients",
+      "code": "@Configuration\nclass ClientsConfig {\n\n    @Bean\n    RestClient paymentsClient(RestClient.Builder builder) {\n        return builder.baseUrl(\"https://payments.internal\").build();\n    }\n\n    @Bean\n    RestClient shippingClient() {\n        return RestClient.create(\"https://shipping.internal\");\n    }\n}\n\n@Service\nclass CheckoutService {\n\n    private final RestClient payments;\n    private final RestClient shipping;\n    private final MeterRegistry registry;\n\n    CheckoutService(RestClient paymentsClient, RestClient shippingClient, MeterRegistry registry) {\n        this.payments = paymentsClient;\n        this.shipping = shippingClient;\n        this.registry = registry;\n    }\n\n    Receipt checkout(Cart cart) {\n        Quote quote = shipping.post().uri(\"/quotes\").body(cart.address()).retrieve().body(Quote.class);\n        Receipt receipt = payments.post().uri(\"/charges\").body(cart.charge(quote)).retrieve().body(Receipt.class);\n        registry.counter(\"checkout.completed\", \"cartId\", cart.id().toString()).increment();\n        return receipt;\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            11
+          ],
+          "trap": "hand-made-client",
+          "answer": "`RestClient.create` builds a client without the observation instrumentation, so no `traceparent` header is sent: the shipping call starts a new, unrelated trace. Use the injected `RestClient.Builder`, as the payments client does."
+        },
+        {
+          "lines": [
+            31
+          ],
+          "trap": "high-cardinality",
+          "answer": "A `cartId` tag makes one series per cart. Count completions with bounded tags (channel, payment method); the cart id belongs in the trace or logs."
+        }
+      ]
+    },
+    {
+      "id": "inventory-gateway",
+      "code": "@Component\nclass InventoryGateway {\n\n    private static final Logger log = LoggerFactory.getLogger(InventoryGateway.class);\n    private final RestTemplate rest = new RestTemplate();\n\n    int available(String sku) {\n        try (var ignored = MDC.putCloseable(\"sku\", sku)) {\n            Stock stock = rest.getForObject(\"https://inventory.internal/stock/{sku}\", Stock.class, sku);\n            log.debug(\"Stock for \" + sku + \": \" + stock.quantity());\n            return stock.quantity();\n        }\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            5
+          ],
+          "trap": "hand-made-client",
+          "answer": "`new RestTemplate()` is not instrumented: the inventory call is not part of the caller's trace. Build it from the auto-configured `RestTemplateBuilder` (or use the injected `RestClient.Builder`)."
+        },
+        {
+          "lines": [
+            10
+          ],
+          "trap": "id-in-message",
+          "answer": "The SKU and quantity are only inside the text, and the string is built even when DEBUG is off. The SKU is already in the MDC; log `\"Stock fetched\"` with the quantity as a key-value pair."
+        }
+      ]
+    },
+    {
+      "id": "notification-sender",
+      "code": "@Service\nclass NotificationSender {\n\n    private final WebClient email;\n    private final WebClient sms = WebClient.create(\"https://sms.internal\");\n\n    NotificationSender(WebClient.Builder builder) {\n        this.email = builder.baseUrl(\"https://email.internal\").build();\n    }\n\n    Mono<Void> orderShipped(Order order) {\n        Mono<Void> mail = email.post().uri(\"/send\").bodyValue(Mail.shipped(order)).retrieve().bodyToMono(Void.class);\n        Mono<Void> text = sms.post().uri(\"/send\").bodyValue(Sms.shipped(order)).retrieve().bodyToMono(Void.class);\n        return Mono.when(mail, text);\n    }\n}",
+      "findings": [
+        {
+          "lines": [
+            5
+          ],
+          "trap": "hand-made-client",
+          "answer": "`WebClient.create` skips the instrumented builder: the SMS call is missing from the trace (and its latency looks unrelated). Build it from the injected `WebClient.Builder`, like the email client."
+        }
+      ]
+    },
+    {
+      "id": "orders-deployment",
+      "code": "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: orders-api\n  namespace: orders\nspec:\n  replicas: 3\n  selector:\n    matchLabels: { app: orders-api }\n  template:\n    metadata:\n      labels: { app: orders-api }\n    spec:\n      containers:\n        - name: orders-api\n          image: ghcr.io/shop/orders-api:4.2.0\n          # the image uses spring-boot-starter-actuator + micrometer-tracing-bridge-otel\n          env:\n            - name: JAVA_TOOL_OPTIONS\n              value: -javaagent:/otel/opentelemetry-javaagent.jar\n            - name: OTEL_SERVICE_NAME\n              value: orders-api\n            - name: MANAGEMENT_TRACING_SAMPLING_PROBABILITY\n              value: \"0.1\"",
+      "findings": [
+        {
+          "lines": [
+            20
+          ],
+          "trap": "agent-plus-bridge",
+          "answer": "The OpenTelemetry Java agent and Micrometer Tracing's OTel bridge both instrument the same HTTP and database calls: duplicate spans and conflicting context (and two sampling settings). Pick one per service: the agent, or Micrometer Tracing with the OTLP exporter."
+        }
+      ]
+    },
+    {
+      "id": "catalog-image",
+      "code": "FROM eclipse-temurin:21-jre\nWORKDIR /app\nADD https://github.com/open-telemetry/opentelemetry-java-instrumentation/releases/download/v2.10.0/opentelemetry-javaagent.jar /otel/agent.jar\nCOPY target/catalog.jar app.jar\n# catalog.jar already exports traces through micrometer-tracing-bridge-otel\nENV JAVA_TOOL_OPTIONS=\"-javaagent:/otel/agent.jar\"\nUSER 1000\nENTRYPOINT [\"java\", \"-jar\", \"app.jar\"]",
+      "findings": [
+        {
+          "lines": [
+            6
+          ],
+          "trap": "agent-plus-bridge",
+          "answer": "The application already traces through Micrometer's OTel bridge, and the agent adds a second instrumentation of the same calls. Remove one: drop the agent here, or drop the bridge from the application."
+        }
+      ]
+    },
+    {
+      "id": "payments-pom",
+      "code": "<dependencies>\n  <dependency>\n    <groupId>org.springframework.boot</groupId>\n    <artifactId>spring-boot-starter-actuator</artifactId>\n  </dependency>\n  <dependency>\n    <groupId>io.micrometer</groupId>\n    <artifactId>micrometer-tracing-bridge-otel</artifactId>\n  </dependency>\n  <dependency>\n    <groupId>io.opentelemetry</groupId>\n    <artifactId>opentelemetry-exporter-otlp</artifactId>\n  </dependency>\n</dependencies>\n\n<build>\n  <plugins>\n    <plugin>\n      <groupId>org.springframework.boot</groupId>\n      <artifactId>spring-boot-maven-plugin</artifactId>\n      <configuration>\n        <jvmArguments>-javaagent:${project.basedir}/otel/opentelemetry-javaagent.jar</jvmArguments>\n      </configuration>\n    </plugin>\n  </plugins>\n</build>",
+      "findings": [
+        {
+          "lines": [
+            8,
+            22
+          ],
+          "trap": "agent-plus-bridge",
+          "answer": "The bridge and the agent are both enabled: every request produces two sets of spans with competing context. Keep one approach: either the bridge and exporter, or the agent without the bridge."
+        }
+      ]
+    },
+    {
+      "id": "checkout-slo",
+      "code": "apiVersion: sloth.slok.dev/v1\nkind: PrometheusServiceLevel\nmetadata:\n  name: checkout\n  namespace: monitoring\nspec:\n  service: checkout\n  slos:\n    - name: requests-availability\n      objective: 100\n      sli:\n        events:\n          errorQuery: sum(rate(http_server_requests_seconds_count{app=\"checkout\", status=~\"5..\"}[{{.window}}]))\n          totalQuery: sum(rate(http_server_requests_seconds_count{app=\"checkout\"}[{{.window}}]))\n---\napiVersion: monitoring.coreos.com/v1\nkind: PrometheusRule\nmetadata:\n  name: checkout-alerts\n  namespace: monitoring\nspec:\n  groups:\n    - name: checkout\n      rules:\n        - alert: CheckoutErrorRate\n          expr: |\n            sum(rate(http_server_requests_seconds_count{app=\"checkout\", status=~\"5..\"}[5m]))\n              / sum(rate(http_server_requests_seconds_count{app=\"checkout\"}[5m])) > 0.02\n          for: 5m\n          labels: { severity: page }",
+      "findings": [
+        {
+          "lines": [
+            10
+          ],
+          "trap": "slo-100",
+          "answer": "A 100% objective leaves no error budget: any single failed request breaks it, every deploy is \"too risky\", and no real system meets it. Choose what users need, such as 99.9% for checkout."
+        },
+        {
+          "lines": [
+            28
+          ],
+          "trap": "no-min-traffic",
+          "answer": "No minimum traffic: at night, one failed request out of two is a 50% error rate and someone is paged for nothing. Add `and sum(rate(http_server_requests_seconds_count{app=\"checkout\"}[5m])) > 1`."
+        }
+      ]
+    },
+    {
+      "id": "search-slo",
+      "code": "apiVersion: pyrra.dev/v1alpha1\nkind: ServiceLevelObjective\nmetadata:\n  name: search-availability\n  namespace: monitoring\nspec:\n  target: \"100\"\n  window: 28d\n  indicator:\n    ratio:\n      errors:\n        metric: http_server_requests_seconds_count{app=\"search\", status=~\"5..\"}\n      total:\n        metric: http_server_requests_seconds_count{app=\"search\"}\n---\napiVersion: monitoring.coreos.com/v1\nkind: PrometheusRule\nmetadata:\n  name: search-alerts\n  namespace: monitoring\nspec:\n  groups:\n    - name: search\n      rules:\n        - alert: SearchErrors\n          expr: |\n            (sum(rate(http_server_requests_seconds_count{app=\"search\", status=~\"5..\"}[10m]))\n              / sum(rate(http_server_requests_seconds_count{app=\"search\"}[10m]))) > 0.05\n          labels: { severity: page }",
+      "findings": [
+        {
+          "lines": [
+            7
+          ],
+          "trap": "slo-100",
+          "answer": "A target of 100% gives a zero error budget, so burn-rate alerts fire on the first error and releases stop. A search box can usually live with 99% or 99.5%."
+        },
+        {
+          "lines": [
+            28
+          ],
+          "trap": "no-min-traffic",
+          "answer": "Search traffic drops to almost nothing at night, when two failures out of thirty requests already page someone. Require a minimum request rate in the expression."
+        }
+      ]
+    },
+    {
+      "id": "reports-slo",
+      "code": "# openslo/reports.yaml\napiVersion: openslo/v1\nkind: SLO\nmetadata:\n  name: reports-export\nspec:\n  service: reports\n  budgetingMethod: Occurrences\n  timeWindow:\n    - duration: 30d\n      isRolling: true\n  objectives:\n    - displayName: exports succeed\n      target: 1.0\n---\n# prometheus/rules/reports.yaml\ngroups:\n  - name: reports\n    rules:\n      - alert: ReportExportFailures\n        expr: |\n          sum(rate(report_exports_total{result=\"failed\"}[15m]))\n            / sum(rate(report_exports_total[15m])) > 0.1\n        labels: { severity: page }",
+      "findings": [
+        {
+          "lines": [
+            14
+          ],
+          "trap": "slo-100",
+          "answer": "`target: 1.0` is 100%: no budget for a single failed export. Pick a target users can live with (for example 0.99) so failures can be spent and tracked."
+        },
+        {
+          "lines": [
+            23
+          ],
+          "trap": "no-min-traffic",
+          "answer": "Exports are rare: one failure in the only two exports of the hour is 50%, and the alert pages. Add a minimum, such as `and sum(rate(report_exports_total[15m])) * 900 > 20` (at least 20 exports in the window)."
+        }
+      ]
+    }
+  ]
 }

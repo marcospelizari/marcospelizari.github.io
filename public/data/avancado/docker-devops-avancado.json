@@ -115,5 +115,236 @@
         "code": "# The vault now has the new password; the Secret was refreshed...\nkubectl exec api-orders-7d9f8 -- env | grep DATASOURCE_PASSWORD   # still the old value\n\n# RIGHT: roll the pods after the Secret changes\nkubectl rollout restart deploy/api-orders"
       }
     }
+  ],
+  "traps": [
+    {
+      "id": "hpa-without-requests",
+      "section": "resources-and-autoscaling"
+    },
+    {
+      "id": "breaking-migration",
+      "section": "release-strategies"
+    },
+    {
+      "id": "manual-kubectl-gitops",
+      "section": "gitops-with-argo-cd"
+    },
+    {
+      "id": "tfstate-in-git",
+      "section": "infrastructure-as-code-with-terraform"
+    },
+    {
+      "id": "rotate-without-restart",
+      "section": "secrets-management"
+    }
+  ],
+  "drills": [
+    {
+      "id": "agent-image",
+      "code": "FROM eclipse-temurin:21-jre\nARG ARTIFACTORY_TOKEN\nRUN curl -fsSL -H \"Authorization: Bearer ${ARTIFACTORY_TOKEN}\" \\\n      -o /opt/apm-agent.jar https://artifactory.example.com/agents/apm-agent-1.52.0.jar\nWORKDIR /app\nCOPY target/orders-api.jar app.jar\nUSER 1000\nENTRYPOINT [\"java\", \"-javaagent:/opt/apm-agent.jar\", \"-jar\", \"app.jar\"]",
+      "findings": [
+        {
+          "lines": [
+            4
+          ],
+          "trap": "secret-in-image",
+          "answer": "A build `ARG` used in `RUN` is recorded in the image history: `docker history --no-trunc` shows the token. Use a BuildKit secret mount (`RUN --mount=type=secret,id=artifactory ...`, built with `--secret`), which is never stored in a layer."
+        }
+      ]
+    },
+    {
+      "id": "incident-night",
+      "code": "# the shop namespace is deployed by Argo CD with auto-sync and selfHeal\nkubectl -n shop scale deploy/orders-api --replicas=10\nkubectl -n shop exec deploy/orders-api -- sh -c \"echo 'logging.level.com.shop=DEBUG' >> /app/config/application.properties\"\n\nvault kv put secret/shop/db password=\"$NEW_DB_PASSWORD\"\nkubectl -n shop annotate externalsecret orders-db force-sync=\"$(date +%s)\" --overwrite\npsql \"$ADMIN_URL\" -c \"ALTER ROLE orders PASSWORD '$NEW_DB_PASSWORD'\"",
+      "findings": [
+        {
+          "lines": [
+            2
+          ],
+          "trap": "manual-kubectl-gitops",
+          "answer": "Argo CD's selfHeal puts the Deployment back to the replica count in Git within minutes, and the incident returns. Change the replicas (or the HPA) in the Git repository, or explicitly pause auto-sync first."
+        },
+        {
+          "lines": [
+            3
+          ],
+          "trap": "manual-container-fix",
+          "answer": "A change written inside one running pod is lost on the next restart, applies to one replica only, and is not in Git. Change the configuration in the repository."
+        },
+        {
+          "lines": [
+            6
+          ],
+          "trap": "rotate-without-restart",
+          "answer": "The Secret is refreshed, but the pods read the password from environment variables at startup: they keep the old one, and once the database role changes, new connections fail. Roll the pods (`kubectl rollout restart deploy/orders-api`), or better, accept both passwords during the switch."
+        }
+      ]
+    },
+    {
+      "id": "infra-change",
+      "code": "cd infra/prod\nterraform apply\ngit add main.tf terraform.tfstate terraform.tfstate.backup\ngit commit -m \"feat(infra): add a read replica\"\n\n# Argo CD manages the shop namespace\nkubectl -n shop edit configmap orders-api-config\n\ncd ../../local\ndocker compose down -v",
+      "findings": [
+        {
+          "lines": [
+            3
+          ],
+          "trap": "tfstate-in-git",
+          "answer": "The state file can contain database passwords and keys in plain text, and two people applying from their own copies overwrite each other. Use a remote backend with locking and encryption (S3 with DynamoDB locking, Terraform Cloud), and ignore `*.tfstate`."
+        },
+        {
+          "lines": [
+            7
+          ],
+          "trap": "manual-kubectl-gitops",
+          "answer": "A hand edit of a resource Argo CD manages is either reverted by selfHeal or leaves the cluster out of step with Git. Change the ConfigMap in the config repository."
+        },
+        {
+          "lines": [
+            10
+          ],
+          "trap": "down-v",
+          "answer": "`-v` deletes the local volumes too, including the database data. Use `docker compose down`."
+        }
+      ]
+    },
+    {
+      "id": "key-rotation",
+      "code": "NEW_KEY=$(payments-cli create-key --name orders-api)\nOLD_KEY=$(kubectl -n shop get secret payments-api -o jsonpath='{.data.api-key}' | base64 -d)\nkubectl -n shop create secret generic payments-api --from-literal=api-key=\"$NEW_KEY\" \\\n  --dry-run=client -o yaml | kubectl apply -f -\npayments-cli revoke-key \"$OLD_KEY\"\n\nkubectl -n shop set image deploy/payments-api payments-api=shop/payments-api:3.2.1\n\ngit -C infra add -f prod/terraform.tfstate\ngit -C infra commit -m \"chore: update state\"",
+      "findings": [
+        {
+          "lines": [
+            4
+          ],
+          "trap": "rotate-without-restart",
+          "answer": "The pods still hold the old key in their environment, and it is revoked right after: every payment call fails until the pods restart. Roll the pods after updating the Secret and revoke the old key only when they all run with the new one."
+        },
+        {
+          "lines": [
+            7
+          ],
+          "trap": "manual-kubectl-gitops",
+          "answer": "Changing the image by hand bypasses Git: Argo CD reverts it, or the cluster drifts from what the repository says. Update the image tag in the config repository."
+        },
+        {
+          "lines": [
+            9
+          ],
+          "trap": "tfstate-in-git",
+          "answer": "`add -f` forces a state file past `.gitignore`: secrets in plain text in Git, and no locking. Use a remote backend."
+        }
+      ]
+    },
+    {
+      "id": "database-ops",
+      "code": "docker exec -it orders-api sh -c \"vi /app/config/application.yml\"\n\nterraform -chdir=infra/db apply -auto-approve\ncp infra/db/terraform.tfstate state-backups/db-$(date +%F).tfstate\ngit add state-backups/\ngit commit -m \"chore: back up terraform state\"\n\nkubectl -n shop patch secret orders-db -p \"{\\\"stringData\\\":{\\\"password\\\":\\\"$NEW_PASSWORD\\\"}}\"",
+      "findings": [
+        {
+          "lines": [
+            1
+          ],
+          "trap": "manual-container-fix",
+          "answer": "Editing configuration inside a running container is lost when it is recreated and leaves no record. Change it in the repository and redeploy."
+        },
+        {
+          "lines": [
+            5
+          ],
+          "trap": "tfstate-in-git",
+          "answer": "\"Backups\" of the state file in Git still put every secret it holds in history. Use a remote backend with versioning (for example S3 with versioning enabled) instead."
+        },
+        {
+          "lines": [
+            8
+          ],
+          "trap": "rotate-without-restart",
+          "answer": "Patching the Secret does not change the running pods' environment; they keep the old password until they restart. Follow with `kubectl rollout restart`."
+        }
+      ]
+    },
+    {
+      "id": "hpa-memory-only",
+      "code": "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: orders-api\nspec:\n  replicas: 3\n  selector:\n    matchLabels: { app: orders-api }\n  template:\n    metadata:\n      labels: { app: orders-api }\n    spec:\n      containers:\n        - name: orders-api\n          image: registry.example.com/orders-api:2.4.1\n          resources:\n            requests:\n              memory: 768Mi\n            limits:\n              memory: 768Mi\n---\napiVersion: autoscaling/v2\nkind: HorizontalPodAutoscaler\nmetadata:\n  name: orders-api\nspec:\n  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: orders-api }\n  minReplicas: 3\n  maxReplicas: 12\n  metrics:\n    - type: Resource\n      resource:\n        name: cpu\n        target: { type: Utilization, averageUtilization: 70 }",
+      "findings": [
+        {
+          "lines": [
+            18
+          ],
+          "trap": "hpa-without-requests",
+          "answer": "CPU utilization is a percentage of the CPU request, and the container requests none: the HPA shows `<unknown>/70%` and never scales. Add a CPU request (for example `cpu: 500m`)."
+        }
+      ]
+    },
+    {
+      "id": "hpa-no-resources",
+      "code": "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: catalog\nspec:\n  selector:\n    matchLabels: { app: catalog }\n  template:\n    metadata:\n      labels: { app: catalog }\n    spec:\n      containers:\n        - name: catalog\n          image: registry.example.com/catalog:latest\n          ports:\n            - containerPort: 8080\n---\napiVersion: autoscaling/v2\nkind: HorizontalPodAutoscaler\nmetadata:\n  name: catalog\nspec:\n  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: catalog }\n  minReplicas: 2\n  maxReplicas: 10\n  metrics:\n    - type: Resource\n      resource:\n        name: cpu\n        target: { type: Utilization, averageUtilization: 60 }",
+      "findings": [
+        {
+          "lines": [
+            14
+          ],
+          "trap": "latest-tag",
+          "answer": "`latest` in a Deployment: pods started at different times can run different code, and a rollback has nothing to go back to. Use an immutable version tag (or digest)."
+        },
+        {
+          "lines": [
+            16
+          ],
+          "trap": "hpa-without-requests",
+          "answer": "No `resources` at all, so there is no CPU request to compute utilization against: the HPA cannot scale. Set CPU and memory requests."
+        }
+      ]
+    },
+    {
+      "id": "hpa-sidecar",
+      "code": "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: payments-api\nspec:\n  selector:\n    matchLabels: { app: payments-api }\n  template:\n    metadata:\n      labels: { app: payments-api }\n    spec:\n      containers:\n        - name: payments-api\n          image: registry.example.com/payments-api:3.2.1\n          resources:\n            limits:\n              memory: 1Gi\n        - name: log-shipper\n          image: fluent/fluent-bit:3.1\n          resources:\n            requests: { cpu: 50m, memory: 64Mi }\n            limits: { memory: 128Mi }\n---\napiVersion: autoscaling/v2\nkind: HorizontalPodAutoscaler\nmetadata:\n  name: payments-api\nspec:\n  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: payments-api }\n  minReplicas: 2\n  maxReplicas: 8\n  metrics:\n    - type: Resource\n      resource:\n        name: cpu\n        target: { type: Utilization, averageUtilization: 70 }",
+      "findings": [
+        {
+          "lines": [
+            17
+          ],
+          "trap": "hpa-without-requests",
+          "answer": "The sidecar requests CPU, but the main container does not (a memory limit alone sets only a memory request). Pod CPU utilization needs a CPU request on every container, so the HPA reports it is missing and does not scale. Add `requests.cpu` to `payments-api`."
+        }
+      ]
+    },
+    {
+      "id": "migration-rename",
+      "code": "-- V42__customer_email.sql, shipped with a canary release (old and new versions run together)\nALTER TABLE customers RENAME COLUMN email TO email_address;\nCREATE INDEX idx_customers_email_address ON customers (email_address);",
+      "findings": [
+        {
+          "lines": [
+            2
+          ],
+          "trap": "breaking-migration",
+          "answer": "During the canary, the old version still reads and writes `email`, which no longer exists: errors for every request it serves, and a rollback breaks too. Expand and contract: add `email_address`, write to both, migrate reads, and drop `email` in a later release."
+        }
+      ]
+    },
+    {
+      "id": "migration-address",
+      "code": "-- V57__order_address.sql, deployed with blue/green (blue stays ready for rollback)\nCREATE TABLE addresses (\n  id      BIGSERIAL PRIMARY KEY,\n  street  TEXT NOT NULL,\n  city    TEXT NOT NULL\n);\nALTER TABLE orders ADD COLUMN shipping_address_id BIGINT NOT NULL REFERENCES addresses (id);\nALTER TABLE orders DROP COLUMN shipping_address;",
+      "findings": [
+        {
+          "lines": [
+            7,
+            8
+          ],
+          "trap": "breaking-migration",
+          "answer": "Blue does not know `shipping_address_id`, so its inserts fail the `NOT NULL`, and it still reads `shipping_address`, which is dropped: switching back to blue is impossible. Add the new column as nullable and backfill, keep the old column until blue is gone, then add the constraint and drop the old column in later releases."
+        }
+      ]
+    },
+    {
+      "id": "migration-invoices",
+      "code": "-- V63__billing_invoices.sql, released with a rolling update\nCREATE TABLE invoice_reminders (\n  invoice_id  BIGINT      NOT NULL,\n  sent_at     TIMESTAMPTZ NOT NULL\n);\nALTER TABLE invoices RENAME TO billing_invoices;\nUPDATE billing_invoices SET status = 'OPEN' WHERE status IS NULL;",
+      "findings": [
+        {
+          "lines": [
+            6
+          ],
+          "trap": "breaking-migration",
+          "answer": "During the rolling update the old pods still query `invoices`, which was renamed: they fail until they are replaced, and a rollback cannot work. Rename in steps (a view named `invoices` during the transition), or keep the table name."
+        }
+      ]
+    }
   ]
 }
