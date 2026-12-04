@@ -194,6 +194,7 @@ The topic then appears automatically in the sidebar, on the home page and in the
 - `category` drives the filters. Allowed values: `conceitos`, `pratica`, `boas-praticas`, `ferramentas`.
 - The language of `code` is detected automatically. Code is shown as plain text, so `<tag>` appears literally.
 - In `text` and `resumo`, a blank line starts a new paragraph, `` `code` `` renders as inline code and `**bold**` as bold. No HTML is interpreted.
+- `npm test` checks every file in `public/data` against these rules (`core/utils/content.validation.ts`), including that each file is registered in `topics.ts`. CI runs the tests before the build, so invalid content is never deployed.
 
 The goal is to keep each JSON focused on one major subject rather than creating a separate file for every small concept.
 
