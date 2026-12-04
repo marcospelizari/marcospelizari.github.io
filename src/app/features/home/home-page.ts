@@ -1,15 +1,13 @@
 import { Component, computed, inject } from '@angular/core';
-import { HttpClient } from '@angular/common/http';
 import { rxResource } from '@angular/core/rxjs-interop';
+import { map } from 'rxjs';
 import { Title } from '@angular/platform-browser';
 import { RouterLink } from '@angular/router';
-import { forkJoin, map } from 'rxjs';
 import { SITE_CONFIG } from '../../core/config/site.config';
-import { LEVEL_LABELS, TOPIC_FILES, TOPIC_GROUPS } from '../../core/data/topics';
-import { StudyContent } from '../../core/models/study-content.model';
+import { LEVEL_LABELS, TOPIC_GROUPS } from '../../core/data/topics';
 import { Level } from '../../core/models/topic.model';
 import { ProgressService } from '../../core/services/progress.service';
-import { sectionKey } from '../../core/utils/content.utils';
+import { ContentLoader } from '../../core/services/content-loader.service';
 
 /** Home: real content totals, study progress and an overview of every topic. */
 @Component({
@@ -18,25 +16,22 @@ import { sectionKey } from '../../core/utils/content.utils';
   templateUrl: './home-page.html',
 })
 export class HomePage {
-  private readonly http = inject(HttpClient);
+  private readonly loader = inject(ContentLoader);
   private readonly progress = inject(ProgressService);
   protected readonly groups = TOPIC_GROUPS;
   protected readonly levels = Object.entries(LEVEL_LABELS) as [Level, string][];
   protected readonly studiedLastWeek = this.progress.studiedLastWeek;
 
-  /** All topic files at once (small JSONs), each with its section keys. */
+  /** Every topic level with its section keys and material counts. */
   protected readonly modules = rxResource({
     stream: () =>
-      forkJoin(
-        TOPIC_FILES.map((entry) =>
-          this.http.get<StudyContent>(`data/${entry.file}`).pipe(
-            map((content) => ({
-              ...entry,
-              keys: content.subsections.map((s) => sectionKey(entry.topic.slug, s.id)),
-              snippets: content.subsections.reduce((n, s) => n + (s.explanation.code ? 1 : 0) + (s.mistake ? 1 : 0), 0),
-              questions: content.subsections.filter((s) => s.explanation.interviewQuestion).length,
-            })),
-          ),
+      this.loader.all().pipe(
+        map((levels) =>
+          levels.map(({ content, ...entry }) => ({
+            ...entry,
+            snippets: content.subsections.reduce((n, s) => n + (s.explanation.code ? 1 : 0) + (s.mistake ? 1 : 0), 0),
+            questions: content.subsections.filter((s) => s.explanation.interviewQuestion).length,
+          })),
         ),
       ),
   });

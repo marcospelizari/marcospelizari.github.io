@@ -1,15 +1,15 @@
 import { Component, computed, effect, inject, input, linkedSignal } from '@angular/core';
-import { httpResource } from '@angular/common/http';
 import { Title } from '@angular/platform-browser';
 import { RouterLink } from '@angular/router';
 import { CodeBlock } from './code-block/code-block';
 import { RichText } from './rich-text/rich-text';
 import { SearchService } from '../../core/services/search.service';
-import { Category, StudyContent } from '../../core/models/study-content.model';
+import { Category } from '../../core/models/study-content.model';
 import { CATEGORIES } from '../../core/data/categories';
 import { Level } from '../../core/models/topic.model';
 import { matchesQuery, sectionKey } from '../../core/utils/content.utils';
 import { ProgressService } from '../../core/services/progress.service';
+import { ContentLoader } from '../../core/services/content-loader.service';
 import { SITE_CONFIG } from '../../core/config/site.config';
 import { LEVEL_LABELS, findTopic } from '../../core/data/topics';
 
@@ -29,12 +29,8 @@ export class TopicPage {
 
   protected readonly levelLabel = computed(() => LEVEL_LABELS[this.level() as Level]);
   protected readonly entry = computed(() => findTopic(this.slug()));
-  protected readonly file = computed(() => this.entry()?.topic.files[this.level() as Level]);
-
-  protected readonly content = httpResource<StudyContent>(() => {
-    const file = this.file();
-    return file ? `data/${file}` : undefined;
-  });
+  protected readonly hasLevel = computed(() => !!this.entry()?.topic.files[this.level() as Level]);
+  protected readonly content = inject(ContentLoader).level(() => ({ slug: this.slug(), level: this.level() }));
 
   /** Selected pill (null = all); back to "All" whenever the topic or level changes. */
   protected readonly category = linkedSignal<Category | null>(() => {

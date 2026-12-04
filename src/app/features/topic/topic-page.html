@@ -51,7 +51,7 @@
       </div>
     </div>
 
-    @if (!file()) {
+    @if (!hasLevel()) {
       <p class="text-on-surface-variant">This topic has no content at the selected level.</p>
     } @else if (content.isLoading()) {
       <div class="flex items-center gap-space-sm text-on-surface-variant" role="status">
@@ -61,7 +61,7 @@
     } @else if (content.error()) {
       <div class="p-space-lg rounded-xl bg-surface-container-low flex flex-col sm:flex-row sm:items-center gap-space-md" role="alert">
         <span class="material-symbols-outlined text-error" aria-hidden="true">error</span>
-        <p class="flex-1">Could not load the topic <code class="font-mono text-code-inline">data/{{ file() }}</code>.</p>
+        <p class="flex-1">Could not load {{ entry.topic.label }} ({{ levelLabel() }}).</p>
         <button type="button" (click)="content.reload()" class="h-9 px-space-md rounded-xl bg-primary text-on-primary text-headline-sm">Try again</button>
       </div>
     } @else if (content.hasValue()) {
