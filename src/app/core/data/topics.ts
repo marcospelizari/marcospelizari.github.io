@@ -136,6 +136,11 @@ export const TOPIC_GROUPS: TopicGroup[] = [
         label: 'Best Practices & Clean Code',
         files: { essencial: 'essencial/boas-praticas.json' },
       },
+      {
+        slug: 'refactoring',
+        label: 'Code Smells & Refactoring',
+        files: { essencial: 'essencial/refactoring.json' },
+      },
     ],
   },
 ];
